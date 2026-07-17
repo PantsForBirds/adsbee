@@ -161,6 +161,15 @@ Contributions are welcome (bug fixes, new output protocols, decoder improvements
 
 By contributing you agree that your contributions are licensed under the GPL-3.0.
 
+## Data Attribution
+
+The on-device terrain map is baked from public-domain geospatial datasets by the `terrain-tiler` tool (`firmware/scripts/terrain_tiler`). We gratefully acknowledge these sources:
+
+* **Elevation — ETOPO 2022 Global Relief Model (30 arc-second).** NOAA National Centers for Environmental Information, 2022: ETOPO 2022 30 Arc-Second Global Relief Model. NOAA National Centers for Environmental Information. https://doi.org/10.25921/fd45-gt74. Distributed as a U.S. Government public-domain work. https://www.ncei.noaa.gov/products/etopo-global-relief-model
+* **Vectors (coastlines, lakes, rivers, roads, populated places) — Natural Earth.** Made with Natural Earth (1:10m physical v5.1.1 and cultural v5.1.2), a public-domain map dataset supported by [NACIS](https://www.nacis.org/). Free for use in any project — https://www.naturalearthdata.com.
+
+Both datasets are in the public domain; attribution is provided as a courtesy and is not a condition of use.
+
 ## License
 
 ADSBee firmware, software, and design files in this repository are released under the [GNU General Public License v3.0](LICENSE). ADSBee is a product of Pants for Birds LLC.
