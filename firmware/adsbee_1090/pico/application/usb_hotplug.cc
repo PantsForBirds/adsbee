@@ -52,24 +52,30 @@ bool SofSinceLastCall() {
 // running forever and checks the USB state each fire, which is how it self-heals across
 // unplug/replug (there is no VBUS event to re-arm on) and stays inert on bus-powered devices.
 bool UsbReconnectTimerCb(repeating_timer_t*) {
-    if (usb_phase == UsbReconnectPhase::kDisconnected) {
-        // Re-assert the pull-up, manufacturing a fresh attach edge for a late host, then wait for it.
-        tud_connect();
-        usb_phase = UsbReconnectPhase::kIdle;
-        quiet_fires = -kGraceFiresAfterReconnect;
-        return true;
+    if (usb_phase == UsbReconnectPhase::kIdle) {
+        const bool sof = SofSinceLastCall();
+        if (tud_mounted() || sof || (tud_connected() && !tud_suspended())) {
+            // Enumerated, or a host is driving the bus (reset, addressing, configuring): leave it alone.
+            quiet_fires = 0;
+            return true;
+        }
     }
-    const bool sof = SofSinceLastCall();
-    if (tud_mounted() || sof || (tud_connected() && !tud_suspended())) {
-        // Enumerated, or a host is driving the bus (reset, addressing, configuring): leave it alone.
-        quiet_fires = 0;
-        return true;
-    }
-    if (++quiet_fires >= kQuietFiresBeforeReconnect) {
-        // Nobody has talked to us for a while: drop the pull-up this fire, re-assert it next fire.
-        tud_disconnect();
-        usb_phase = UsbReconnectPhase::kDisconnected;
-        quiet_fires = 0;
+    switch (usb_phase) {
+        case UsbReconnectPhase::kIdle:
+            if (++quiet_fires < kQuietFiresBeforeReconnect) {
+                break;
+            }
+            // Drop the pull-up this fire...
+            tud_disconnect();
+            usb_phase = UsbReconnectPhase::kDisconnected;
+            quiet_fires = 0;
+            break;
+        case UsbReconnectPhase::kDisconnected:
+            // ...re-assert it next fire, manufacturing a fresh attach edge for a late host.
+            tud_connect();
+            usb_phase = UsbReconnectPhase::kIdle;
+            quiet_fires = -kGraceFiresAfterReconnect;
+            break;
     }
     return true;  // Keep the timer running.
 }
