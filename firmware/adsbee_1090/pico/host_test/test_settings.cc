@@ -33,6 +33,20 @@ TEST(Settings, DeviceInfoGetDefaultSSIDAndUID) {
     EXPECT_EQ(uid_buf[7], uid_val & 0xFF);
 }
 
+TEST(Settings, DeviceInfoPartCodeIsValid) {
+    SettingsManager::DeviceInfo device_info;
+    EXPECT_FALSE(device_info.PartCodeIsValid());  // Empty.
+    memset(device_info.part_code, 0xFF, SettingsManager::DeviceInfo::kPartCodeLen);  // Erased EEPROM.
+    EXPECT_FALSE(device_info.PartCodeIsValid());
+    strncpy(device_info.part_code, "010240002F-20240907-986541", SettingsManager::DeviceInfo::kPartCodeLen + 1);
+    EXPECT_TRUE(device_info.PartCodeIsValid());
+    strncpy(device_info.part_code, "010260008B-20261113-000001", SettingsManager::DeviceInfo::kPartCodeLen + 1);
+    EXPECT_TRUE(device_info.PartCodeIsValid());
+    // 8-digit part number: the revision letter lands at index 8 and index 9 is '-'.
+    strncpy(device_info.part_code, "10260008B-20261113-000001", SettingsManager::DeviceInfo::kPartCodeLen + 1);
+    EXPECT_FALSE(device_info.PartCodeIsValid());
+}
+
 TEST(Settings, CoreNetworkSettings) {
     SettingsManager::Settings test_settings;
     EXPECT_FALSE(test_settings.core_network_settings.IsValid());

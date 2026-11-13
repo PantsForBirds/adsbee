@@ -486,9 +486,9 @@ class SettingsManager {
 
 #ifdef ON_PICO
             DeviceInfo device_info;
-            if (GetDeviceInfo(device_info)) {
-                // If able to load device info from EEPROM, use the last 16 characters in the part code as part of the
-                // WiFi SSID.
+            if (GetDeviceInfo(device_info) && device_info.PartCodeIsValid()) {
+                // If able to load a valid part code from EEPROM, use the last 16 characters in the part code as part
+                // of the WiFi SSID.
                 device_info.GetDefaultSSID(core_network_settings.wifi_ap_ssid);
                 // Reuse the WiFi SSID as the hostname.
                 strncpy(core_network_settings.hostname, core_network_settings.wifi_ap_ssid, 32);
@@ -586,6 +586,22 @@ class SettingsManager {
             for (uint16_t i = 0; i < kNumOTAKeys; i++) {
                 memset(ota_keys[i], '\0', kOTAKeyMaxLen + 1);
             }
+        }
+
+        /**
+         * Checks that the part code looks like NNNNNNNNNR-YYYYMMDD-VVXXXX. A blank (erased, 0xFF) or partly
+         * written part code must not be used to build names.
+         */
+        bool PartCodeIsValid() const {
+            for (uint16_t i = 0; i < kPartCodeLen; i++) {
+                const char c = part_code[i];
+                const bool ok = (i == 10 || i == 19) ? c == '-'
+                                : (i == kPartCodePartNumberLen) ? (c >= 'A' && c <= 'Z')
+                                : (i >= 20) ? ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z'))
+                                            : (c >= '0' && c <= '9');
+                if (!ok) return false;
+            }
+            return true;
         }
 
         static constexpr uint16_t kDefaultSSIDLenChars = 24;  // ADSBee1090-YYYMMDDVVXXXX
