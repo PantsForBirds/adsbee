@@ -848,6 +848,23 @@ TEST(GDL90Utils, ForeFlightAHRS) {
                                    0x00,
                                    0x78};
     CheckFramedGDL90Message(buf, expected_airspeed, sizeof(expected_airspeed));
+
+    // Heading NAN (no heading source, e.g. magnetometer off) -> heading 0xFFFF, roll / pitch still valid.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, NAN, true, true), 0u);
+    uint8_t expected_no_heading[] = {GDL90Reporter::kGDL90MessageIDForeFlight,
+                                     0x01,
+                                     0x00,
+                                     0x7B,
+                                     0xFF,
+                                     0xD3,
+                                     0xFF,
+                                     0xFF,
+                                     0xFF,
+                                     0xFF,
+                                     0xFF,
+                                     0xFF};
+    CheckFramedGDL90Message(buf, expected_no_heading, sizeof(expected_no_heading));
 }
 
 TEST(GDL90Utils, StratuxAHRS) {
@@ -912,14 +929,41 @@ TEST(GDL90Utils, StratuxAHRS) {
                                   0x7F,
                                   0xFF};
     CheckFramedGDL90Message(buf, expected_invalid, sizeof(expected_invalid));
+
+    // Heading NAN -> heading 0x7FFF; roll and pitch still valid.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90StratuxAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, NAN, true), 0u);
+    uint8_t expected_no_heading[sizeof(expected)];
+    memcpy(expected_no_heading, expected, sizeof(expected));
+    expected_no_heading[8] = 0x7F;
+    expected_no_heading[9] = 0xFF;
+    CheckFramedGDL90Message(buf, expected_no_heading, sizeof(expected_no_heading));
+
+    // Slip/skid -2.5 deg -> -25 = 0xFFE7, turn rate +3.0 deg/s -> 30 = 0x001E, G 1.15 -> 12 (rounded 11.5) = 0x000C.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90StratuxAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, 271.0f, true, -2.5f, 3.0f, 1.15f), 0u);
+    uint8_t expected_extras[sizeof(expected)];
+    memcpy(expected_extras, expected, sizeof(expected));
+    expected_extras[10] = 0xFF;
+    expected_extras[11] = 0xE7;
+    expected_extras[12] = 0x00;
+    expected_extras[13] = 0x1E;
+    expected_extras[14] = 0x00;
+    expected_extras[15] = 0x0C;
+    CheckFramedGDL90Message(buf, expected_extras, sizeof(expected_extras));
+
+    // The extras follow angle_valid: invalid attitude -> all invalid, as in expected_invalid.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90StratuxAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, 271.0f, false, -2.5f, 3.0f, 1.15f), 0u);
+    CheckFramedGDL90Message(buf, expected_invalid, sizeof(expected_invalid));
 }
 
 TEST(GDL90Utils, ForeFlightID) {
     uint8_t buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
     memset(buf, 0xFF, sizeof(buf));
 
-    // Defaults: serial 0xFFFF...FF, name "ADSBee" (space-padded to 8), long name "ADSBee Winglet" (space-padded to 16),
-    // MSL datum -> capabilities mask 0x00000001.
+    // Defaults: serial 0xFFFF...FF, name and long name "ADSBee" (space-padded to 8 and 16), WGS-84 datum ->
+    // capabilities mask 0x00000000.
     ASSERT_GT(gdl90.WriteGDL90ForeFlightIDMessage(buf, sizeof(buf)), 0u);
 
     uint8_t expected[39];
@@ -930,12 +974,26 @@ TEST(GDL90Utils, ForeFlightID) {
     for (uint16_t s = 0; s < 8; s++) expected[i++] = 0xFF;  // Serial = invalid.
     const char* name = "ADSBee  ";                          // 8 bytes, space-padded.
     for (uint16_t s = 0; s < 8; s++) expected[i++] = name[s];
-    const char* long_name = "ADSBee Winglet  ";  // 16 bytes, space-padded.
+    const char* long_name = "ADSBee          ";  // 16 bytes, space-padded.
     for (uint16_t s = 0; s < 16; s++) expected[i++] = long_name[s];
     expected[i++] = 0x00;  // Capabilities mask, big-endian...
     expected[i++] = 0x00;
     expected[i++] = 0x00;
-    expected[i++] = 0x01;  // ...bit 0 set = MSL datum.
+    expected[i++] = 0x00;  // ...bit 0 clear = WGS-84 datum.
     ASSERT_EQ(i, 39u);
+    CheckFramedGDL90Message(buf, expected, sizeof(expected));
+
+    // Explicit names, serial and MSL datum -> capabilities mask 0x00000001.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightIDMessage(buf, sizeof(buf), 0x0102030405060708ULL, "Winglet", "ADSBee Winglet",
+                                                  false),
+              0u);
+    i = 3;
+    for (uint16_t s = 0; s < 8; s++) expected[i++] = s + 1;
+    const char* name2 = "Winglet ";
+    for (uint16_t s = 0; s < 8; s++) expected[i++] = name2[s];
+    const char* long_name2 = "ADSBee Winglet  ";
+    for (uint16_t s = 0; s < 16; s++) expected[i++] = long_name2[s];
+    expected[38] = 0x01;
     CheckFramedGDL90Message(buf, expected, sizeof(expected));
 }

@@ -542,6 +542,9 @@ static int32_t RoundClampToRange(float value, int32_t lo, int32_t hi) {
     return rounded;
 }
 
+// NAN marks an unavailable field (no <cmath> here, see above).
+static bool IsNan(float value) { return value != value; }
+
 uint16_t GDL90Reporter::WriteGDL90ForeFlightAHRSMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes, float roll_deg,
                                                         float pitch_deg, float heading_deg, bool heading_is_magnetic,
                                                         bool angle_valid, int32_t ias_kts, int32_t tas_kts) {
@@ -566,7 +569,7 @@ uint16_t GDL90Reporter::WriteGDL90ForeFlightAHRSMessage(uint8_t* to_buf, uint16_
 
     // Heading: bit 15 = magnetic flag, bits 14..0 = 1/10 degree signed [-3600, 3600], big-endian. 0xFFFF = invalid.
     uint16_t heading_encoded;
-    if (!angle_valid) {
+    if (!angle_valid || IsNan(heading_deg)) {
         heading_encoded = kAHRSHeadingInvalid;
     } else {
         heading_encoded =
@@ -590,7 +593,8 @@ uint16_t GDL90Reporter::WriteGDL90ForeFlightAHRSMessage(uint8_t* to_buf, uint16_
 }
 
 uint16_t GDL90Reporter::WriteGDL90StratuxAHRSMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes, float roll_deg,
-                                                     float pitch_deg, float heading_deg, bool angle_valid) {
+                                                     float pitch_deg, float heading_deg, bool angle_valid,
+                                                     float slip_skid_deg, float turn_rate_dps, float g_load) {
     const uint16_t kMessageBufLenBytes = 24;
     const uint16_t kStratuxAHRSAngleInvalid = 0x7FFF;
     const uint16_t kStratuxAHRSAltitudeInvalid = 0xFFFF;
@@ -612,18 +616,23 @@ uint16_t GDL90Reporter::WriteGDL90StratuxAHRSMessage(uint8_t* to_buf, uint16_t t
     message_buf[6] = (pitch_encoded >> 8) & 0xFF;
     message_buf[7] = pitch_encoded & 0xFF;
     uint16_t heading_encoded =
-        angle_valid ? static_cast<uint16_t>(static_cast<int16_t>(RoundClampToRange(heading_deg * 10.0f, -32767, 32767)))
-                    : kStratuxAHRSAngleInvalid;
+        (angle_valid && !IsNan(heading_deg))
+            ? static_cast<uint16_t>(static_cast<int16_t>(RoundClampToRange(heading_deg * 10.0f, -32767, 32767)))
+            : kStratuxAHRSAngleInvalid;
     message_buf[8] = (heading_encoded >> 8) & 0xFF;
     message_buf[9] = heading_encoded & 0xFF;
 
+    // Slip/skid (deg), turn rate (deg/s) and G-load, all x10, signed. 0x7FFF = invalid.
+    const float tenths_fields[3] = {slip_skid_deg, turn_rate_dps, g_load};
+    for (int k = 0; k < 3; k++) {
+        const uint16_t encoded =
+            (angle_valid && !IsNan(tenths_fields[k]))
+                ? static_cast<uint16_t>(static_cast<int16_t>(RoundClampToRange(tenths_fields[k] * 10.0f, -32767, 32766)))
+                : kStratuxAHRSAngleInvalid;
+        message_buf[10 + 2 * k] = (encoded >> 8) & 0xFF;
+        message_buf[11 + 2 * k] = encoded & 0xFF;
+    }
     // Remaining fields are not sourced on this hardware; emit invalid sentinels.
-    message_buf[10] = 0x7F;  // Slip/skid MSB.
-    message_buf[11] = 0xFF;  // Slip/skid LSB.
-    message_buf[12] = 0x7F;  // Turn rate MSB.
-    message_buf[13] = 0xFF;  // Turn rate LSB.
-    message_buf[14] = 0x7F;  // G-load MSB.
-    message_buf[15] = 0xFF;  // G-load LSB.
     message_buf[16] = 0x7F;  // Indicated airspeed MSB.
     message_buf[17] = 0xFF;  // Indicated airspeed LSB.
     message_buf[18] = (kStratuxAHRSAltitudeInvalid >> 8) & 0xFF;  // Pressure altitude MSB (unsigned, 0xFFFF invalid).

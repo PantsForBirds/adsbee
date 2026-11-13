@@ -4,6 +4,8 @@
 #include "macros.hh"    // for MIN macro.
 #include "settings.hh"  // for SettingsManager::RxPosition.
 
+#include <math.h>  // NAN (unavailable AHRS fields).
+
 // GDL90 is implemented based on this spec:
 // https://www.faa.gov/sites/faa.gov/files/air_traffic/technology/adsb/archival/GDL90_Public_ICD_RevA.PDF
 
@@ -293,7 +295,8 @@ class GDL90Reporter {
      * @param[in] to_buf_num_bytes Size of the output buffer, in bytes.
      * @param[in] roll_deg Roll angle in degrees, + = right side down. Clamped to [-180, 180].
      * @param[in] pitch_deg Pitch angle in degrees, + = nose up. Clamped to [-180, 180].
-     * @param[in] heading_deg Heading in degrees, 0..360. Clamped to [-360, 360].
+     * @param[in] heading_deg Heading in degrees, 0..360. Clamped to [-360, 360]. NAN = invalid (0xFFFF). The spec
+     * requires a heading, not a track.
      * @param[in] heading_is_magnetic true = magnetic heading (sets bit 15), false = true heading.
      * @param[in] angle_valid If false, roll / pitch / heading are emitted as their invalid sentinels.
      * @param[in] ias_kts Indicated airspeed in knots, or negative to emit the invalid sentinel.
@@ -306,19 +309,25 @@ class GDL90Reporter {
 
     /**
      * Write a Stratux / iLevil AHRS message (non-standard message ID 0x4C, marker 0x45, sub-ID 0x01). This is the
-     * AHRS dialect consumed by AvareX and other Stratux-compatible EFBs. Only roll, pitch, and heading are populated;
-     * the remaining fields (slip/skid, turn rate, G-load, airspeed, pressure altitude, vertical speed) are emitted as
-     * their invalid sentinels. All multi-byte fields are big-endian signed, in tenths of a degree.
+     * AHRS dialect consumed by AvareX and other Stratux-compatible EFBs. Roll, pitch, heading, and optionally
+     * slip/skid, turn rate and G-load are populated (as Stratux does, main/gps.go makeAHRSGDL90Report); airspeed,
+     * pressure altitude and vertical speed are emitted as their invalid sentinels. All multi-byte fields are
+     * big-endian signed, in tenths.
      * @param[out] to_buf Buffer to write to.
      * @param[in] to_buf_num_bytes Size of the output buffer, in bytes.
      * @param[in] roll_deg Roll angle in degrees, + = right side down.
      * @param[in] pitch_deg Pitch angle in degrees, + = nose up.
-     * @param[in] heading_deg Heading in degrees.
-     * @param[in] angle_valid If false, roll / pitch / heading are emitted as the invalid sentinel (0x7FFF).
+     * @param[in] heading_deg Heading in degrees. NAN = invalid (0x7FFF).
+     * @param[in] angle_valid If false, roll / pitch / heading / slip / turn rate / G are emitted as the invalid
+     * sentinel (0x7FFF).
+     * @param[in] slip_skid_deg Slip/skid field in degrees, as Stratux sends it (-AHRSSlipSkid). NAN = invalid.
+     * @param[in] turn_rate_dps Rate of turn in degrees per second, + = right. NAN = invalid.
+     * @param[in] g_load Load factor in G (1.0 in level flight). NAN = invalid.
      * @retval Number of Bytes written to to_buf.
      */
     uint16_t WriteGDL90StratuxAHRSMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes, float roll_deg, float pitch_deg,
-                                          float heading_deg, bool angle_valid);
+                                          float heading_deg, bool angle_valid, float slip_skid_deg = NAN,
+                                          float turn_rate_dps = NAN, float g_load = NAN);
 
     /**
      * Write a ForeFlight ID message (message ID 0x65, sub-ID 0x00). Identifies the device and advertises
@@ -329,14 +338,15 @@ class GDL90Reporter {
      * @param[in] device_name Short device name, packed into an 8-byte space-padded field (truncated if longer).
      * @param[in] device_long_name Long device name, packed into a 16-byte space-padded field (truncated if longer).
      * @param[in] wgs84_geo_alt_datum true = geometric altitude datum is WGS-84 ellipsoid (capabilities bit 0 = 0),
-     * false = MSL / geoid (capabilities bit 0 = 1). Must match the datum of the Ownship Geometric Altitude message.
+     * false = MSL / geoid (capabilities bit 0 = 1). Must match the datum of the Ownship Geometric Altitude message, which
+     * is WGS-84 here (BuildOwnshipGeometricAltitudeData).
      * @retval Number of Bytes written to to_buf.
      */
     uint16_t WriteGDL90ForeFlightIDMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes,
                                            uint64_t device_serial = 0xFFFFFFFFFFFFFFFFULL,
                                            const char* device_name = "ADSBee",
-                                           const char* device_long_name = "ADSBee Winglet",
-                                           bool wgs84_geo_alt_datum = false);
+                                           const char* device_long_name = "ADSBee",
+                                           bool wgs84_geo_alt_datum = true);
 
     // Bit Flags for Message ID 0 (Heartbeat).
     bool uat_initialized = true;
