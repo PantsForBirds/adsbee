@@ -35,14 +35,17 @@ bool SdCard::Init() {
     return true;  // init succeeds regardless of card presence
 }
 
+bool SdCard::ReadCardDetectLevel(bool* level) {
+    return cd_configured_ && Fxl6408::ReadPin(config_.cd, level);
+}
+
 bool SdCard::IsCardPresent() {
-    if (!cd_configured_) return false;
     bool level = true;
-    if (!Fxl6408::ReadPin(config_.cd, &level)) {
+    if (!ReadCardDetectLevel(&level)) {
         // I2C read failed; assume no card rather than thrash.
         return false;
     }
-    return !level;  // active-low: 0 = present
+    return level != config_.cd_active_low;
 }
 
 void SdCard::Update() {

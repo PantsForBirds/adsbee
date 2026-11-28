@@ -173,6 +173,9 @@ class Mp2722 {
   uint8_t GetRawVinStat()              const { return raw_vin_stat_; }
   uint8_t GetRawChgFaultStat()         const { return raw_chg_fault_stat_; }
 
+  // Raw register read for diagnostics (self-test register dump).
+  bool ReadRegister(uint8_t reg, uint8_t* value) { return ReadReg(reg, value) == ESP_OK; }
+
  private:
   esp_err_t WriteReg(uint8_t reg, uint8_t value);
   esp_err_t ReadReg(uint8_t reg, uint8_t* value);

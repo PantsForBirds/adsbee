@@ -62,7 +62,7 @@ void WingletLeds::SetPixelScaled(int i, const Color& color, float brightness) {
     led_strip_set_pixel(led_strip_, i, ch(color.r), ch(color.g), ch(color.b));
 }
 
-void WingletLeds::Render(float ambient_level, const bool* port_ok, uint8_t button_bits) {
+void WingletLeds::Render(float ambient_level, const bool* port_ok, uint8_t button_bits, uint8_t port_off_mask) {
     if (led_strip_ == nullptr) return;
 
     ambient_level = std::clamp(ambient_level, 0.0f, 1.0f);
@@ -84,8 +84,12 @@ void WingletLeds::Render(float ambient_level, const bool* port_ok, uint8_t butto
         }
     }
 
-    // Port-status LEDs (the remaining LEDs), green when OK / orange when fault.
+    // Port-status LEDs (the remaining LEDs), green when OK / orange when fault, dark when masked off.
     for (int i = 0; i < config_.port_status_count; i++) {
+        if (port_off_mask & (1 << i)) {
+            led_strip_set_pixel(led_strip_, n_btn + i, 0, 0, 0);
+            continue;
+        }
         const Color& c = port_ok[i] ? config_.port_ok_color : config_.port_fault_color;
         SetPixelScaled(n_btn + i, c, brightness);
     }

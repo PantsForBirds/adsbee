@@ -1,8 +1,11 @@
 #include "lsm6dsv.hh"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include "esp_log.h"
+#include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -75,12 +78,25 @@ bool Lsm6dsv::Init(bool init_spi_bus) {  // NOLINT: default in header
 
   vTaskDelay(pdMS_TO_TICKS(10));
 
+  // The IMU keeps power across ESP32 resets. If the ESP32 reset while the sensor hub or embedded-function
+  // bank was selected, every user-bank access (WHO_AM_I included) would hit the wrong bank, so select the
+  // user bank first. FUNC_CFG_ACCESS is reachable from every bank.
+  WriteRegister(kRegFuncCfgAccess, 0);
+
   // Verify device identity.
   uint8_t who_am_i = 0;
   ret = ReadRegister(kRegWhoAmI, &who_am_i);
   if (ret != ESP_OK || who_am_i != kWhoAmIValue) {
     ESP_LOGE(kTag, "WHO_AM_I failed: got 0x%02X, expected 0x%02X",
              who_am_i, kWhoAmIValue);
+    Deinit();
+    return false;
+  }
+
+  // Start from a clean device: the previous session's configuration (sensor hub master, SFLP, page
+  // selection) is still running otherwise.
+  if (!SoftReset()) {
+    ESP_LOGE(kTag, "Reset failed");
     Deinit();
     return false;
   }
@@ -154,7 +170,22 @@ bool Lsm6dsv::Deinit() {
 // ---------------------------------------------------------------------------
 
 bool Lsm6dsv::SoftReset() {
-  esp_err_t ret = WriteRegister(kRegCtrl3, kCtrl3SwReset);
+  // The IMU keeps power (and keeps running) across ESP32 resets. If a sensor hub read was running, the hub
+  // master is still cycling, and SW_RESET neither stops it nor resets the sensor hub bank: resetting in the
+  // middle of an I2C transfer left the hub master dead (no ENDOP, no NACK). So: power the sensors down (the
+  // accelerometer is the hub trigger; ST's reset sequence), stop the master and let a transfer in flight
+  // finish, then do a global SW_POR, which also resets the sensor hub and embedded-function banks, then the
+  // SW_RESET below.
+  if (WriteRegister(kRegCtrl1, 0) != ESP_OK || WriteRegister(kRegCtrl2, 0) != ESP_OK) return false;
+  esp_err_t ret = WriteRegister(kRegFuncCfgAccess, kShubRegAccess);
+  if (ret == ESP_OK) ret = WriteRegister(kShubRegMasterConfig, 0);
+  WriteRegister(kRegFuncCfgAccess, 0);
+  if (ret != ESP_OK) return false;
+  vTaskDelay(pdMS_TO_TICKS(kShubSettleMs));  // Let a transfer in flight finish.
+  if (WriteRegister(kRegFuncCfgAccess, kFuncCfgSwPor) != ESP_OK) return false;
+  vTaskDelay(pdMS_TO_TICKS(kSwPorTimeMs));
+
+  ret = WriteRegister(kRegCtrl3, kCtrl3SwReset);
   if (ret != ESP_OK) return false;
 
   const uint32_t kTimeoutMs = 50;
@@ -304,6 +335,54 @@ bool Lsm6dsv::Update() {
   return true;
 }
 
+size_t Lsm6dsv::ReadFifo(FifoSample* out, size_t max_samples, bool* overrun) {
+  static constexpr uint8_t kStatus2DiffFifo8    = (1 << 0);
+  static constexpr uint8_t kStatus2OvrLatched   = (1 << 3);
+  static constexpr uint8_t kTagGyro             = 0x01;
+  static constexpr uint8_t kTagAccel            = 0x02;
+  static constexpr size_t  kWordBytes           = 7;  // TAG + X/Y/Z
+  static constexpr size_t  kWordsPerRead        = 4;  // ReadRegisters() bursts up to 31 bytes.
+
+  if (overrun) *overrun = false;
+  if (fifo_rate_hz_ <= 0.0f) return 0;
+  uint8_t status[2] = {};
+  AcquireBus();
+  esp_err_t ret = ReadRegisters(kRegFifoStatus1, status, sizeof(status));
+  ReleaseBus();
+  if (ret != ESP_OK) return 0;
+  if (overrun) *overrun = (status[1] & kStatus2OvrLatched) != 0;
+  size_t words_left = status[0] | ((status[1] & kStatus2DiffFifo8) ? 0x100 : 0);
+
+  const float asens = AccelSensitivity();
+  const float gsens = GyroSensitivity();
+  size_t num_samples = 0;
+  // Gyro and accel words alternate, so 2 words per sample; stop early rather than leave a sample half read.
+  while (words_left > 0 && num_samples < max_samples) {
+    const size_t words = std::min({words_left, kWordsPerRead, 2 * (max_samples - num_samples)});
+    uint8_t raw[kWordsPerRead * kWordBytes];
+    AcquireBus();
+    // The FIFO output address wraps from FIFO_DATA_OUT_Z_H back to the tag, so one burst reads several words.
+    ret = ReadRegisters(kRegFifoDataOutTag, raw, words * kWordBytes);
+    ReleaseBus();
+    if (ret != ESP_OK) break;
+    words_left -= words;
+    for (size_t i = 0; i < words; i++) {
+      const uint8_t* w = raw + i * kWordBytes;
+      const glm::vec3 v(static_cast<int16_t>(w[2] << 8 | w[1]), static_cast<int16_t>(w[4] << 8 | w[3]),
+                        static_cast<int16_t>(w[6] << 8 | w[5]));
+      const uint8_t tag = w[0] >> 3;
+      if (tag == kTagAccel) {
+        fifo_last_accel_mg_ = v * asens;
+      } else if (tag == kTagGyro && num_samples < max_samples) {
+        out[num_samples].gyro_mdps = v * gsens;
+        out[num_samples].accel_mg  = fifo_last_accel_mg_;
+        num_samples++;
+      }
+    }
+  }
+  return num_samples;
+}
+
 // ---------------------------------------------------------------------------
 // Reader task — runs at elevated priority, woken by INT2 ISR
 // ---------------------------------------------------------------------------
@@ -370,6 +449,17 @@ bool Lsm6dsv::ApplyConfig() {
   // 6. Route the SFLP end-of-operation interrupt to INT2 (INT2_CTRL bit 7).
   ret = WriteRegister(kRegInt2Ctrl, kInt2CtrlEmbFuncEndop);
   if (ret != ESP_OK) return false;
+
+  // 7. Accel + gyro FIFO batching for the ESP32 AHRS. The actual rate is the nominal one scaled by the
+  // factory INTERNAL_FREQ_FINE trim (0.13 % per LSB, datasheet "ODR accuracy").
+  if (config_.fifo_bdr != FifoBdr::kBdrOff) {
+    if (!SetFifoConfig(FifoMode::kContinuous, config_.fifo_bdr, config_.fifo_bdr)) return false;
+    uint8_t freq_fine = 0;
+    if (ReadRegister(kRegInternalFreqFine, &freq_fine) != ESP_OK) return false;
+    const uint8_t bdr = static_cast<uint8_t>(config_.fifo_bdr);  // 1 = 1.875 Hz, then 7.5 Hz doubling.
+    const float nominal_hz = bdr == 1 ? 1.875f : 7.5f * static_cast<float>(1 << (bdr - 2));
+    fifo_rate_hz_ = nominal_hz * (1.0f + 0.0013f * static_cast<int8_t>(freq_fine));
+  }
 
   accel_fs_ = config_.accel_fs;
   gyro_fs_  = config_.gyro_fs;
@@ -515,6 +605,7 @@ void Lsm6dsv::AcquireBus() {
   // Hold the shared bus exclusive around a multi-transaction sequence so the EPD
   // (same host) cannot interleave its frame burst mid-sequence. Requires the
   // transactions inside to use polling_transmit (they do).
+  xSemaphoreTake(bus_mutex_, portMAX_DELAY);
   if (spi_handle_ != nullptr) {
     spi_device_acquire_bus(spi_handle_, portMAX_DELAY);
   }
@@ -524,6 +615,7 @@ void Lsm6dsv::ReleaseBus() {
   if (spi_handle_ != nullptr) {
     spi_device_release_bus(spi_handle_);
   }
+  xSemaphoreGive(bus_mutex_);
 }
 
 esp_err_t Lsm6dsv::WriteRegister(Register reg, uint8_t value) {
@@ -627,4 +719,183 @@ void IRAM_ATTR Lsm6dsv::Int2IsrHandler(void* arg) {
   BaseType_t higher_priority_task_woken = pdFALSE;
   vTaskNotifyGiveFromISR(self->reader_task_, &higher_priority_task_woken);
   portYIELD_FROM_ISR(higher_priority_task_woken);
+}
+
+// ---------------------------------------------------------------------------
+// Sensor hub (I2C master on SDx/SCx)
+// ---------------------------------------------------------------------------
+
+esp_err_t Lsm6dsv::ShubResetMasterRegisters() {
+  // Call with the sensor hub bank selected and the master off. After a WRITE_ONCE operation on SLV0, SLV0 no
+  // longer reads: an SLV0-only read never ends (no ENDOP, no NACK), and in a multi-slave read SLV0 stores
+  // nothing, so the other slaves' bytes shift down (seen as X = garbage, Y/Z = 0 on Winglet Rev B).
+  // RST_MASTER_REGS clears that state; the slave configuration is written again afterwards.
+  esp_err_t r = WriteRegister(kShubRegMasterConfig, 0);
+  if (r == ESP_OK) r = WriteRegister(kShubRegMasterConfig, kMasterConfigRstRegs);
+  esp_rom_delay_us(300);
+  if (r == ESP_OK) r = WriteRegister(kShubRegMasterConfig, 0);
+  return r;
+}
+
+template <typename Fn>
+esp_err_t Lsm6dsv::InShubBankXlOff(Fn fn) {
+  // The accelerometer data-ready triggers the sensor hub. Changing the hub configuration or switching the master
+  // while it triggers (7.68 kHz here) left the master wedged and cut reads short (only the first 2 of 9 bytes
+  // arrived). ST's sequence (lsm6dsv_STdC sensor hub example) configures the hub with the accelerometer off and
+  // turns the accelerometer back on to trigger it.
+  AcquireBus();
+  uint8_t ctrl1 = 0;
+  esp_err_t ret = ReadRegister(kRegCtrl1, &ctrl1);
+  if (ret == ESP_OK) ret = WriteRegister(kRegCtrl1, static_cast<uint8_t>(ctrl1 & 0xF0));  // ODR_XL off
+  if (ret == ESP_OK) ret = WriteRegister(kRegFuncCfgAccess, kShubRegAccess);
+  if (ret == ESP_OK) ret = fn();
+  esp_err_t cleanup = WriteRegister(kRegFuncCfgAccess, 0);
+  if (cleanup == ESP_OK) cleanup = WriteRegister(kRegCtrl1, ctrl1);
+  ReleaseBus();
+  return ret != ESP_OK ? ret : cleanup;
+}
+
+template <typename Fn>
+esp_err_t Lsm6dsv::InShubBank(Fn fn) {
+  AcquireBus();
+  esp_err_t ret = WriteRegister(kRegFuncCfgAccess, kShubRegAccess);
+  if (ret == ESP_OK) {
+    ret = fn();
+  }
+  esp_err_t cleanup = WriteRegister(kRegFuncCfgAccess, 0);
+  ReleaseBus();
+  return ret != ESP_OK ? ret : cleanup;
+}
+
+bool Lsm6dsv::ShubWaitStatus(uint8_t mask, uint32_t timeout_ms, uint8_t* status) {
+  // Status bits may hold over from an earlier operation, so give the hub two full 60 Hz cycles on the new
+  // configuration before trusting them.
+  vTaskDelay(pdMS_TO_TICKS(kShubSettleMs));
+  const int64_t deadline_us = esp_timer_get_time() + static_cast<int64_t>(timeout_ms) * 1000;
+  do {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    AcquireBus();
+    esp_err_t ret = ReadRegister(static_cast<Register>(kRegStatusMasterMainpage), status);
+    ReleaseBus();
+    if (ret != ESP_OK) return false;
+    if (*status & mask) return true;
+  } while (esp_timer_get_time() < deadline_us);
+  return false;
+}
+
+bool Lsm6dsv::ShubWriteRegister(uint8_t i2c_addr_7bit, uint8_t reg, uint8_t value) {
+  if (spi_handle_ == nullptr) return false;
+  esp_err_t ret = InShubBankXlOff([&]() {
+    esp_err_t r = WriteRegister(kShubRegMasterConfig, 0);
+    if (r == ESP_OK) r = WriteRegister(kShubRegSlv0Add, static_cast<uint8_t>(i2c_addr_7bit << 1));
+    if (r == ESP_OK) r = WriteRegister(kShubRegSlv0Subadd, reg);
+    if (r == ESP_OK) r = WriteRegister(kShubRegDatawriteSlv0, value);
+    if (r == ESP_OK) r = WriteRegister(kShubRegSlv0Config, kShubOdr60Hz);
+    uint8_t stale = 0;
+    if (r == ESP_OK) r = ReadRegister(static_cast<Register>(kShubRegStatusMaster), &stale);  // Clear old flags.
+    if (r == ESP_OK) r = WriteRegister(kShubRegMasterConfig, kMasterConfigWriteOnce | kMasterConfigMasterOn);
+    return r;
+  });
+  if (ret != ESP_OK) return false;
+
+  uint8_t status = 0;
+  bool done = ShubWaitStatus(kStatusMasterWrOnceDone, 100, &status);
+  ShubStop();
+  if (!done) {
+    ESP_LOGW(kTag, "Sensor hub write 0x%02X[0x%02X] timed out (status 0x%02X)", i2c_addr_7bit, reg, status);
+    return false;
+  }
+  if (status & kStatusMasterNackMask) {
+    ESP_LOGW(kTag, "Sensor hub write 0x%02X[0x%02X] NACK (status 0x%02X)", i2c_addr_7bit, reg, status);
+    return false;
+  }
+  return true;
+}
+
+bool Lsm6dsv::ShubReadRegisters(uint8_t i2c_addr_7bit, uint8_t start_reg, uint8_t* buf, uint8_t len,
+                                uint8_t* status_out) {
+  if (spi_handle_ == nullptr || len == 0 || len > 7) return false;
+  esp_err_t ret = InShubBankXlOff([&]() {
+    esp_err_t r = ShubResetMasterRegisters();
+    if (r == ESP_OK) r = WriteRegister(kShubRegSlv0Add, static_cast<uint8_t>((i2c_addr_7bit << 1) | 1));
+    if (r == ESP_OK) r = WriteRegister(kShubRegSlv0Subadd, start_reg);
+    if (r == ESP_OK) r = WriteRegister(kShubRegSlv0Config, kShubOdr60Hz | len);
+    uint8_t stale = 0;
+    if (r == ESP_OK) r = ReadRegister(static_cast<Register>(kShubRegStatusMaster), &stale);  // Clear old flags.
+    if (r == ESP_OK) r = WriteRegister(kShubRegMasterConfig, kMasterConfigMasterOn);
+    return r;
+  });
+  if (ret != ESP_OK) return false;
+
+  uint8_t status = 0;
+  bool done = ShubWaitStatus(kStatusMasterEndop, 100, &status);
+  if (status_out != nullptr) *status_out = status;
+  if (done) {
+    ret = InShubBank([&]() { return ReadRegisters(static_cast<Register>(kShubRegSensorHub1), buf, len); });
+  }
+  ShubStop();
+  if (!done || ret != ESP_OK) {
+    ESP_LOGW(kTag, "Sensor hub read 0x%02X[0x%02X] failed (status 0x%02X)", i2c_addr_7bit, start_reg, status);
+    return false;
+  }
+  if (status & kStatusMasterNackMask) {
+    ESP_LOGW(kTag, "Sensor hub read 0x%02X[0x%02X] NACK (status 0x%02X)", i2c_addr_7bit, start_reg, status);
+    return false;
+  }
+  return true;
+}
+
+bool Lsm6dsv::ShubStartContinuousRead(uint8_t i2c_addr_7bit, uint8_t start_reg, uint8_t len) {
+  if (spi_handle_ == nullptr || len == 0 || len > kShubMaxContinuousBytes) return false;
+  const uint8_t len0 = len > 7 ? 7 : len;
+  const uint8_t len1 = len - len0;
+  esp_err_t ret = InShubBankXlOff([&]() {
+    const uint8_t read_addr = static_cast<uint8_t>((i2c_addr_7bit << 1) | 1);
+    esp_err_t r = ShubResetMasterRegisters();
+    if (r == ESP_OK) r = WriteRegister(kShubRegSlv0Add, read_addr);
+    if (r == ESP_OK) r = WriteRegister(kShubRegSlv0Subadd, start_reg);
+    if (r == ESP_OK) r = WriteRegister(kShubRegSlv0Config, kShubOdr60Hz | len0);
+    if (r == ESP_OK && len1 > 0) {
+      r = WriteRegister(kShubRegSlv1Add, read_addr);
+      if (r == ESP_OK) r = WriteRegister(kShubRegSlv1Subadd, static_cast<uint8_t>(start_reg + len0));
+      if (r == ESP_OK) r = WriteRegister(kShubRegSlv1Config, len1);
+    }
+    // AUX_SENS_ON[1:0] = number of slaves - 1.
+    if (r == ESP_OK) r = WriteRegister(kShubRegMasterConfig, kMasterConfigMasterOn | (len1 > 0 ? 1 : 0));
+    return r;
+  });
+  return ret == ESP_OK;
+}
+
+bool Lsm6dsv::ShubReadContinuous(uint8_t* buf, uint8_t len, bool* nack) {
+  if (spi_handle_ == nullptr || len == 0 || len > kShubMaxContinuousBytes) return false;
+  uint8_t status = 0;
+  esp_err_t ret = InShubBank([&]() {
+    esp_err_t r = ReadRegisters(static_cast<Register>(kShubRegSensorHub1), buf, len);
+    if (r == ESP_OK) r = ReadRegister(static_cast<Register>(kShubRegStatusMaster), &status);
+    return r;
+  });
+  if (nack != nullptr) *nack = (status & kStatusMasterNackMask) != 0;
+  return ret == ESP_OK;
+}
+
+bool Lsm6dsv::ShubDebugRegisters(uint8_t* who_am_i, uint8_t* ctrl1, uint8_t* if_cfg, uint8_t* master_config,
+                                 uint8_t* status_master) {
+  if (spi_handle_ == nullptr) return false;
+  AcquireBus();
+  esp_err_t ret = ReadRegister(kRegWhoAmI, who_am_i);
+  if (ret == ESP_OK) ret = ReadRegister(kRegCtrl1, ctrl1);
+  if (ret == ESP_OK) ret = ReadRegister(kRegIfCfg, if_cfg);
+  ReleaseBus();
+  if (ret != ESP_OK) return false;
+  return InShubBank([&]() {
+           esp_err_t r = ReadRegister(static_cast<Register>(kShubRegMasterConfig), master_config);
+           if (r == ESP_OK) r = ReadRegister(static_cast<Register>(kShubRegStatusMaster), status_master);
+           return r;
+         }) == ESP_OK;
+}
+
+bool Lsm6dsv::ShubStop() {
+  if (spi_handle_ == nullptr) return false;
+  return InShubBankXlOff([&]() { return WriteRegister(kShubRegMasterConfig, 0); }) == ESP_OK;
 }

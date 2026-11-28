@@ -1,8 +1,11 @@
 #include "mmc5603.hh"
 
+#include <cstring>
+
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "peripherals/lsm6dsv.hh"
 
 static const char* kTag = "MMC5603";
 
@@ -19,7 +22,7 @@ Mmc5603::Mmc5603(const Config& config)
       mag_z_gauss_(0.0f) {}
 
 Mmc5603::~Mmc5603() {
-  if (i2c_handle_ != nullptr) {
+  if (IsInitialized()) {
     Deinit();
   }
 }
@@ -29,9 +32,24 @@ Mmc5603::~Mmc5603() {
 // ---------------------------------------------------------------------------
 
 bool Mmc5603::Init() {
-  if (i2c_handle_ != nullptr) {
+  if (IsInitialized()) {
     ESP_LOGW(kTag, "Already initialized — call Deinit() first");
     return false;
+  }
+  if (config_.sensor_hub != nullptr) {
+    hub_ready_ = true;  // WriteReg/ReadRegs route through the hub from here on.
+    sample_count_ = 0;
+    // Continuous mode, then mirror Xout0..Zout2 into the IMU's SENSOR_HUB registers every hub cycle.
+    hub_continuous_ = false;
+    if (!Configure() || !config_.sensor_hub->ShubStartContinuousRead(kI2cAddress, kRegXout0, 9)) {
+      ESP_LOGE(kTag, "Init through the IMU sensor hub failed");
+      config_.sensor_hub->ShubStop();
+      hub_ready_ = false;
+      return false;
+    }
+    hub_continuous_ = true;
+    ESP_LOGI(kTag, "Running on the IMU sensor hub");
+    return true;
   }
 
   // Try to claim an already-initialized bus on the configured port.
@@ -81,6 +99,11 @@ bool Mmc5603::Init() {
 }
 
 bool Mmc5603::Deinit() {
+  if (hub_ready_) {
+    hub_ready_ = false;
+    hub_continuous_ = false;
+    return config_.sensor_hub->ShubStop();
+  }
   if (i2c_handle_ == nullptr) {
     return true;
   }
@@ -119,7 +142,8 @@ bool Mmc5603::SoftReset() {
     return false;
   }
   vTaskDelay(pdMS_TO_TICKS(kStartupTimeMs));
-  return Configure();
+  if (!Configure()) return false;
+  return !hub_ready_ || config_.sensor_hub->ShubStartContinuousRead(kI2cAddress, kRegXout0, 9);
 }
 
 bool Mmc5603::TriggerMeasurement() {
@@ -153,7 +177,11 @@ bool Mmc5603::ReadMeasurement() {
     ESP_LOGE(kTag, "Read measurement failed: %s", esp_err_to_name(ret));
     return false;
   }
+  Decode(buf);
+  return true;
+}
 
+void Mmc5603::Decode(const uint8_t buf[9]) {
   uint32_t x_raw = (static_cast<uint32_t>(buf[0]) << 12) |
                    (static_cast<uint32_t>(buf[1]) <<  4) |
                    (static_cast<uint32_t>(buf[6]) >>  4);
@@ -167,11 +195,27 @@ bool Mmc5603::ReadMeasurement() {
   mag_x_gauss_ = (static_cast<float>(x_raw) - kNullFieldCounts) / kCountsPerGauss;
   mag_y_gauss_ = (static_cast<float>(y_raw) - kNullFieldCounts) / kCountsPerGauss;
   mag_z_gauss_ = (static_cast<float>(z_raw) - kNullFieldCounts) / kCountsPerGauss;
-
-  return true;
+  sample_count_++;
 }
 
 bool Mmc5603::Update() {
+  if (hub_ready_) {
+    // The hub re-reads the output registers every cycle; take the latest copy.
+    uint8_t buf[9] = {};
+    bool nack = false;
+    if (!config_.sensor_hub->ShubReadContinuous(buf, sizeof(buf), &nack) || nack) {
+      return false;
+    }
+    // The hub mirror holds the last sample until the next cycle; count only new data.
+    if (memcmp(buf, last_hub_buf_, sizeof(buf)) != 0) {
+      memcpy(last_hub_buf_, buf, sizeof(buf));
+      Decode(buf);
+    }
+    return true;
+  }
+  if (i2c_handle_ == nullptr) {
+    return false;
+  }
   // Continuous mode: the part measures magnetic field on its own at the configured
   // ODR with periodic auto-SET removing the bridge offset. We just poll Meas_m_done
   // and read when a fresh sample is ready (reading the data registers clears the
@@ -203,6 +247,7 @@ bool Mmc5603::Configure() {
     return false;
   }
   ESP_LOGI(kTag, "Product ID: 0x%02X", chip_id);
+  product_id_ = chip_id;
 
   ret = WriteReg(kRegCtrl1, config_.bandwidth & 0x03);
   if (ret != ESP_OK) {
@@ -272,11 +317,29 @@ bool Mmc5603::Configure() {
 // ---------------------------------------------------------------------------
 
 esp_err_t Mmc5603::WriteReg(uint8_t reg, uint8_t value) {
+  if (hub_ready_) {
+    return config_.sensor_hub->ShubWriteRegister(kI2cAddress, reg, value) ? ESP_OK : ESP_FAIL;
+  }
   uint8_t buf[2] = {reg, value};
   return i2c_master_transmit(i2c_handle_, buf, sizeof(buf), -1);
 }
 
 esp_err_t Mmc5603::ReadRegs(uint8_t start_reg, uint8_t* buf, size_t len) {
+  if (hub_ready_) {
+    // One-shot hub reads are limited to 7 bytes; split longer reads.
+    while (len > 0) {
+      uint8_t chunk = len > 7 ? 7 : static_cast<uint8_t>(len);
+      if (!config_.sensor_hub->ShubReadRegisters(kI2cAddress, start_reg, buf, chunk)) return ESP_FAIL;
+      start_reg += chunk;
+      buf += chunk;
+      len -= chunk;
+    }
+    // One-shot reads stop the hub; resume the continuous output read if it was running.
+    if (hub_continuous_ && !config_.sensor_hub->ShubStartContinuousRead(kI2cAddress, kRegXout0, 9)) {
+      return ESP_FAIL;
+    }
+    return ESP_OK;
+  }
   return i2c_master_transmit_receive(i2c_handle_, &start_reg, 1, buf, len, -1);
 }
 

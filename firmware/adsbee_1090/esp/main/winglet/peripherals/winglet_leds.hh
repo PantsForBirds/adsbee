@@ -72,8 +72,10 @@ class WingletLeds {
     //   - port_ok points to port_status_count booleans (OK=green, else orange).
     //   - button_bits is the raw active-low button input (0 = pressed); a
     //     pressed button lights its backlight blue instead of white.
+    //   - port_off_mask: bit i set turns port-status LED i off, ignoring port_ok[i]
+    //     (Rev B: the CO slot is an aux LED with no function yet).
     // No-op if not initialized.
-    void Render(float ambient_level, const bool* port_ok, uint8_t button_bits);
+    void Render(float ambient_level, const bool* port_ok, uint8_t button_bits, uint8_t port_off_mask = 0);
 
    private:
     // Scales a full-range color to the target perceived brightness using luma

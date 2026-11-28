@@ -7,6 +7,8 @@
 #include "bsp.hh"
 #include "glm/glm.hpp"  // glm::vec3
 
+class Lsm6dsv;
+
 // MMC5603NJ 3-Axis Magnetometer Driver
 // Datasheet: https://www.memsic.com/Public/Uploads/uploadfile/files/20220119/MMC5603NJDatasheetRev.B.pdf
 
@@ -122,6 +124,10 @@ class Mmc5603 {
     // uncompensated, drifting bias. kPrdSet100 = one SET per 100 samples.
     bool    auto_set_reset = true;
     uint8_t prd_set        = kPrdSet100;
+
+    // When set, the magnetometer is reached through this IMU's sensor hub (Rev B) instead of the ESP32's I2C
+    // bus. The IMU must be initialized first. Readings arrive at the sensor hub rate (60 Hz).
+    Lsm6dsv* sensor_hub = nullptr;
   };
 
   Mmc5603() : Mmc5603(Config{}) {}
@@ -143,7 +149,13 @@ class Mmc5603 {
   // Measurement data is preserved. The driver may be re-initialised via Init().
   bool Deinit();
 
-  bool IsInitialized() const { return i2c_handle_ != nullptr; }
+  bool IsInitialized() const { return i2c_handle_ != nullptr || hub_ready_; }
+  bool UsesSensorHub() const { return config_.sensor_hub != nullptr; }
+  // Last raw 9-byte output block read through the sensor hub (Xout0..Zout2), for self-test diagnostics.
+  const uint8_t* LastHubBytes() const { return last_hub_buf_; }
+  uint8_t GetProductId() const { return product_id_; }
+  // Successful reads since Init(); lets a test confirm data is flowing.
+  uint32_t GetSampleCount() const { return sample_count_; }
 
   // -------------------------------------------------------------------------
   // Sensor control (call only after Init())
@@ -190,10 +202,17 @@ class Mmc5603 {
   // Verifies chip ID, configures registers, and triggers the first measurement.
   // Called by both Init() and SoftReset() once an I2C handle is available.
   bool Configure();
+  void Decode(const uint8_t buf[9]);
 
   const Config             config_;
   i2c_master_dev_handle_t  i2c_handle_          = nullptr;
   i2c_master_bus_handle_t  owned_bus_handle_     = nullptr;
+
+  bool     hub_ready_    = false;
+  bool     hub_continuous_ = false;  // Continuous hub read running; one-shot reads restart it.
+  uint8_t  last_hub_buf_[9] = {};
+  uint8_t  product_id_   = 0;
+  uint32_t sample_count_ = 0;
 
   float mag_x_gauss_ = 0.0f;
   float mag_y_gauss_ = 0.0f;

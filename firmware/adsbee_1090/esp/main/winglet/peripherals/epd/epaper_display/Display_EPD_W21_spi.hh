@@ -54,6 +54,9 @@ class DisplayEpdW21 {
     // AP3019A maximum CTRL frequency is 2kHz, but using exactly 2kHz causes
     // the chip to fail to boost the output. 1kHz seems to work fine though.
     int        front_light_pwm_hz = 1000;
+    // Rev B feeds the RC-filtered PWM into the AP3019A FB pin (CTRL tied high):
+    // more duty means a dimmer light and 100% duty is very dim, not off.
+    bool       front_light_inverted = false;
 
     // Front-light auto-brightness "hump" curve, keyed on a normalized ambient
     // level (0 = dark, 1 = bright) — see SetFrontLightForAmbient(). Dim (not

@@ -5,6 +5,7 @@
 #include <driver/gpio.h>
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "bsp.hh"
 #include "glm/glm.hpp"             // glm::vec3, glm::normalize (geometric)
@@ -318,6 +319,8 @@ class Lsm6dsv {
   // =========================================================================
   static constexpr uint8_t kFuncCfgEn         = (1 << 7);  // 1 = embedded fn registers
   static constexpr uint8_t kShubRegAccess     = (1 << 6);  // 1 = sensor hub registers
+  static constexpr uint8_t kFuncCfgSwPor      = (1 << 2);  // Global reset (all banks), self-clearing
+  static constexpr uint32_t kSwPorTimeMs      = 30;        // Wait after SW_POR (ST driver: 30 ms)
 
   // EMB_FUNC_EN_A (0x04 in emb bank)
   static constexpr uint8_t kEmbFuncEnASflp     = (1 << 1);  // SFLP_GAME_EN
@@ -452,15 +455,25 @@ class Lsm6dsv {
     // bus (avoids torn FP16 reads → NaN).
     SflpOdr sflp_odr = SflpOdr::kOdr30Hz;
 
-    // Accelerometer settings.
-    AccelOdr  accel_odr  = AccelOdr::kOdr7680Hz;
+    // Accelerometer settings. 120 Hz: the sensor's own filters band-limit the data to that rate, so the FIFO
+    // samples the ESP32 AHRS integrates are not aliased (FIFO batching below the ODR only decimates).
+    AccelOdr  accel_odr  = AccelOdr::kOdr120Hz;
     AccelFs   accel_fs   = AccelFs::kFs8g;
     AccelMode accel_mode = AccelMode::kHighPerformance;
 
-    // Gyroscope settings.
-    GyroOdr  gyro_odr  = GyroOdr::kOdr7680Hz;
+    // Gyroscope settings (120 Hz, see accel_odr).
+    GyroOdr  gyro_odr  = GyroOdr::kOdr120Hz;
     GyroFs   gyro_fs   = GyroFs::kFs1000dps;
     GyroMode gyro_mode = GyroMode::kHighPerformance;
+
+    // Accel + gyro FIFO batching (continuous mode) for the ESP32 AHRS; read with ReadFifo(). kBdrOff = off.
+    FifoBdr fifo_bdr = FifoBdr::kBdr120Hz;
+  };
+
+  // One accelerometer + gyroscope sample from the FIFO (sensor frame).
+  struct FifoSample {
+    glm::vec3 accel_mg{0.0f};
+    glm::vec3 gyro_mdps{0.0f};
   };
 
   // =========================================================================
@@ -536,6 +549,14 @@ class Lsm6dsv {
   // Set FIFO mode and accel/gyro batch data rates.
   bool SetFifoConfig(FifoMode mode, FifoBdr accel_bdr, FifoBdr gyro_bdr);
 
+  // Reads up to max_samples accel+gyro samples from the FIFO, oldest first, and returns how many it got.
+  // A sample is emitted per gyroscope word with the latest accelerometer word. *overrun (optional) is set
+  // when the FIFO overflowed since the last call (samples were lost).
+  size_t ReadFifo(FifoSample* out, size_t max_samples, bool* overrun = nullptr);
+
+  // Actual FIFO sample rate: the nominal batch rate corrected by the part's INTERNAL_FREQ_FINE trim.
+  float GetFifoSampleRateHz() const { return fifo_rate_hz_; }
+
   // Configure INT1 signal routing.  Pass a bitmask of kMdCfgInt* constants.
   bool SetInt1Routing(uint8_t mask);
 
@@ -566,7 +587,68 @@ class Lsm6dsv {
   const glm::quat& GetQuaternion() const { return data_.quaternion; }
   bool  IsQuaternionValid() const { return data_.quaternion_valid; }
 
+  // -------------------------------------------------------------------------
+  // Sensor hub: the LSM6DSV's I2C master on SDx/SCx (Rev B routes the
+  // magnetometer there). Cycles are triggered by accelerometer data-ready, so
+  // the accelerometer must be running. Each call holds the SPI bus while it
+  // is in the sensor hub register bank.
+  // -------------------------------------------------------------------------
+  static constexpr uint8_t kShubMaxContinuousBytes = 14;  // SLV0 + SLV1, 7 each.
+
+  // Writes one register of an external device (SLV0 write-once). Blocking, up to ~100 ms.
+  bool ShubWriteRegister(uint8_t i2c_addr_7bit, uint8_t reg, uint8_t value);
+
+  // Reads 1-7 registers of an external device once (SLV0). Stops any continuous read. Blocking, up to ~100 ms.
+  // *status_out (optional) gets the last STATUS_MASTER value.
+  bool ShubReadRegisters(uint8_t i2c_addr_7bit, uint8_t start_reg, uint8_t* buf, uint8_t len,
+                         uint8_t* status_out = nullptr);
+
+  // Self-test diagnostics: WHO_AM_I, CTRL1 (accel ODR/mode), IF_CFG and the sensor hub MASTER_CONFIG and
+  // STATUS_MASTER registers.
+  bool ShubDebugRegisters(uint8_t* who_am_i, uint8_t* ctrl1, uint8_t* if_cfg, uint8_t* master_config,
+                          uint8_t* status_master);
+
+  // Starts reading len (1-14) consecutive registers every sensor hub cycle (60 Hz) into SENSOR_HUB_x.
+  bool ShubStartContinuousRead(uint8_t i2c_addr_7bit, uint8_t start_reg, uint8_t len);
+
+  // Copies the latest continuous-read bytes. *nack is set when the last cycle saw a NACK.
+  bool ShubReadContinuous(uint8_t* buf, uint8_t len, bool* nack);
+
+  // Turns the I2C master off.
+  bool ShubStop();
+
  private:
+  static constexpr uint8_t kShubRegSensorHub1   = 0x02;  // SENSOR_HUB_1..18 (sensor hub bank)
+  static constexpr uint8_t kShubRegMasterConfig = 0x14;
+  static constexpr uint8_t kShubRegSlv0Add      = 0x15;
+  static constexpr uint8_t kShubRegSlv0Subadd   = 0x16;
+  static constexpr uint8_t kShubRegSlv0Config   = 0x17;
+  static constexpr uint8_t kShubRegSlv1Add      = 0x18;
+  static constexpr uint8_t kShubRegSlv1Subadd   = 0x19;
+  static constexpr uint8_t kShubRegSlv1Config   = 0x1A;
+  static constexpr uint8_t kShubRegDatawriteSlv0 = 0x21;
+  static constexpr uint8_t kShubRegStatusMaster = 0x22;
+  static constexpr uint8_t kRegStatusMasterMainpage = 0x48;  // user bank mirror of STATUS_MASTER
+  static constexpr uint8_t kMasterConfigMasterOn  = (1 << 2);
+  static constexpr uint8_t kMasterConfigWriteOnce = (1 << 6);
+  static constexpr uint8_t kMasterConfigRstRegs   = (1 << 7);
+  static constexpr uint8_t kStatusMasterEndop     = (1 << 0);
+  static constexpr uint8_t kStatusMasterNackMask  = 0x78;  // SLAVE0..3_NACK
+  static constexpr uint8_t kStatusMasterWrOnceDone = (1 << 7);
+  static constexpr uint8_t kShubOdr60Hz = 0x3 << 5;  // SLV0_CONFIG SHUB_ODR[2:0]
+  static constexpr uint32_t kShubSettleMs = 40;     // Two sensor hub cycles at 60 Hz.
+
+  // Runs fn with the sensor hub bank selected and the bus held; always returns to the user bank.
+  template <typename Fn>
+  esp_err_t InShubBank(Fn fn);
+  // Pulses RST_MASTER_REGS (sensor hub bank selected, master off). Needed before reads after a SLV0 write.
+  esp_err_t ShubResetMasterRegisters();
+  // Same, with the accelerometer (the hub trigger) off while fn runs; for configuration changes.
+  template <typename Fn>
+  esp_err_t InShubBankXlOff(Fn fn);
+  // Waits for a STATUS_MASTER_MAINPAGE bit; returns the last status read.
+  bool ShubWaitStatus(uint8_t mask, uint32_t timeout_ms, uint8_t* status);
+
   // Acquire/release the shared SPI bus around multi-transaction IMU sequences so
   // they are atomic with respect to the EPD (same host). Mirrors the EPD driver.
   void AcquireBus();
@@ -620,6 +702,9 @@ class Lsm6dsv {
   spi_device_handle_t spi_handle_      = nullptr;
   bool                owned_spi_bus_  = false;
   TaskHandle_t        reader_task_    = nullptr;
+  // Serializes the reader task and main-loop callers (sensor hub): spi_device_acquire_bus() does not lock
+  // between tasks sharing one device handle, and bank switches must not interleave.
+  SemaphoreHandle_t   bus_mutex_      = xSemaphoreCreateMutex();
 
   // Shadow of current full-scale settings (needed for sensitivity lookup).
   AccelFs accel_fs_ = AccelFs::kFs8g;
@@ -627,4 +712,8 @@ class Lsm6dsv {
 
   // Last successfully decoded measurement values.
   ImuData data_ = {};
+
+  // FIFO: actual batch rate and the latest accelerometer word (paired with the next gyroscope word).
+  float     fifo_rate_hz_ = 0.0f;
+  glm::vec3 fifo_last_accel_mg_{0.0f};
 };

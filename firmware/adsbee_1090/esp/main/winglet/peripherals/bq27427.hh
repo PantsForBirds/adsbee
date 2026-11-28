@@ -184,6 +184,11 @@ class Bq27427 {
   // i.e. the gauge is in NORMAL mode and its readings are valid.
   bool IsDataValid()             const { return data_valid_; }
 
+  // Reads a standard command word (kCmd*) directly, e.g. kCmdVoltage. For diagnostics.
+  bool ReadStandardCommand(uint8_t cmd, uint16_t* out) { return i2c_handle_ && ReadWord(cmd, out) == ESP_OK; }
+
+  const Config& config() const { return config_; }
+
  private:
   esp_err_t WriteSubCmd(uint16_t subcmd);
   esp_err_t ReadWord(uint8_t cmd, uint16_t* out);

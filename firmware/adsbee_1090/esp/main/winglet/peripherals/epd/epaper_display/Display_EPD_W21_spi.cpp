@@ -194,7 +194,8 @@ bool DisplayEpdW21::Deinit() {
 
   // Turn off the front light and release the LEDC channel.
   if (front_light_ready_) {
-    ledc_stop(kFrontLightSpeedMode, kFrontLightChannel, 0);
+    // Idle level that turns the light off (Rev B: dimmest; it can't be turned off).
+    ledc_stop(kFrontLightSpeedMode, kFrontLightChannel, config_.front_light_inverted ? 1 : 0);
     front_light_ready_ = false;
   }
 
@@ -357,7 +358,7 @@ bool DisplayEpdW21::InitFrontLight() {
   ch_cfg.speed_mode = kFrontLightSpeedMode;
   ch_cfg.channel    = kFrontLightChannel;
   ch_cfg.timer_sel  = kFrontLightTimer;
-  ch_cfg.duty       = 0;  // Start dark.
+  ch_cfg.duty       = config_.front_light_inverted ? kFrontLightMaxDuty : 0;  // Start dark (or dimmest).
   ch_cfg.hpoint     = 0;
   ret = ledc_channel_config(&ch_cfg);
   if (ret != ESP_OK) {
@@ -377,7 +378,8 @@ void DisplayEpdW21::SetFrontLight(float level) {
     return;
   }
   level = std::clamp(level, 0.0f, 1.0f);
-  uint32_t duty = static_cast<uint32_t>(lroundf(level * kFrontLightMaxDuty));
+  const float duty_fraction = config_.front_light_inverted ? 1.0f - level : level;
+  uint32_t duty = static_cast<uint32_t>(lroundf(duty_fraction * kFrontLightMaxDuty));
 
   esp_err_t ret = ledc_set_duty(kFrontLightSpeedMode, kFrontLightChannel, duty);
   if (ret == ESP_OK) {

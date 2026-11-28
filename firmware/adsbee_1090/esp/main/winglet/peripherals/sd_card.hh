@@ -26,7 +26,8 @@ class SdCard {
         gpio_num_t cmd  = bsp.sd_cmd_pin;
         gpio_num_t clk  = bsp.sd_clk_pin;
         gpio_num_t d0   = bsp.sd_dat0_pin;
-        fxl6408_pin_t cd = bsp.sd_cd_pin;  // active-low (0 = card present)
+        fxl6408_pin_t cd = bsp.sd_cd_pin;
+        bool cd_active_low = true;  // Card present when the detect line reads low.
         const char* mount_point = "/sd";
         int max_files = 4;
         // Poll card-detect at most this often from Update() (ms).
@@ -51,8 +52,11 @@ class SdCard {
     // removal. Call once per main-loop iteration.
     void Update();
 
-    // True when a card is physically present (card-detect reads low).
+    // True when a card is physically present (card-detect at its active level).
     bool IsCardPresent();
+
+    // Raw card-detect level (true = high). Returns false if the expander read fails.
+    bool ReadCardDetectLevel(bool* level);
 
     // True when the filesystem is mounted and usable.
     bool IsMounted() const { return card_ != nullptr; }
