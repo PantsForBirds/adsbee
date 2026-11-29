@@ -35,8 +35,8 @@ class RemoteIDGuard {
     static constexpr uint32_t kReserveFreeBytes = 48 * 1024;
     static constexpr uint32_t kReserveLargestBlockBytes = 16 * 1024;
     // A web page load takes 10-15 kB of the reserve for under a second, so a pause needs kLowSamplesToPause samples in a
-    // row under the reserve, or one under the floor, where the web server starts to refuse WebSocket clients.
-    static constexpr uint32_t kFloorFreeBytes = 36 * 1024;
+    // row under the reserve, or one under the floor.
+    static constexpr uint32_t kFloorFreeBytes = 40 * 1024;
     static constexpr uint8_t kLowSamplesToPause = 3;
     // After a pause, Remote ID restarts after a hold-off that doubles with each pause (capped). Pauses are forgotten
     // once Remote ID has run this long without another.
