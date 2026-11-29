@@ -13,10 +13,10 @@
 RemoteIDManager remote_id_manager;
 
 bool RemoteIDManager::EnsureBuffers() {
-    // Allocate the hand-off queues on first use so a Remote-ID-disabled / no-Bluetooth build pays zero internal SRAM.
-    // PFBQueue with buffer=nullptr self-allocates its backing store. Never freed (see class comment). is_thread_safe is
-    // required: the ingest queue has two producer tasks (NimBLE host + WiFi promiscuous callback), and the out queue is
-    // produced on the main task and consumed on the SPI task.
+    // PFBQueue with buffer=nullptr allocates its own storage. is_thread_safe is required: the ingest queue has two
+    // producer tasks (NimBLE host + WiFi promiscuous callback), and the out queue is produced on the main task and
+    // consumed on the SPI task.
+    xSemaphoreTake(queues_mutex_, portMAX_DELAY);
     if (ingest_queue_ == nullptr) {
         ingest_queue_ = new (std::nothrow) PFBQueue<RawRemoteIDPacket>(
             {.buf_len_num_elements = kIngestQueueDepth,
@@ -30,7 +30,21 @@ bool RemoteIDManager::EnsureBuffers() {
                                                                      .overwrite_when_full = false,
                                                                      .is_thread_safe = true});
     }
-    return ingest_queue_ != nullptr && out_queue_ != nullptr;
+    const bool ok = ingest_queue_ != nullptr && out_queue_ != nullptr;
+    xSemaphoreGive(queues_mutex_);
+    return ok;
+}
+
+void RemoteIDManager::FreeBuffers() {
+    if (ingest_queue_ == nullptr && out_queue_ == nullptr && feed_queue_ == nullptr) return;
+    xSemaphoreTake(queues_mutex_, portMAX_DELAY);
+    delete ingest_queue_;
+    delete out_queue_;
+    ingest_queue_ = nullptr;
+    out_queue_ = nullptr;
+    xSemaphoreGive(queues_mutex_);
+    delete feed_queue_;  // Main task only.
+    feed_queue_ = nullptr;
 }
 
 bool RemoteIDManager::CanCoexistWithWiFi() {
@@ -48,11 +62,13 @@ uint8_t RemoteIDManager::AllowedTransports() {
 }
 
 void RemoteIDManager::OnRawRemoteIDPacket(const RawRemoteIDPacket& packet) {
-    // Runs in the NimBLE host task or the WiFi promiscuous callback. Keep it minimal: just enqueue. The queue exists
-    // whenever a transport is running (EnsureBuffers is called before any transport starts).
+    // Runs in the NimBLE host task or the WiFi promiscuous callback. Keep it minimal: just enqueue. The lock covers a
+    // callback still running while FreeBuffers() frees the queue.
+    xSemaphoreTake(queues_mutex_, portMAX_DELAY);
     if (ingest_queue_ != nullptr) {
         ingest_queue_->Enqueue(packet);
     }
+    xSemaphoreGive(queues_mutex_);
 }
 
 RemoteIDManager::DedupEntry* RemoteIDManager::FindOrAllocDedupEntry(const uint8_t mac[6]) {
@@ -106,7 +122,7 @@ bool RemoteIDManager::ShouldForwardToRP2040(const RawRemoteIDPacket& packet) {
 uint16_t RemoteIDManager::ServiceIngestQueue() {
     // Runs on the main task (ADSBeeServer::Update), so it is the only mutator of the aircraft dictionary and the RP2040
     // out-queue from this path.
-    if (ingest_queue_ == nullptr) return 0;  // No transport has started; nothing allocated.
+    if (ingest_queue_ == nullptr) return 0;  // No receive transport runs.
     uint16_t num_processed = 0;
     // Feeds that agreed on Remote ID get every packet, not the rate-limited copies; the server de-duplicates. Packets
     // received while no feed has agreed on it are not kept for later.
@@ -304,6 +320,7 @@ void RemoteIDManager::ReconcileAll() {
     Reconcile();
     ReconcileTx();
     BLEReleaseIfIdle();
+    if (!ble_running_ && !wifi_sniffer_running_) FreeBuffers();
     // Publish the resolved status so the RP2040 can surface it via AT+REMOTE_ID? / AT+REMOTE_ID_TX?.
     object_dictionary.device_status.remote_id_status = status_;
 }
