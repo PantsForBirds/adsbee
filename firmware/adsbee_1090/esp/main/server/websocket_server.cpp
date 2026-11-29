@@ -269,7 +269,7 @@ uint16_t WebSocketServer::GetClientFds(int* client_fds) const {
     return num_clients;
 }
 
-bool WebSocketServer::ClientIsWritable(int client_fd, uint32_t timeout_ms) const {
+bool WebSocketServer::ClientIsWritable(int client_fd, uint32_t timeout_ms) {
     fd_set write_fds;
     FD_ZERO(&write_fds);
     FD_SET(client_fd, &write_fds);
@@ -299,10 +299,9 @@ WebSocketFrameWriter::Result WebSocketServer::SendMessageFrame(int client_fd, co
 
 // Adapts an lwIP socket to WebSocketFrameWriter.
 struct FrameSocket {
-    const WebSocketServer& server;
     int fd;
 
-    bool WaitWritable(uint32_t timeout_ms) { return server.ClientIsWritable(fd, timeout_ms); }
+    bool WaitWritable(uint32_t timeout_ms) { return WebSocketServer::ClientIsWritable(fd, timeout_ms); }
     int Send(const uint8_t* data, size_t num_bytes, bool wait) {
         return lwip_send(fd, data, num_bytes, wait ? 0 : MSG_DONTWAIT);  // A waiting send ends at SO_SNDTIMEO.
     }
@@ -319,7 +318,7 @@ WebSocketFrameWriter::Result WebSocketServer::SendFrame(int client_fd, httpd_ws_
         RemoveClient(client_fd);  // The session is gone.
         return WebSocketFrameWriter::kSkipped;
     }
-    FrameSocket socket = {*this, client_fd};
+    FrameSocket socket = {client_fd};
     WebSocketFrameWriter::Result result =
         WebSocketFrameWriter::WriteFrame(socket, type, payload, len_bytes, writable_timeout_ms, kClientSendTimeoutMs);
     xSemaphoreGive(send_mutex_);
