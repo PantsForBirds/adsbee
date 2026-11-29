@@ -52,4 +52,8 @@ struct CellProjection {
 void DrawTerrain(Canvas& target, const MapScreenData& data,
                  const winglet_terrain::TerrainLoader& loader);
 
+// True when the terrain cache framebuffer could not be allocated (logged once);
+// terrain is then rasterized live every frame and the map shows a "LOW MEM" note.
+bool TerrainCacheAllocFailed();
+
 }  // namespace winglet_ui

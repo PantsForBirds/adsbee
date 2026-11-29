@@ -582,7 +582,7 @@ bool DisplayEpdW21::InitFast() {
   return true;
 }
 
-bool DisplayEpdW21::InitPartial(const uint8_t* base) {
+bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
   // 0x37 Display Option (see SSD1680_LUT_FORMAT.md §4): byte F bit6 enables RAM
   // ping-pong for Display Mode 2, so each differential update auto-promotes the
   // new frame to the "old" reference (no manual 0x26 re-stage). All other bytes
@@ -612,7 +612,7 @@ bool DisplayEpdW21::InitPartial(const uint8_t* base) {
   WriteRamFull(0x26, base);
   TriggerUpdate();  // full (OTP) refresh — blocking baseline.
   ReleaseBus();
-  WaitBusy();
+  if (wait) WaitBusy();
 
   partial_ready_ = true;
   return true;
@@ -632,6 +632,10 @@ void DisplayEpdW21::DisplayFast(uint8_t* image) {
   TriggerPartialUpdate();     // 0x22=0xFC — ping-pong promotes it to the reference
   ReleaseBus();
   // Non-blocking: caller polls IsBusy().
+}
+
+void DisplayEpdW21::DisplayFastRebase(uint8_t* image) {
+  InitPartial(image, /*wait=*/false);  // full refresh + new partial base; caller polls IsBusy()
 }
 
 bool DisplayEpdW21::InitFaster(const uint8_t* base, PartialLut lut) {

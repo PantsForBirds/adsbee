@@ -302,6 +302,11 @@ class TerrainCache {
             valid_ = false;
         }
         if (!cache_->ok()) {  // alloc failed -> rasterize live into the target
+            if (!alloc_failed_) {
+                ESP_LOGE("terrain_render", "terrain cache alloc failed (%d B): rasterizing live",
+                         target.byte_size());
+                alloc_failed_ = true;
+            }
             RasterizeTerrain(target, data, loader, mp);
             return;
         }
@@ -339,7 +344,10 @@ class TerrainCache {
         target.CopyFrom(*cache_);
     }
 
+    bool alloc_failed() const { return alloc_failed_; }
+
    private:
+    bool alloc_failed_ = false;
     Canvas* cache_ = nullptr;
     bool valid_ = false;
     int key_level_ = -1;
@@ -358,5 +366,7 @@ void DrawTerrain(Canvas& target, const MapScreenData& data, const TerrainLoader&
     // pyramid serves the right level for any zoom.
     g_terrain_cache.DrawInto(target, data, loader, mp);
 }
+
+bool TerrainCacheAllocFailed() { return g_terrain_cache.alloc_failed(); }
 
 }  // namespace winglet_ui

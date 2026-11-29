@@ -203,8 +203,9 @@ def main():
 
     # --- scale bar: 2bpp haloed. Geometry from map_screen ScaleBarDraw:
     #     bar (x1..x2, 2px), start tick and end tick 7px tall starting 5px above.
-    #     Width = 42 (kScaleBarWidth), plus 1px halo margin each side.
-    sbw = 42
+    #     Width = 70 (kScaleBarWidth = kOuterRingRadiusPx: the labelled range),
+    #     plus 1px halo margin each side.
+    sbw = 70
     g = Grid(sbw + 2, 14)  # +2 halo margin x; height 14 covers tick (y-5..y+2) + halo
     # place bar baseline so tick top (y-5) and bar bottom (y+2) fit with halo:
     bar_y = 7  # within-grid baseline

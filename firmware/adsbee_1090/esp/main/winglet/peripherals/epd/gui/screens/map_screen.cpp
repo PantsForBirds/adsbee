@@ -18,6 +18,13 @@ constexpr float kPi = 3.14159265358979323846f;
 
 inline int IRound(float v) { return (int)lroundf(v); }
 
+// Left-rail values: Font16 when they fit the rail column, else the narrower Font12
+// (3-character values such as "99+" or a battery "100" are 33 px in Font16 and
+// would be cut at the panel's left edge).
+sFONT* RailFont(const char* v) {
+    return TextWidth(v, &Font16) <= kLeftRailDividerX ? &Font16 : &Font12;
+}
+
 // Halo context + callback so the ownship crosshair can be drawn 9x (8 white
 // neighbors + 1 ink) via DrawOutlined. (Arrows and the scale bar now use
 // pre-baked sprites instead of live haloed drawing.)
@@ -46,7 +53,13 @@ void DrawMapScreen(Canvas& c, const MapScreenData& data) {
         (data.range_nm > 0.01f) ? (kOuterRingRadiusPx / data.range_nm) : 0.0f;
 
     // Traffic contacts, projected relative to ownship (equirectangular). Each
-    // arrow gets a white halo so it lifts off the range rings.
+    // arrow gets a white halo so it lifts off the range rings. Arrow pixels are
+    // clipped to the map window (between the rail dividers) minus the box holding
+    // the zoom label and scale bar, so they never cover those or the dividers.
+    const int scale_x1 = kScaleBarEndX - kScaleBarWidth;
+    const UiRect map_clip{kLeftRailDividerX + 2, 0, kRightRailDividerX - 1, kScreenHeight};
+    const UiRect label_box{scale_x1 - kScaleBarSpriteOriginX, kZoomTextY - 1, kZoomTextX + 2,
+                           kScreenHeight};
     if (data.ownship_valid && px_per_nm > 0.0f && data.contacts) {
         float coslat = cosf(data.ownship_lat_deg * kPi / 180.0f);
         for (uint16_t i = 0; i < data.num_contacts; i++) {
@@ -59,13 +72,22 @@ void DrawMapScreen(Canvas& c, const MapScreenData& data) {
             // land on the rails, scale bar, or zoom text.
             if (px < kLeftRailDividerX || px > kRightRailDividerX) continue;
             if (py < 0 || py >= kScreenHeight) continue;
+            if (label_box.Contains(px, py)) continue;  // under the zoom label / scale bar
             if (ct.selected) DrawRing(c, px, py, 8, 0, kBlack);
             // Blit the pre-rotated, pre-haloed arrow for this heading (1° steps)
             // instead of drawing a rotated polygon 9x.
             int heading = ((int)lroundf(ct.direction_deg) % 360 + 360) % 360;
             BlitSprite2bpp(c, px - kArrowSpriteCenterX, py - kArrowSpriteCenterY,
-                           kArrowSprites[heading], /*ink=*/kBlack, /*halo=*/kWhite);
+                           kArrowSprites[heading], /*ink=*/kBlack, /*halo=*/kWhite, map_clip,
+                           label_box);
         }
+    }
+
+    // Terrain cache allocation failed: terrain is drawn live (slower); say so on the panel.
+    if (data.terrain && TerrainCacheAllocFailed()) {
+        static const char kLowMem[] = "LOW MEM";
+        FillRectSafe(c, kLeftRailDividerX + 2, 0, TextWidth(kLowMem, &Font8) + 4, Font8.Height + 3, kWhite);
+        DrawText(c, kLeftRailDividerX + 4, 1, kLowMem, &Font8, kBlack);
     }
 
     // Ownship crosshair at map center (haloed).
@@ -82,7 +104,7 @@ void DrawMapScreen(Canvas& c, const MapScreenData& data) {
     for (int i = 0; i < kNumRailRows; i++) {
         const char* v = data.rail[i];
         if (v && *v)
-            DrawTextRightAlignedVCentered(c, kLeftRailDividerX, kLeftRailRowY[i], v, &Font16, kBlack);
+            DrawTextRightAlignedVCentered(c, kLeftRailDividerX, kLeftRailRowY[i], v, RailFont(v), kBlack);
     }
 
     // Battery value + glyph near the bottom of the left rail. The frame is a
@@ -90,7 +112,7 @@ void DrawMapScreen(Canvas& c, const MapScreenData& data) {
     if (data.batt_valid) {
         char buf[8];
         snprintf(buf, sizeof(buf), "%u", data.batt_pct);
-        DrawTextRightAlignedVCentered(c, kLeftRailDividerX, kBatteryValueRowY, buf, &Font16, kBlack);
+        DrawTextRightAlignedVCentered(c, kLeftRailDividerX, kBatteryValueRowY, buf, RailFont(buf), kBlack);
         BlitSprite(c, kBatteryGlyphX, kBatteryGlyphY, kBatteryFrameSprite, kBlack);
         // Fill bar: matches DrawBattery (bw=15, bh=9 -> inner fill at +2,+2).
         int fill = (int)lroundf((15 - 4) * (data.batt_pct / 100.0f));
@@ -118,7 +140,6 @@ void DrawMapScreen(Canvas& c, const MapScreenData& data) {
 
     // Scale bar: pre-baked haloed sprite. Its origin offset maps the sprite's
     // top-left to the (x1, bar_y) reference the live drawer used.
-    int scale_x1 = kScaleBarEndX - kScaleBarWidth;
     BlitSprite2bpp(c, scale_x1 - kScaleBarSpriteOriginX, kScaleBarY - kScaleBarSpriteOriginY,
                    kScaleBarSprite, /*ink=*/kBlack, /*halo=*/kWhite);
 }

@@ -5,7 +5,6 @@
 
 #include "aircraft_dictionary.hh"
 #include "canvas.hh"
-#include "co_alarm_test_screen.hh"
 #include "home_screen.hh"
 #include "map_screen.hh"
 #include "settings_screen.hh"
@@ -41,15 +40,10 @@ void ScreenManager::HandleButtons(uint8_t button_bits) {
             if (pressed & (1 << 0)) current_screen_ = UiScreen::kHome;  // Back
             break;
 
-        default:  // kCoAlarmTest, kDebug, kSettings, ...
+        default:  // kDebug, kSettings, ...
             if (pressed & (1 << 0)) current_screen_ = UiScreen::kHome;  // Back
             break;
     }
-
-    // "Sound only while OK is held" on the CO test screen: track the CURRENT OK level (active-low),
-    // not just the press edge. OK is bit2, so held == the bit is low.
-    co_alarm_test_ok_held_ =
-        (current_screen_ == UiScreen::kCoAlarmTest) && ((button_bits & (1 << 2)) == 0);
 
     prev_buttons_ = button_bits;
 }
@@ -89,26 +83,23 @@ void ScreenManager::Draw(Canvas& c, const MapDataSources& map_src,
             }
 
             // Left-rail port status strings, one per etched port: CO / GNSS /
-            // SUBG / 2.4G / 1090.
+            // SUBG / 2.4G / 1090. Counts above 99 show as "99+".
             static char rail_bufs[kNumRailRows][12];
             const auto& adsb_metrics = map_src.dict.metrics;
-            // CO: carbon monoxide concentration in ppm (blank when the sensor reading is invalid).
-            if (map_src.co_valid) {
-                snprintf(rail_bufs[0], sizeof rail_bufs[0], "%.0f", map_src.co_ppm);
-            } else {
-                rail_bufs[0][0] = '\0';
-            }
+            auto format_count = [](char* buf, size_t len, unsigned n) {
+                if (n > 99) snprintf(buf, len, "99+");
+                else snprintf(buf, len, "%u", n);
+            };
+            // CO: no CO reporting on any device; the row stays empty.
+            rail_bufs[0][0] = '\0';
             // GNSS: satellites used in the current fix (from the RP2040 metrics).
-            snprintf(rail_bufs[1], sizeof rail_bufs[1], "%u",
-                     (unsigned)map_src.gnss_num_satellites);
+            format_count(rail_bufs[1], sizeof rail_bufs[1], (unsigned)map_src.gnss_num_satellites);
             // SUBG: aircraft tracked via the sub-GHz (UAT) receiver.
-            snprintf(rail_bufs[2], sizeof rail_bufs[2], "%u",
-                     (unsigned)adsb_metrics.num_uat_aircraft);
+            format_count(rail_bufs[2], sizeof rail_bufs[2], (unsigned)adsb_metrics.num_uat_aircraft);
             // 2.4G: Wi-Fi link state.
             snprintf(rail_bufs[3], sizeof rail_bufs[3], "%s", map_src.wifi_up ? "UP" : "DN");
             // 1090: aircraft tracked via the 1090 MHz (Mode S) receiver.
-            snprintf(rail_bufs[4], sizeof rail_bufs[4], "%u",
-                     (unsigned)adsb_metrics.num_mode_s_aircraft);
+            format_count(rail_bufs[4], sizeof rail_bufs[4], (unsigned)adsb_metrics.num_mode_s_aircraft);
 
             static char zoom_label_buf[8];
             snprintf(zoom_label_buf, sizeof zoom_label_buf, "%dNM",
@@ -132,9 +123,6 @@ void ScreenManager::Draw(Canvas& c, const MapDataSources& map_src,
         }
         case UiScreen::kHome:
             DrawHomeScreen(c, menu_index_);
-            break;
-        case UiScreen::kCoAlarmTest:
-            DrawCoAlarmTestScreen(c, debug_src.co, co_alarm_test_ok_held_);
             break;
         case UiScreen::kSettings:
             DrawSettingsScreen(c);

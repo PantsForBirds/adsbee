@@ -53,10 +53,13 @@ constexpr int kBatteryValueRowY = kScreenHeight - kLeftRailRowY[0];  // 167
 // Zoom-level text and scale bar (bottom right of the map, left of the divider).
 constexpr int kZoomTextX = kRightRailDividerX - 4;  // 232
 constexpr int kZoomTextY = 162;
-constexpr int kScaleBarWidth = 42;
+// The bar is as long as the distance its label names: the label is the outer
+// ring's range, so the bar is the outer ring radius (it was 42 px, 0.6x the label).
+// tools/gen_ui_sprites.py bakes the sprite at this width.
+constexpr int kScaleBarWidth = (int)kOuterRingRadiusPx;  // 70
 // Moved left (was -31 = 205) to make room for the 3-digit zoom label ("200NM",
 // left edge ~x177), settled halfway between the original and the fully-left
-// position. Bar now spans 145..187.
+// position. Bar now spans 117..187.
 constexpr int kScaleBarEndX = kRightRailDividerX - 49;  // 187
 constexpr int kScaleBarY = 170;
 
@@ -66,7 +69,6 @@ constexpr int kNumRailRows = 5;
 enum class UiScreen {
     kHome,         // Top-level menu (boot default). Entries in kHomeMenu below.
     kMap,          // Live Map: moving-map / radar scope with traffic.
-    kCoAlarmTest,  // CO alarm test: hold OK to sound the buzzer siren.
     kDebug,        // Diagnostics: sensor telemetry dump (reachable via the menu).
     kSettings,     // WD.settings render (stubbed; not currently in the menu).
 };
@@ -80,7 +82,6 @@ struct MenuItem {
 constexpr MenuItem kHomeMenu[] = {
     {"Live Map", UiScreen::kMap},
     {"Diagnostics", UiScreen::kDebug},
-    {"CO Alarm Test", UiScreen::kCoAlarmTest},
 };
 constexpr int kHomeMenuCount = (int)(sizeof(kHomeMenu) / sizeof(kHomeMenu[0]));
 
@@ -120,7 +121,9 @@ struct MapScreenData {
     const char* zoom_label;  // e.g. "5NM"; shown next to the scale bar.
 
     // Left-rail status strings (CO / GNSS / SUBG / 2.4G / 1090), pre-formatted
-    // by the caller. Any entry may be nullptr/empty to skip that row.
+    // by the caller. Any entry may be nullptr/empty to skip that row (the CO row
+    // is always empty: no CO reporting). A value wider than the rail column is
+    // drawn in a smaller font.
     const char* rail[kNumRailRows];
 
     uint8_t batt_pct;

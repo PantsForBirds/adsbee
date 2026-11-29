@@ -1,0 +1,259 @@
+// Host unit test for ui_input.hh (ButtonDebouncer, RefreshPolicy) and their effect on
+// ScreenManager navigation. Not part of the ESP-IDF build (tools/ is not a source dir).
+//   g++ -std=c++17 -I.. test_ui_input.cpp -o /tmp/test_ui_input && /tmp/test_ui_input
+#include <cstdio>
+#include <vector>
+
+#include "ui_input.hh"
+
+using namespace winglet_ui;
+
+static int g_fail = 0;
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);      \
+            g_fail++;                                                   \
+        }                                                               \
+    } while (0)
+
+// Feed a raw key trace sampled every `dt` ms; return the debounced press edges
+// (1->0 transitions on any bit) and long-press events seen, as in ScreenManager.
+struct Run {
+    int presses[4] = {};
+    int longs[4] = {};
+};
+static Run Feed(ButtonDebouncer& d, const std::vector<uint8_t>& raw, uint32_t dt, uint32_t t0 = 0) {
+    Run r;
+    uint8_t prev = d.stable();
+    uint32_t t = t0;
+    for (uint8_t b : raw) {
+        uint8_t s = d.Update(b, t);
+        uint8_t pressed = (uint8_t)(prev & ~s);
+        for (int k = 0; k < 4; k++) {
+            if (pressed & (1 << k)) r.presses[k]++;
+            if (d.long_press_events() & (1 << k)) r.longs[k]++;
+        }
+        prev = s;
+        t += dt;
+    }
+    return r;
+}
+static std::vector<uint8_t> Hold(uint8_t bits, int n) { return std::vector<uint8_t>(n, bits); }
+static std::vector<uint8_t> Cat(std::vector<std::vector<uint8_t>> parts) {
+    std::vector<uint8_t> v;
+    for (auto& p : parts) v.insert(v.end(), p.begin(), p.end());
+    return v;
+}
+
+static void TestDebounce() {
+    const uint8_t kNone = 0xFF, kBack = 0xFE, kOk = 0xFB;
+    {  // single-sample glitch on bit 0 (Rev A flash-CS): ignored at 10 ms and 33 ms loop periods
+        for (uint32_t dt : {10u, 33u}) {
+            ButtonDebouncer d;
+            Run r = Feed(d, Cat({Hold(kNone, 5), Hold(kBack, 1), Hold(kNone, 5)}), dt);
+            CHECK(r.presses[0] == 0);
+        }
+    }
+    {  // 20 ms glitch at 10 ms sampling (2 samples) is still below 25 ms: ignored
+        ButtonDebouncer d;
+        Run r = Feed(d, Cat({Hold(kNone, 5), Hold(kBack, 2), Hold(kNone, 5)}), 10);
+        CHECK(r.presses[0] == 0);
+    }
+    {  // a real 100 ms press -> exactly one press, accepted within ~30 ms, no long press
+        ButtonDebouncer d;
+        Run r = Feed(d, Cat({Hold(kNone, 3), Hold(kOk, 10), Hold(kNone, 10)}), 10);
+        CHECK(r.presses[2] == 1);
+        CHECK(r.longs[2] == 0);
+        ButtonDebouncer d2;
+        Feed(d2, Hold(kNone, 3), 10);
+        d2.Update(kOk, 30);
+        CHECK(d2.stable() == kNone);  // first sample: not yet
+        d2.Update(kOk, 40);
+        CHECK(d2.stable() == kNone);  // 10 ms
+        d2.Update(kOk, 55);
+        CHECK(d2.stable() == kOk);    // 25 ms: accepted
+    }
+    {  // contact bounce on press and release -> one press
+        ButtonDebouncer d;
+        Run r = Feed(d, Cat({Hold(kNone, 3), {kOk, kNone, kOk, kNone}, Hold(kOk, 10), {kNone, kOk}, Hold(kNone, 10)}),
+                     5);
+        CHECK(r.presses[2] == 1);
+    }
+    {  // long press: held 1.5 s -> one press edge (unchanged short-press behaviour) + one long event
+        ButtonDebouncer d;
+        Run r = Feed(d, Cat({Hold(kNone, 3), Hold(kOk, 150), Hold(kNone, 10)}), 10);
+        CHECK(r.presses[2] == 1);
+        CHECK(r.longs[2] == 1);
+    }
+    {  // two separate long presses -> two events; a 700 ms hold -> none
+        ButtonDebouncer d;
+        Run r = Feed(d, Cat({Hold(kOk, 100), Hold(kNone, 10), Hold(kOk, 100), Hold(kNone, 10), Hold(kOk, 70),
+                             Hold(kNone, 10)}),
+                     10, 1000);
+        CHECK(r.presses[2] == 3);
+        CHECK(r.longs[2] == 2);
+    }
+    {  // keys are independent: Back glitch during an OK hold does not disturb OK
+        ButtonDebouncer d;
+        Run r = Feed(d, Cat({Hold(kNone, 2), Hold(kOk, 5), Hold(kOk & kBack, 1), Hold(kOk, 5), Hold(kNone, 5)}), 10);
+        CHECK(r.presses[2] == 1);
+        CHECK(r.presses[0] == 0);
+    }
+    {  // timer wrap (uint32 ms) does not break debounce or long press
+        ButtonDebouncer d;
+        Run r = Feed(d, Cat({Hold(kNone, 2), Hold(kOk, 100), Hold(kNone, 5)}), 10, 0xFFFFFFFFu - 200u);
+        CHECK(r.presses[2] == 1);
+        CHECK(r.longs[2] == 1);
+    }
+}
+
+// Key presses: press_events() fires once per debounced press, never for glitches,
+// releases or long-press holds.
+static void TestPressEvents() {
+    const uint8_t kNone = 0xFF, kOk = 0xFB, kUp = 0xF7;
+    ButtonDebouncer d;
+    int events = 0, up_events = 0;
+    uint32_t t = 0;
+    auto feed = [&](uint8_t b, int n) {
+        for (int i = 0; i < n; i++, t += 10) {
+            d.Update(b, t);
+            events += d.press_events() != 0;
+            up_events += (d.press_events() & (1 << 3)) != 0;
+        }
+    };
+    feed(kNone, 3);
+    feed(kOk, 1);
+    feed(kNone, 3);  // glitch: no event
+    CHECK(events == 0);
+    feed(kOk, 150);  // long hold: exactly one press event
+    feed(kNone, 5);
+    CHECK(events == 1);
+    feed(kUp, 5);
+    feed(kNone, 5);
+    CHECK(events == 2);
+    CHECK(up_events == 1);
+}
+
+// Key-driven redraws bypass the 1 Hz cap and the dirty check; data-driven ones do not.
+static void TestInputRefresh() {
+    using K = RefreshKind;
+    {  // a press right after a refresh is pushed at once (well inside the cap)
+        RefreshPolicy p;
+        p.Decide(1, 0, 0);
+        CHECK(p.Decide(2, 0, 1000) == K::kPartial);
+        CHECK(!p.WantsFrame(0, 1050));
+        p.NoteInput();
+        CHECK(p.WantsFrame(0, 1050));
+        CHECK(p.Decide(3, 0, 1050) == K::kPartial);
+        // ...and a second press 80 ms later too (menu stepping)
+        p.NoteInput();
+        CHECK(p.Decide(4, 0, 1130) == K::kPartial);
+        // the input is consumed: a data change 50 ms later is capped again
+        CHECK(!p.WantsFrame(0, 1180));
+        CHECK(p.Decide(5, 0, 1180) == K::kNone);
+        CHECK(p.Decide(5, 0, 2130) == K::kPartial);
+    }
+    {  // a press whose frame happens to be identical is still pushed (no dirty check)
+        RefreshPolicy p;
+        p.Decide(7, 0, 0);
+        p.NoteInput();
+        CHECK(p.Decide(7, 0, 100) == K::kPartial);
+    }
+    {  // a press that changes screen gets the full refresh at once
+        RefreshPolicy p;
+        p.Decide(1, 0, 0);
+        p.NoteInput();
+        CHECK(p.WantsFrame(1, 10));
+        CHECK(p.Decide(2, 1, 10) == K::kFull);
+        CHECK(p.Decide(3, 1, 20) == K::kNone);  // input consumed by the full refresh
+    }
+    {  // input pending while the panel is busy: still wanted on a later loop, not lost
+        RefreshPolicy p;
+        p.Decide(1, 0, 0);
+        p.NoteInput();
+        CHECK(p.WantsFrame(0, 30));
+        CHECK(p.WantsFrame(0, 300));  // caller skipped drawing (busy) until now
+        CHECK(p.Decide(2, 0, 300) == K::kPartial);
+    }
+    {  // input partials count toward the periodic full; the full comes on the next data frame
+        RefreshPolicy p;
+        p.Decide(0, 0, 0);
+        for (int i = 1; i <= RefreshPolicy::kPartialsPerFull; i++) {
+            p.NoteInput();
+            CHECK(p.Decide(i, 0, i * 50) == K::kPartial);
+        }
+        p.NoteInput();
+        CHECK(p.Decide(99, 0, 2000) == K::kPartial);  // never a slow full on a key press
+        CHECK(p.Decide(99, 0, 3000) == K::kFull);     // frozen data: ghost-clearing full once
+        CHECK(p.Decide(99, 0, 4000) == K::kNone);
+    }
+}
+
+static void TestRefresh() {
+    using K = RefreshKind;
+    {  // first frame full; identical frames never refresh (frozen data)
+        RefreshPolicy p;
+        CHECK(p.Decide(1, 0, 0) == K::kFull);
+        int n = 0;
+        for (uint32_t t = 10; t < 40000; t += 33) n += p.Decide(1, 0, t) != K::kNone;
+        CHECK(n == 0);
+    }
+    {  // changing every loop (30 Hz) -> partials at <= 1 Hz
+        RefreshPolicy p;
+        p.Decide(0, 1, 0);
+        int partials = 0, fulls = 0;
+        uint32_t h = 1;
+        for (uint32_t t = 33; t <= 20000; t += 33) {
+            K k = p.Decide(h++, 1, t);
+            partials += k == K::kPartial;
+            fulls += k == K::kFull;
+        }
+        CHECK(partials + fulls <= 20);
+        CHECK(partials + fulls >= 19);
+    }
+    {  // full refresh after every kPartialsPerFull partials
+        RefreshPolicy p;
+        p.Decide(0, 1, 0);
+        std::vector<K> seq;
+        for (int i = 1; i <= 3 * (RefreshPolicy::kPartialsPerFull + 1); i++) seq.push_back(p.Decide(i, 1, i * 1000));
+        int run = 0, max_run = 0, fulls = 0;
+        for (K k : seq) {
+            if (k == K::kPartial) { run++; if (run > max_run) max_run = run; }
+            if (k == K::kFull) { CHECK(run == RefreshPolicy::kPartialsPerFull); run = 0; fulls++; }
+            CHECK(k != K::kNone);
+        }
+        CHECK(max_run == RefreshPolicy::kPartialsPerFull);
+        CHECK(fulls == 3);
+    }
+    {  // screen change -> full immediately, even inside the rate cap and with the same hash
+        RefreshPolicy p;
+        p.Decide(5, 0, 0);
+        CHECK(p.Decide(6, 0, 1000) == K::kPartial);
+        CHECK(p.WantsFrame(1, 1100));
+        CHECK(p.Decide(6, 1, 1100) == K::kFull);
+        CHECK(!p.WantsFrame(1, 1200));
+        CHECK(p.WantsFrame(1, 2100));
+    }
+    {  // a change inside the cap is deferred, not lost
+        RefreshPolicy p;
+        p.Decide(1, 0, 0);
+        CHECK(p.Decide(2, 0, 500) == K::kNone);
+        CHECK(p.Decide(2, 0, 1000) == K::kPartial);
+    }
+    {  // hash: identical buffers equal, a single bit flip differs
+        uint8_t a[5808] = {}, b[5808] = {};
+        CHECK(RefreshPolicy::HashFrame(a, sizeof a) == RefreshPolicy::HashFrame(b, sizeof b));
+        b[4000] ^= 0x10;
+        CHECK(RefreshPolicy::HashFrame(a, sizeof a) != RefreshPolicy::HashFrame(b, sizeof b));
+    }
+}
+
+int main() {
+    TestDebounce();
+    TestRefresh();
+    TestPressEvents();
+    TestInputRefresh();
+    printf(g_fail ? "%d FAILED\n" : "all ui_input tests passed\n", g_fail);
+    return g_fail ? 1 : 0;
+}

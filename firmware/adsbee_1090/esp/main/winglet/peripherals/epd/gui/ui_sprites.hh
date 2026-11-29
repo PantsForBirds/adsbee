@@ -36,6 +36,15 @@ void BlitSprite(Canvas& c, int x, int y, const Sprite1bpp& s, uint16_t ink);
 // value-2 pixels in `halo`, value-0 skipped.
 void BlitSprite2bpp(Canvas& c, int x, int y, const Sprite2bpp& s, uint16_t ink, uint16_t halo);
 
+// Half-open pixel rectangle [x0,x1) x [y0,y1).
+struct UiRect {
+    int x0, y0, x1, y1;
+    bool Contains(int x, int y) const { return x >= x0 && x < x1 && y >= y0 && y < y1; }
+};
+// Same as BlitSprite2bpp, but only pixels inside `clip` and outside `exclude` are drawn.
+void BlitSprite2bpp(Canvas& c, int x, int y, const Sprite2bpp& s, uint16_t ink, uint16_t halo,
+                    const UiRect& clip, const UiRect& exclude);
+
 // ---- Baked sprite tables (defined in ui_sprites_data.cpp) ------------------
 // Right-rail icons + battery frame (1bpp, ink-only — no halo, matching the
 // live icons). Battery internal fill bar is still drawn live from pct.

@@ -1,5 +1,6 @@
 #include "ui_primitives.hh"
 
+#include <climits>
 #include <cmath>
 #include <cstring>
 
@@ -40,15 +41,21 @@ void BlitSprite(Canvas& c, int x, int y, const Sprite1bpp& s, uint16_t ink) {
 }
 
 void BlitSprite2bpp(Canvas& c, int x, int y, const Sprite2bpp& s, uint16_t ink, uint16_t halo) {
+    const UiRect all{INT_MIN, INT_MIN, INT_MAX, INT_MAX}, none{0, 0, 0, 0};
+    BlitSprite2bpp(c, x, y, s, ink, halo, all, none);
+}
+
+void BlitSprite2bpp(Canvas& c, int x, int y, const Sprite2bpp& s, uint16_t ink, uint16_t halo,
+                    const UiRect& clip, const UiRect& exclude) {
     int stride = (s.w * 2 + 7) / 8;
     for (int row = 0; row < s.h; row++) {
         const uint8_t* p = s.bits + row * stride;
         for (int col = 0; col < s.w; col++) {
             uint8_t val = (p[col >> 2] >> (6 - 2 * (col & 3))) & 0x3;
-            if (val == 1)
-                SetPixelSafe(c, x + col, y + row, ink);
-            else if (val == 2)
-                SetPixelSafe(c, x + col, y + row, halo);
+            if (val != 1 && val != 2) continue;
+            const int px = x + col, py = y + row;
+            if (!clip.Contains(px, py) || exclude.Contains(px, py)) continue;
+            SetPixelSafe(c, px, py, val == 1 ? ink : halo);
         }
     }
 }

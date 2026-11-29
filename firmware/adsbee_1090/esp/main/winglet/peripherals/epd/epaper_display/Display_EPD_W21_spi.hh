@@ -138,6 +138,7 @@ class DisplayEpdW21 {
   void Display() { Display(canvas_->data()); }
   void DisplayBlocking() { DisplayBlocking(canvas_->data()); }
   void DisplayFast() { DisplayFast(canvas_->data()); }
+  void DisplayFastRebase() { DisplayFastRebase(canvas_->data()); }
   void DisplayFaster(PartialLut lut) { DisplayFaster(canvas_->data(), lut); }
 
   // Full-screen refresh (fast waveform). This FLASHES/inverts the whole panel
@@ -159,6 +160,13 @@ class DisplayEpdW21 {
   // still accumulates over many frames — intersperse a periodic Display() to
   // clear it. Must be called only when !IsBusy() (after the first call).
   void DisplayFast(uint8_t* image);
+
+  // Full (OTP, flashing) refresh of `image` that also re-stages it as the
+  // DisplayFast() base, like DisplayFast()'s first call but NON-BLOCKING (the
+  // caller gates on !IsBusy() as for DisplayFast()). Use it for the periodic
+  // ghost-clearing full refresh between partials, so the next DisplayFast() is a
+  // differential update again (Display() would force a second, blocking re-stage).
+  void DisplayFastRebase(uint8_t* image);
 
   // Like DisplayFast() but uses the vendor's custom partial-refresh waveform
   // LUT (~0.3 s) instead of the controller's built-in OTP partial waveform.
@@ -268,8 +276,9 @@ class DisplayEpdW21 {
   // Prepares the panel for partial (Display Mode 2) refresh: enables RAM
   // ping-pong (0x37 F[6]), locks the border (0x3C=0x80), and stages `base` into
   // both RAM banks with one clean full refresh so the first differential update
-  // has a reference. Sets partial_ready_. Blocking (the base full refresh waits).
-  bool InitPartial(const uint8_t* base);
+  // has a reference. Sets partial_ready_. Blocking (the base full refresh waits)
+  // unless `wait` is false (DisplayFastRebase(): the caller polls IsBusy()).
+  bool InitPartial(const uint8_t* base, bool wait = true);
 
   // Prepares the panel for the vendor custom-LUT partial path (DisplayFaster):
   // HW reset, restore gate/entry/window config, upload the custom waveform LUT
