@@ -12,7 +12,7 @@
 #include "esp_system.h"
 #include "network_time.hh"
 #include "pico.hh"               // pico_ll.ForceBlinkNetworkLED() for kAddrLEDBlink.
-#include "remote_id_manager.hh"  // remote_id_manager.GetOutQueue() for the ESP32 -> RP2040 Remote ID pull.
+#include "remote_id_manager.hh"  // remote_id_manager.WithOutQueue() for the ESP32 -> RP2040 Remote ID pull.
 #include "task_utils.hh"
 #ifdef CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
 #include "esp_core_dump.h"
@@ -529,8 +529,10 @@ bool ObjectDictionary::GetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
                 return false;
             }
 
-            CompositeArray::RawPackets raw_packets = CompositeArray::PackRawPacketsBuffer(
-                buf, buf_len, nullptr, nullptr, nullptr, remote_id_manager.GetOutQueue());
+            CompositeArray::RawPackets raw_packets =
+                remote_id_manager.WithOutQueue([&](PFBQueue<RawRemoteIDPacket>* out_queue) {
+                    return CompositeArray::PackRawPacketsBuffer(buf, buf_len, nullptr, nullptr, nullptr, out_queue);
+                });
             if (raw_packets.IsValid() == false) {
                 CONSOLE_ERROR("ObjectDictionary::GetBytes",
                               "Failed to pack CompositeArray::RawPackets into buffer for reading.");
@@ -642,8 +644,10 @@ void ObjectDictionary::UpdateDeviceStatus() {
     // Length of Remote ID packets queued for the RP2040 to pull (header-only == nothing pending). The RP2040 polls this
     // in ESP32::Update() and issues a kAddrCompositeArrayRawPackets read when it exceeds the header size. Mirrors the
     // CC1312's pending_raw_packets_len_bytes pull mechanism (see the ON_TI branch below).
-    device_status.pending_raw_packets_len_bytes = CompositeArray::CalculateRawPacketsBufferLength(
-        nullptr, nullptr, nullptr, remote_id_manager.GetOutQueue());
+    device_status.pending_raw_packets_len_bytes =
+        remote_id_manager.WithOutQueue([](PFBQueue<RawRemoteIDPacket>* out_queue) {
+            return CompositeArray::CalculateRawPacketsBufferLength(nullptr, nullptr, nullptr, out_queue);
+        });
     static constexpr uint32_t kMsPerDay = 86400000;
     uint32_t utc_ms_of_day, utc_local_ms;
     device_status.network_utc_time_valid = network_time.GetUTC(utc_ms_of_day, utc_local_ms);
