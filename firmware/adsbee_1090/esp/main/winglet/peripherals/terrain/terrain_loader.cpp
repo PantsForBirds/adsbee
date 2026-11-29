@@ -19,8 +19,8 @@ constexpr float kNmPerDegLat = 60.0f;
 // Half-window in ring-radii. The visible map (center to a corner) is ~2 ring-
 // radii, so 2.2 covers the screen with a small margin.
 constexpr float kHalfWindowRings = 2.2f;
-// Matches the renderer's px_per_nm = kOuterRingRadiusPx / range_nm.
-constexpr float kOuterRingRadiusPx = 70.0f;
+// Matches the traffic scope's ring (ui_scope, r 66 px since t-0474): px_per_nm = 66 / range_nm.
+constexpr float kOuterRingRadiusPx = 66.0f;
 
 // Max stored payload we accept for one block. The host picks the smaller of
 // {plain deflate, predictor+deflate}; DEFLATE's stored-block worst case is raw +

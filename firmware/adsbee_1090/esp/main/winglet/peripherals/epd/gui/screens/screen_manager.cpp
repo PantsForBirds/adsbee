@@ -1,136 +1,230 @@
 #include "screen_manager.hh"
 
+#include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <new>
 #include <variant>
 
 #include "aircraft_dictionary.hh"
-#include "canvas.hh"
-#include "home_screen.hh"
-#include "map_screen.hh"
-#include "settings_screen.hh"
-// debug_screen.hh comes in via screen_manager.hh.
+#include "bq27427.hh"
+#include "comms.hh"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "hal.hh"
+#include "ltr_329.hh"
+#include "mp2722.hh"
+#include "object_dictionary.hh"
+#include "settings.hh"
+#include "sensor_fusion.hh"
+#include "spa06_003.hh"
 
 namespace winglet_ui {
 
-void ScreenManager::HandleButtons(uint8_t button_bits) {
-    // Active-low: a press is a 1->0 transition on that bit. Fire once per press.
-    // Buttons: bit3 = Up, bit1 = Down, bit2 = OK, bit0 = Back.
-    uint8_t pressed = (uint8_t)(prev_buttons_ & ~button_bits);  // bits that went 0
+static_assert(kUiMaxTraffic >= AircraftDictionary::kMaxNumAircraft, "UiFrame traffic storage must hold the whole dictionary");
 
-    switch (current_screen_) {
-        case UiScreen::kHome:
-            if (pressed & (1 << 3)) {  // Up -> previous menu item
-                if (menu_index_ > 0) menu_index_--;
-            }
-            if (pressed & (1 << 1)) {  // Down -> next menu item
-                if (menu_index_ < kHomeMenuCount - 1) menu_index_++;
-            }
-            if (pressed & (1 << 2)) current_screen_ = kHomeMenu[menu_index_].target;  // OK -> select
-            // Back on Home: do nothing (top level).
-            break;
-
-        case UiScreen::kMap:
-            if (pressed & (1 << 3)) {  // Up -> zoom in (toward closest range)
-                if (zoom_index_ > 0) zoom_index_--;
-            }
-            if (pressed & (1 << 1)) {  // Down -> zoom out (toward farthest range)
-                if (zoom_index_ < kNumZoomLevels - 1) zoom_index_++;
-            }
-            // OK: no-op on the map (no longer opens the debug screen).
-            if (pressed & (1 << 0)) current_screen_ = UiScreen::kHome;  // Back
-            break;
-
-        default:  // kDebug, kSettings, ...
-            if (pressed & (1 << 0)) current_screen_ = UiScreen::kHome;  // Back
-            break;
-    }
-
-    prev_buttons_ = button_bits;
+// Big buffers go to PSRAM only: the WiFi driver needs the internal DMA-capable RAM (t-0455).
+template <typename T>
+static T* NewInPsram(size_t n = 1) {
+    void* p = heap_caps_calloc(n, sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) return nullptr;
+    T* t = static_cast<T*>(p);
+    for (size_t i = 0; i < n; i++) new (&t[i]) T();
+    return t;
 }
 
-void ScreenManager::Draw(Canvas& c, const MapDataSources& map_src,
-                         const DebugScreenSources& debug_src) {
-    c.Clear(kWhite);
+ScreenManager::~ScreenManager() {
+    if (shell_) { shell_->~Shell(); heap_caps_free(shell_); }
+    if (work_) heap_caps_free(work_);
+    if (traffic_) heap_caps_free(traffic_);
+}
 
-    switch (current_screen_) {
-        case UiScreen::kMap: {
-            // Collect plottable traffic contacts from the ADS-B dictionary into a
-            // static buffer sized to the dictionary's own cap (no extra cap).
-            static UiContact ui_contacts[AircraftDictionary::kMaxNumAircraft];
-            uint16_t num_contacts = 0;
-            for (const auto& itr : map_src.dict.dict) {
-                if (num_contacts >= AircraftDictionary::kMaxNumAircraft) break;
-                const float* lat = nullptr;
-                const float* lon = nullptr;
-                float dir = 0.0f;
-                bool dir_is_heading = false;
-                if (const ModeSAircraft* a = std::get_if<ModeSAircraft>(&itr.second)) {
-                    if (!a->HasBitFlag(ModeSAircraft::kBitFlagPositionValid)) continue;
-                    lat = &a->latitude_deg;
-                    lon = &a->longitude_deg;
-                    dir = a->direction_deg;
-                    dir_is_heading = a->HasBitFlag(ModeSAircraft::kBitFlagDirectionIsHeading);
-                } else if (const UATAircraft* u = std::get_if<UATAircraft>(&itr.second)) {
-                    if (!u->HasBitFlag(UATAircraft::kBitFlagPositionValid)) continue;
-                    lat = &u->latitude_deg;
-                    lon = &u->longitude_deg;
-                    dir = u->direction_deg;
-                    dir_is_heading = u->HasBitFlag(UATAircraft::kBitFlagDirectionIsHeading);
-                } else {
-                    continue;
-                }
-                ui_contacts[num_contacts++] = {*lat, *lon, dir, dir_is_heading, /*selected=*/false};
-            }
-
-            // Left-rail port status strings, one per etched port: CO / GNSS /
-            // SUBG / 2.4G / 1090. Counts above 99 show as "99+".
-            static char rail_bufs[kNumRailRows][12];
-            const auto& adsb_metrics = map_src.dict.metrics;
-            auto format_count = [](char* buf, size_t len, unsigned n) {
-                if (n > 99) snprintf(buf, len, "99+");
-                else snprintf(buf, len, "%u", n);
-            };
-            // CO: no CO reporting on any device; the row stays empty.
-            rail_bufs[0][0] = '\0';
-            // GNSS: satellites used in the current fix (from the RP2040 metrics).
-            format_count(rail_bufs[1], sizeof rail_bufs[1], (unsigned)map_src.gnss_num_satellites);
-            // SUBG: aircraft tracked via the sub-GHz (UAT) receiver.
-            format_count(rail_bufs[2], sizeof rail_bufs[2], (unsigned)adsb_metrics.num_uat_aircraft);
-            // 2.4G: Wi-Fi link state.
-            snprintf(rail_bufs[3], sizeof rail_bufs[3], "%s", map_src.wifi_up ? "UP" : "DN");
-            // 1090: aircraft tracked via the 1090 MHz (Mode S) receiver.
-            format_count(rail_bufs[4], sizeof rail_bufs[4], (unsigned)adsb_metrics.num_mode_s_aircraft);
-
-            static char zoom_label_buf[8];
-            snprintf(zoom_label_buf, sizeof zoom_label_buf, "%dNM",
-                     (int)kZoomLadderNm[zoom_index_]);
-
-            MapScreenData map_data{};
-            map_data.contacts = ui_contacts;
-            map_data.num_contacts = num_contacts;
-            map_data.ownship_valid = map_src.ownship_valid;
-            map_data.ownship_lat_deg = map_src.ownship_lat_deg;
-            map_data.ownship_lon_deg = map_src.ownship_lon_deg;
-            map_data.range_nm = kZoomLadderNm[zoom_index_];
-            map_data.zoom_label = zoom_label_buf;
-            for (int i = 0; i < kNumRailRows; i++) map_data.rail[i] = rail_bufs[i];
-            map_data.batt_pct = map_src.batt_pct;
-            map_data.batt_valid = map_src.batt_valid;
-            map_data.terrain = map_src.terrain;
-
-            DrawMapScreen(c, map_data);
-            break;
-        }
-        case UiScreen::kHome:
-            DrawHomeScreen(c, menu_index_);
-            break;
-        case UiScreen::kSettings:
-            DrawSettingsScreen(c);
-            break;
-        case UiScreen::kDebug:
-            DrawDebugScreen(c, debug_src);
-            break;
+bool ScreenManager::Init(SettingsStore* store) {
+    work_ = NewInPsram<UiWork>();
+    traffic_ = NewInPsram<UiTraffic>(kUiMaxTraffic);
+    void* sh = heap_caps_calloc(1, sizeof(Shell), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!work_ || !traffic_ || !sh) {
+        ESP_LOGE("ScreenManager", "PSRAM allocation failed (work %u B, traffic %u B, shell %u B): UI disabled",
+                 (unsigned)sizeof(UiWork), (unsigned)(sizeof(UiTraffic) * kUiMaxTraffic), (unsigned)sizeof(Shell));
+        if (sh) heap_caps_free(sh);
+        return false;
     }
+    shell_ = new (sh) Shell(*work_, store);
+    frame_.traffic = traffic_;
+    ESP_LOGI("ScreenManager", "UI storage in PSRAM: work %u B, traffic %u B, shell %u B", (unsigned)sizeof(UiWork),
+             (unsigned)(sizeof(UiTraffic) * kUiMaxTraffic), (unsigned)sizeof(Shell));
+    return true;
+}
+
+bool ScreenManager::HandleKeys(const ButtonDebouncer& keys) {
+    if (!shell_ || !have_frame_) return false;
+    // Expander B bits: bit3 Up, bit2 OK, bit1 Down, bit0 Back (active low).
+    static const Key kKeyOfBit[4] = {Key::kBack, Key::kDown, Key::kOk, Key::kUp};
+    bool any = false;
+    for (int b = 0; b < 4; b++) {
+        const uint8_t m = (uint8_t)(1u << b);
+        if (keys.press_events() & m) { shell_->OnKey(kKeyOfBit[b], KeyEv::kPress); any = true; }
+        if (keys.long_press_events() & m) { shell_->OnKey(kKeyOfBit[b], KeyEv::kLong); any = true; }
+        if (keys.short_events() & m) { shell_->OnKey(kKeyOfBit[b], KeyEv::kShort); any = true; }
+    }
+    return any;
+}
+
+static void CopyCallsign(char* dst, size_t n, const char* cs) {
+    // the dictionary's placeholder is "?"; trailing spaces are trimmed by CallsignOf()
+    if (!cs || !std::strcmp(cs, "?")) { dst[0] = 0; return; }
+    snprintf(dst, n, "%s", cs);
+}
+
+template <typename A>
+static void FillTraffic(UiTraffic& t, const A& a, TrafficSrc src, uint32_t rx_now_ms) {
+    t = UiTraffic();
+    t.uid = a.GetUID();
+    snprintf(t.hex, sizeof t.hex, "%06x", (unsigned)(a.icao_address & 0xFFFFFFu));
+    CopyCallsign(t.callsign, sizeof t.callsign, a.callsign);
+    if (a.squawk != ADSBTypes::kSquawkCodeNotYetReceived) snprintf(t.squawk, sizeof t.squawk, "%04u", (unsigned)(a.squawk % 10000u));
+    t.src = src;
+    if (a.HasBitFlag(A::kBitFlagPositionValid)) { t.lat_deg = a.latitude_deg; t.lon_deg = a.longitude_deg; }
+    if (a.HasBitFlag(A::kBitFlagDirectionValid)) t.direction_deg = a.direction_deg;
+    if (a.HasBitFlag(A::kBitFlagBaroAltitudeValid)) t.baro_alt_ft = a.baro_altitude_ft;
+    if (a.HasBitFlag(A::kBitFlagGNSSAltitudeValid)) t.gnss_alt_ft = a.gnss_altitude_ft;
+    if (a.HasBitFlag(A::kBitFlagHorizontalSpeedValid)) t.speed_kts = a.speed_kts;
+    if (a.HasBitFlag(A::kBitFlagBaroVerticalRateValid)) t.vrate_fpm = a.baro_vertical_rate_fpm;
+    else if (a.HasBitFlag(A::kBitFlagGNSSVerticalRateValid)) t.vrate_fpm = a.gnss_vertical_rate_fpm;
+    t.airborne = a.HasBitFlag(A::kBitFlagIsAirborne);
+    // The ESP32's own dictionary stamps each message with its get_time_since_boot_ms() on ingest.
+    t.age_s = AgeSeconds(rx_now_ms, a.last_message_timestamp_ms);
+    t.last_update_ms = a.last_track_update_timestamp_ms;  // only its changes matter (positions per second)
+}
+
+void ScreenManager::BuildFrame(const UiSources& src) {
+    UiFrame& f = frame_;
+    const auto& m = *static_cast<const AircraftDictionary::Metrics*>(src.rx_metrics);
+    const auto& st = *static_cast<const ObjectDictionary::RP2040DeviceStatus*>(src.rp2040_status);
+    f.seq++;
+    // UTC from the GNSS (RMC time + date, forwarded by the RP2040 in its metrics), anchored to now_ms. Before the
+    // first GNSS time the model runs on uptime seconds and the clock shows "--:--" (time_valid = false).
+    utc_.Note(m.gnss_utc_unix_s, src.now_ms);
+    f.t_unix = utc_.TUnix(src.now_ms);
+    f.time_valid = utc_.Valid();
+    f.fixed = st.rx_position.source == SettingsManager::RxPosition::kPositionSourceFixed;
+    // ownship
+    f.ownship = UiFrame::Ownship();
+    f.ownship.valid = st.rx_position_available;
+    if (st.rx_position_available) {
+        f.ownship.lat_deg = st.rx_position.latitude_deg;
+        f.ownship.lon_deg = st.rx_position.longitude_deg;
+        f.ownship.baro_alt_ft = st.rx_position.baro_altitude_ft;
+        f.ownship.gnss_alt_ft = st.rx_position.gnss_altitude_ft;
+        f.ownship.track_deg = st.rx_position.heading_deg;
+        f.ownship.gs_kts = st.gnss_speed_kts >= 0 ? st.gnss_speed_kts : (double)st.rx_position.speed_kts;
+    }
+    // ownship on-ground: not known on the device; the model's "we are flying" = GS > 40 kt (BUILD_SPEC §9)
+    f.gnss.fix = m.gnss_fix;
+    f.gnss.num_sats = m.gnss_num_satellites;
+    f.gnss.hdop = m.gnss_fix ? m.gnss_hdop : 99;
+    // traffic (message ages on the dictionary's clock, which is not src.now_ms)
+    const uint32_t rx_now_ms = get_time_since_boot_ms();
+    int n = 0;
+    for (const auto& itr : src.dict.dict) {
+        if (n >= kUiMaxTraffic) break;
+        if (const ModeSAircraft* a = std::get_if<ModeSAircraft>(&itr.second)) {
+            FillTraffic(traffic_[n++], *a, TrafficSrc::kModeS, rx_now_ms);
+            rx_age_.Note(a->last_message_timestamp_ms);
+        } else if (const UATAircraft* u = std::get_if<UATAircraft>(&itr.second)) {
+            FillTraffic(traffic_[n++], *u, TrafficSrc::kUat, rx_now_ms);
+            rx_age_.Note(u->last_message_timestamp_ms);
+        }
+    }
+    f.traffic = traffic_;
+    f.num_traffic = n;
+    f.traffic_metrics = UiFrame::TrafficMetrics();
+    f.traffic_metrics.num_mode_s_aircraft = src.dict.metrics.num_mode_s_aircraft;
+    f.traffic_metrics.num_uat_aircraft = src.dict.metrics.num_uat_aircraft;
+    // Message rates per second (1 s windows), as the web metrics combine them (adsbee_server.cpp): 1090 from the
+    // ESP32's own dictionary (it decodes the packets), UAT from the RP2040's metrics. Positions per second: the UI
+    // counts position updates itself (last_update_ms changes).
+    f.traffic_metrics.valid_extended_squitter_frames = src.dict.metrics.valid_extended_squitter_frames;
+    f.traffic_metrics.valid_uat_adsb_frames = m.valid_uat_adsb_frames;
+    f.traffic_metrics.valid_uat_uplink_frames = m.valid_uat_uplink_frames;
+    // AHRS
+    f.ahrs.valid = src.fusion.IsAttitudeValid();
+    f.ahrs.pitch_deg = src.fusion.GetPitchDeg();
+    f.ahrs.roll_deg = src.fusion.GetRollDeg();
+    f.ahrs.heading_deg = src.fusion.GetHeadingDeg();
+    f.ahrs.turn_rate_dps = std::isnan(src.fusion.GetTurnRateDps()) ? kNull : src.fusion.GetTurnRateDps();
+    f.ahrs.g_load = std::isnan(src.fusion.GetGLoad()) ? 1 : src.fusion.GetGLoad();
+    // power
+    f.charger.power_good = src.mp.IsPowerGood();
+    const auto cs = src.mp.GetChargeStatus();
+    f.charger.charge_status = cs == Mp2722::ChargeStatus::kDone ? ChargeStatus::kDone
+                              : cs == Mp2722::ChargeStatus::kNotCharging ? ChargeStatus::kNotCharging : ChargeStatus::kFast;
+    // PoE: the firmware has no PoE signal (no driver or GPIO for one), and "Ethernet up + external power" can't tell
+    // PoE from USB: USB / battery only (BUILD_SPEC §9 fallback). A board with a PoE signal would set kPoe here.
+    f.power_source = src.mp.IsPowerGood() ? PowerSource::kUsb : PowerSource::kBattery;
+    f.battery.soc_pct = src.bq.IsDataValid() ? src.bq.GetStateOfChargePct() : 0;
+    const int32_t tte = src.bq.GetTimeToEmptyMinutes();
+    f.battery.time_to_empty_min = (src.bq.IsDataValid() && tte >= 0 && f.power_source == PowerSource::kBattery) ? tte : -1;
+    f.battery.remaining_mah = src.bq.IsDataValid() ? src.bq.GetRemainingCapacityMah() : kNull;
+    f.battery.avg_current_ma = src.bq.IsDataValid() ? src.bq.GetAverageCurrentMa() : kNull;
+    f.battery.avg_power_mw = src.bq.IsDataValid() ? src.bq.GetAveragePowerMw() : kNull;
+    // sensors
+    f.baro.pressure_hpa = src.spl.GetPressureHpa();
+    f.baro.temp_c = src.spl.GetTemperatureCelsius();
+    f.ambient_lux = src.ltr.IsDataValid() ? src.ltr.GetLux() : kNull;
+    // network
+    f.wifi.sta_has_ip = src.comms.WiFiStationHasIP();
+    f.wifi.up = src.comms.WiFiStationHasIP() || src.comms.WiFiAccessPointHasClients();
+    snprintf(f.wifi.ip, sizeof f.wifi.ip, "%s", src.comms.WiFiStationHasIP() ? src.comms.wifi_sta_ip : "");
+    f.ethernet.has_ip = src.comms.EthernetHasIP();
+    snprintf(f.ethernet.ip, sizeof f.ethernet.ip, "%s", src.comms.EthernetHasIP() ? src.comms.ethernet_ip : "");
+    // EFB apps: GDL90 goes out as UDP to every station on the access point (no subscription, nothing to count), so
+    // the stations stand in for the apps (BUILD_SPEC §9: accepted proxy).
+    f.efb_gdl90_clients = src.comms.GetNumWiFiClients();
+    // Feeds: the active ones (first kUiMaxFeeds), short name from the URI, connected = the feed socket is up.
+    f.num_feeds = 0;
+    for (uint16_t i = 0; i < SettingsManager::Settings::kMaxNumFeeds && f.num_feeds < kUiMaxFeeds; i++) {
+        if (!settings_manager.settings.feed_is_active[i] || !settings_manager.settings.feed_uris[i][0]) continue;
+        UiFeed& feed = f.feeds[f.num_feeds++];
+        FeedNameFromUri(settings_manager.settings.feed_uris[i], feed.name, sizeof feed.name);
+        feed.connected = src.comms.FeedIsConnected(i);
+    }
+    // system
+    f.system.sd_mounted = src.sd_mounted;
+    snprintf(f.system.fw_version, sizeof f.system.fw_version, "%u.%u.%u-rc%u", ObjectDictionary::kFirmwareVersionMajor,
+             ObjectDictionary::kFirmwareVersionMinor, ObjectDictionary::kFirmwareVersionPatch,
+             ObjectDictionary::kFirmwareVersionReleaseCandidate);
+    snprintf(f.system.board_rev, sizeof f.system.board_rev, "%c", src.board_rev_letter);
+    f.system.uptime_s = src.now_ms / 1000;
+    f.system.rx_last_msg_age_s = rx_age_.AgeS(rx_now_ms);  // null until a message was ever heard
+}
+
+bool ScreenManager::Update(const UiSources& src) {
+    if (!shell_) return false;
+    if (have_frame_ && src.now_ms - last_update_ms_ < kUpdateMs) return false;
+    last_update_ms_ = src.now_ms;
+    BuildFrame(src);
+    have_frame_ = true;
+    shell_->Update(frame_);
+    return shell_->TakeUrgent();
+}
+
+void ScreenManager::Draw(Canvas& c) {
+    if (!shell_ || !have_frame_) return;
+    shell_->Render(c, frame_);
+}
+
+int ScreenManager::range_nm() const { return shell_ ? kRangesNm[shell_->state().range_i] : 10; }
+
+LedState ScreenManager::Leds(bool phase) const {
+    if (!shell_ || !have_frame_) {
+        LedState L{};
+        for (auto& p : L.ports) p = LedColor::kOff;
+        for (auto& b : L.buttons) b = LedColor::kOff;
+        L.worst = Level::kOk;
+        return L;
+    }
+    return shell_->Leds(phase);
 }
 
 }  // namespace winglet_ui

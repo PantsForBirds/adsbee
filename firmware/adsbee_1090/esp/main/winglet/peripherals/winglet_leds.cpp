@@ -62,7 +62,7 @@ void WingletLeds::SetPixelScaled(int i, const Color& color, float brightness) {
     led_strip_set_pixel(led_strip_, i, ch(color.r), ch(color.g), ch(color.b));
 }
 
-void WingletLeds::Render(float ambient_level, const bool* port_ok, uint8_t button_bits, uint8_t port_off_mask) {
+void WingletLeds::Render(float ambient_level, const Shade* ports, const Shade* buttons) {
     if (led_strip_ == nullptr) return;
 
     ambient_level = std::clamp(ambient_level, 0.0f, 1.0f);
@@ -70,29 +70,17 @@ void WingletLeds::Render(float ambient_level, const bool* port_ok, uint8_t butto
                        (config_.max_brightness - config_.min_brightness) * ambient_level;
     brightness = std::clamp(brightness, config_.min_brightness, config_.max_brightness);
 
-    // Button backlights (LEDs 0..button_backlight_count-1). White when idle,
-    // blue when the corresponding button is pressed. Button bit order is
-    // reversed relative to the LEDs: button bit i drives LED (n-1 - i).
+    auto set = [&](int led, Shade s) {
+        switch (s) {
+            case Shade::kGreen: SetPixelScaled(led, config_.green_color, brightness); break;
+            case Shade::kOrange: SetPixelScaled(led, config_.orange_color, brightness); break;
+            case Shade::kRed: SetPixelScaled(led, config_.red_color, brightness); break;
+            default: led_strip_set_pixel(led_strip_, led, 0, 0, 0); break;
+        }
+    };
     const int n_btn = config_.button_backlight_count;
-    for (int i = 0; i < n_btn; i++) {
-        SetPixelScaled(i, config_.button_idle_color, brightness);
-    }
-    for (int i = 0; i < n_btn; i++) {
-        if ((button_bits & (1 << i)) == 0) {  // active-low: 0 = pressed
-            int led = (n_btn - 1) - i;        // reversed mapping
-            SetPixelScaled(led, config_.button_press_color, brightness);
-        }
-    }
-
-    // Port-status LEDs (the remaining LEDs), green when OK / orange when fault, dark when masked off.
-    for (int i = 0; i < config_.port_status_count; i++) {
-        if (port_off_mask & (1 << i)) {
-            led_strip_set_pixel(led_strip_, n_btn + i, 0, 0, 0);
-            continue;
-        }
-        const Color& c = port_ok[i] ? config_.port_ok_color : config_.port_fault_color;
-        SetPixelScaled(n_btn + i, c, brightness);
-    }
+    for (int i = 0; i < n_btn; i++) set(i, buttons[i]);                           // button backlights
+    for (int i = 0; i < config_.port_status_count; i++) set(n_btn + i, ports[i]);  // port-status LEDs
 
     led_strip_refresh(led_strip_);
 }

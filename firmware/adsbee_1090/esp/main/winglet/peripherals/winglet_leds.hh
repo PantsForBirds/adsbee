@@ -10,12 +10,13 @@
 //
 // The strip has two logical groups laid out contiguously:
 //   - Button backlights (LEDs 0..button_backlight_count-1): behind the front-
-//     panel buttons. White when idle, blue when the corresponding button is
-//     pressed. The button bit order is reversed relative to the LEDs (button
-//     bit i drives LED (button_backlight_count-1 - i)).
+//     panel buttons. All four show the overall state (C3-8 B, t-0473): green =
+//     all working, orange = a Caution, red flashing = a Warning (the UI decides,
+//     winglet_ui::LedStateOf; the flash phase is the caller's).
 //   - Port-status LEDs (the remaining port_status_count LEDs): the left-rail
-//     status ports, green when OK / orange when fault, in rail order
-//     (CO, GNSS, SUBG, 2.4G, 1090).
+//     status ports in rail order (AUX, GNSS, SUBG, 2.4G, 1090): green = ok,
+//     orange = caution or warning, off = not in use. Same derivation as the
+//     status words on the screen, so the two never disagree.
 //
 // Brightness is auto-scaled from a normalized ambient light level (0 = dark,
 // 1 = bright, e.g. Ltr329::GetAmbientLevel()) between [min_brightness,
@@ -44,10 +45,9 @@ class WingletLeds {
 
         // Palette — full-range hues; the driver normalizes by luma, so raw
         // brightness differences between colors are equalized at render time.
-        Color button_idle_color  = {255, 255, 255};  // button backlight, not pressed
-        Color button_press_color = {0, 0, 255};      // button backlight, pressed
-        Color port_ok_color      = {0, 255, 0};      // port status OK
-        Color port_fault_color   = {255, 85, 0};     // port status fault
+        Color green_color  = {0, 255, 0};   // ok
+        Color orange_color = {255, 85, 0};  // caution (or warning, port LEDs)
+        Color red_color    = {255, 0, 0};   // warning (key backlights, flashing)
 
         // RMT backend.
         uint32_t rmt_resolution_hz = 10 * 1000 * 1000;  // 10 MHz
@@ -67,15 +67,14 @@ class WingletLeds {
 
     bool IsInitialized() const { return led_strip_ != nullptr; }
 
+    enum class Shade : uint8_t { kOff, kGreen, kOrange, kRed };
+
     // Renders one frame:
     //   - ambient_level (0..1) sets the effective brightness.
-    //   - port_ok points to port_status_count booleans (OK=green, else orange).
-    //   - button_bits is the raw active-low button input (0 = pressed); a
-    //     pressed button lights its backlight blue instead of white.
-    //   - port_off_mask: bit i set turns port-status LED i off, ignoring port_ok[i]
-    //     (Rev B: the CO slot is an aux LED with no function yet).
+    //   - ports: port_status_count shades (AUX, GNSS, SUBG, 2.4G, 1090).
+    //   - buttons: button_backlight_count shades (all four the same in the UI).
     // No-op if not initialized.
-    void Render(float ambient_level, const bool* port_ok, uint8_t button_bits, uint8_t port_off_mask = 0);
+    void Render(float ambient_level, const Shade* ports, const Shade* buttons);
 
    private:
     // Scales a full-range color to the target perceived brightness using luma

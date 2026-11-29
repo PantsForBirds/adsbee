@@ -1,5 +1,7 @@
 #include "terrain_render.hh"
 
+#include "ui_scope.hh"
+
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -171,21 +173,23 @@ void DrawVecCell(Canvas& canvas, const VecCellBlob& cell, const CellProjection& 
 }  // namespace
 
 // ---- MapProjection --------------------------------------------------------
-MapProjection MapProjection::FromData(const MapScreenData& d) {
+MapProjection MapProjection::FromView(const ScopeMapView& d) {
     MapProjection m;
     m.ownship_lat = d.ownship_lat_deg;
     m.ownship_lon = d.ownship_lon_deg;
     m.coslat = cosf(d.ownship_lat_deg * kPi / 180.0f);
-    m.px_per_nm = (d.range_nm > 0.01f) ? (kOuterRingRadiusPx / d.range_nm) : 0.0f;
-    m.valid = d.ownship_valid && m.px_per_nm > 0.0f;
+    m.px_per_nm = (d.range_nm > 0.01f) ? (d.outer_ring_px / d.range_nm) : 0.0f;
+    m.center_x = d.center_x;
+    m.center_y = d.center_y;
+    m.valid = d.valid && m.px_per_nm > 0.0f;
     return m;
 }
 
 void MapProjection::GeoToPixel(float lat_deg, float lon_deg, int* px, int* py) const {
     float dnm_n = (lat_deg - ownship_lat) * kNmPerDegLat;
     float dnm_e = (lon_deg - ownship_lon) * kNmPerDegLat * coslat;
-    *px = kMapCenterX + IRound(dnm_e * px_per_nm);
-    *py = kMapCenterY - IRound(dnm_n * px_per_nm);
+    *px = center_x + IRound(dnm_e * px_per_nm);
+    *py = center_y - IRound(dnm_n * px_per_nm);
 }
 
 // ---- BlockProjection (affine block-local sample -> pixel) -----------------
@@ -200,12 +204,12 @@ BlockProjection BlockProjection::FromBlock(const winglet_terrain::ParsedBlock& b
     float k_n = kNmPerDegLat * mp.px_per_nm;
 
     BlockProjection bp;
-    // lon(lx) = lon_nw + lx*dps ; px = kMapCenterX + (lon-olon)*k_e
+    // lon(lx) = lon_nw + lx*dps ; px = center_x + (lon-olon)*k_e
     bp.px_per_lx = k_e * dps;
-    bp.px_bias = kMapCenterX + k_e * (lon_nw - mp.ownship_lon);
-    // lat(ly) = lat_nw - ly*dps (row 0 = north) ; py = kMapCenterY - (lat-olat)*k_n
+    bp.px_bias = mp.center_x + k_e * (lon_nw - mp.ownship_lon);
+    // lat(ly) = lat_nw - ly*dps (row 0 = north) ; py = center_y - (lat-olat)*k_n
     bp.py_per_ly = k_n * dps;  // +: ly increases south => py increases
-    bp.py_bias = kMapCenterY - k_n * (lat_nw - mp.ownship_lat);
+    bp.py_bias = mp.center_y - k_n * (lat_nw - mp.ownship_lat);
     return bp;
 }
 
@@ -227,9 +231,9 @@ CellProjection CellProjection::FromCell(int cell_row, int cell_col, const MapPro
 
     CellProjection cp;
     cp.px_per_u = k_e * dlon_per_u;
-    cp.px_bias = kMapCenterX + k_e * (lon0 - mp.ownship_lon);
+    cp.px_bias = mp.center_x + k_e * (lon0 - mp.ownship_lon);
     cp.py_per_v = -k_n * dlat_per_v;  // v grows north => py decreases
-    cp.py_bias = kMapCenterY - k_n * (lat0 - mp.ownship_lat);
+    cp.py_bias = mp.center_y - k_n * (lat0 - mp.ownship_lat);
     return cp;
 }
 
@@ -260,7 +264,7 @@ static uint8_t ImportanceThreshold(float range_nm) {
 // Rasterize every overlapping block's water fill + every overlapping vector cell.
 // Layer order: water fill (background) -> vector strokes (coastline/lake/river)
 // -> roads (dashed) -> city marks (haloed, on top).
-static void RasterizeTerrain(Canvas& canvas, const MapScreenData& data,
+static void RasterizeTerrain(Canvas& canvas, const ScopeMapView& data,
                              const TerrainLoader& loader, const MapProjection& mp) {
     // Water grid-fill from the overlapping blocks at the selected level.
     const ParsedBlock* blocks[TerrainLoader::kMaxViewBlocks];
@@ -290,7 +294,7 @@ class TerrainCache {
    public:
     ~TerrainCache() { delete cache_; }
 
-    void DrawInto(Canvas& target, const MapScreenData& data, const TerrainLoader& loader,
+    void DrawInto(Canvas& target, const ScopeMapView& data, const TerrainLoader& loader,
                   const MapProjection& mp) {
         if (cache_ == nullptr || cache_->byte_size() != target.byte_size()) {
             delete cache_;
@@ -359,8 +363,8 @@ class TerrainCache {
 static TerrainCache g_terrain_cache;
 
 // ---- DrawTerrain ----------------------------------------------------------
-void DrawTerrain(Canvas& target, const MapScreenData& data, const TerrainLoader& loader) {
-    MapProjection mp = MapProjection::FromData(data);
+void DrawTerrain(Canvas& target, const ScopeMapView& data, const TerrainLoader& loader) {
+    MapProjection mp = MapProjection::FromView(data);
     if (!mp.valid) return;
     // Terrain now renders at all zoom ranges (the 40 NM gate is removed): the
     // pyramid serves the right level for any zoom.
@@ -368,5 +372,15 @@ void DrawTerrain(Canvas& target, const MapScreenData& data, const TerrainLoader&
 }
 
 bool TerrainCacheAllocFailed() { return g_terrain_cache.alloc_failed(); }
+
+// ---- the traffic scope's terrain (ui_scope.cpp calls it through its hook) ---------------------------------
+static const TerrainLoader* g_scope_loader = nullptr;
+static void ScopeTerrain(Canvas& c, const ScopeMapView& view) {
+    if (g_scope_loader) DrawTerrain(c, view, *g_scope_loader);
+}
+void SetScopeTerrainLoader(const TerrainLoader* loader) {
+    g_scope_loader = loader;
+    SetScopeTerrainHook(loader ? ScopeTerrain : nullptr);
+}
 
 }  // namespace winglet_ui

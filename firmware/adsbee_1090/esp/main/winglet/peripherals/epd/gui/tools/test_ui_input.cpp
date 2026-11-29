@@ -249,7 +249,59 @@ static void TestRefresh() {
     }
 }
 
+// t-0473 key grammar: short fires on release (only if the long press did not fire); long fires once
+static void TestShortLong() {
+    const uint8_t kNone = 0xFF, kOk = 0xFB;  // OK = bit 2
+    {  // tap: one short on release, no long
+        ButtonDebouncer d;
+        int shorts = 0, longs = 0, presses = 0;
+        uint32_t t = 0;
+        for (uint8_t b : Cat({Hold(kNone, 3), Hold(kOk, 20), Hold(kNone, 10)})) {
+            d.Update(b, t);
+            t += 10;
+            if (d.press_events() & 4) presses++;
+            if (d.short_events() & 4) shorts++;
+            if (d.long_press_events() & 4) longs++;
+        }
+        CHECK(presses == 1 && shorts == 1 && longs == 0);
+    }
+    {  // hold 1.2 s: one long at 800 ms, no short on release
+        ButtonDebouncer d;
+        int shorts = 0, longs = 0;
+        uint32_t t = 0, long_at = 0;
+        for (uint8_t b : Cat({Hold(kNone, 3), Hold(kOk, 120), Hold(kNone, 10)})) {
+            d.Update(b, t);
+            if (d.short_events() & 4) shorts++;
+            if (d.long_press_events() & 4) { longs++; long_at = t; }
+            t += 10;
+        }
+        CHECK(shorts == 0 && longs == 1);
+        CHECK(long_at >= 30 + 25 + ButtonDebouncer::kLongPressMs - 10 && long_at <= 30 + 25 + ButtonDebouncer::kLongPressMs + 20);
+    }
+}
+
+// t-0473 refresh: a Warning pushes at once; no periodic full refresh while it is up
+static void TestWarningRefresh() {
+    RefreshPolicy p;
+    uint32_t t = 0;
+    CHECK(p.Decide(1, 0, t) == RefreshKind::kFull);
+    t += 200;
+    p.NoteUrgent();
+    CHECK(p.WantsFrame(0, t));
+    CHECK(p.Decide(2, 0, t, true) == RefreshKind::kPartial);  // inside the 1 s cap: pushed anyway
+    for (int i = 0; i < 40; i++) {  // many data partials with the Warning up: never a full one
+        t += 1000;
+        CHECK(p.Decide(3 + i, 0, t, true) == RefreshKind::kPartial);
+    }
+    t += 1000;
+    CHECK(p.Decide(100, 0, t, false) == RefreshKind::kFull);  // cleared: the owed full refresh comes
+    t += 300;
+    CHECK(p.Decide(101, 1, t, true) == RefreshKind::kFull);   // a screen change is still a full refresh
+}
+
 int main() {
+    TestShortLong();
+    TestWarningRefresh();
     TestDebounce();
     TestRefresh();
     TestPressEvents();

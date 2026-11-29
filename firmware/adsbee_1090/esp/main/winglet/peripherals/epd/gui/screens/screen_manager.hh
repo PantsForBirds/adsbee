@@ -3,65 +3,84 @@
 
 #include <cstdint>
 
-#include "canvas.hh"        // For Canvas (draw target).
-#include "debug_screen.hh"  // For DebugScreenSources.
-#include "ui_data.hh"       // For UiScreen, zoom ladder, MapScreenData.
+#include "canvas.hh"
+#include "frame_sources.hh"
+#include "ui_frame.hh"
+#include "ui_input.hh"
+#include "ui_shell.hh"
 
-// Forward declarations to keep this header light; the .cpp includes the full
-// headers for the ADS-B dictionary and terrain loader.
+// ESP-IDF side of the Winglet UI (concept #5 port, t-0473): gathers the application's live values into a UiFrame,
+// feeds the debounced key events to the UI shell (ui_shell.hh, pure C++, parity-tested on the host), and exposes
+// what app_main needs for the panel refresh and the LEDs. The UI itself (model, screens, drawing) lives in
+// gui/ui_*.cpp and gui/screens/scr_*.cpp.
+
 class AircraftDictionary;
-namespace winglet_terrain {
-class TerrainLoader;
-}
+class Bq27427;
+class Mp2722;
+class SensorFusion;
+class Spl06003;
+class Ltr329;
+class CommsManager;
 
 namespace winglet_ui {
 
-// Everything the map screen needs from the application, in raw form. The
-// ScreenManager marshals this into a MapScreenData (contact list, rail strings,
-// zoom label) at draw time. Kept as a plain bundle so app_main only has to
-// gather values, not build the UI struct.
-struct MapDataSources {
-    const AircraftDictionary& dict;  // Traffic contacts + Mode S / UAT metrics.
-
-    bool ownship_valid;              // Receiver position fix available.
-    float ownship_lat_deg;
-    float ownship_lon_deg;
-
-    uint8_t gnss_num_satellites;     // From the RP2040 metrics (forwarded over SPI).
-    bool wifi_up;                    // Wi-Fi link state (STA has IP or AP has clients).
-
-    uint8_t batt_pct;
-    bool batt_valid;
-
-    const winglet_terrain::TerrainLoader* terrain;  // null => skip terrain.
+// Everything the UI reads from the application, gathered by app_main once per loop.
+struct UiSources {
+    const AircraftDictionary& dict;            // traffic + Mode S / UAT counts
+    const void* rx_metrics;                    // const AircraftDictionary::Metrics* from the RP2040 (GNSS, message rates)
+    const void* rp2040_status;                 // const ObjectDictionary::RP2040DeviceStatus* (ownship position)
+    const Bq27427& bq;
+    const Mp2722& mp;
+    const SensorFusion& fusion;
+    const Spl06003& spl;
+    const Ltr329& ltr;
+    CommsManager& comms;
+    bool sd_mounted;
+    char board_rev_letter;                     // 'A' / 'B'
+    uint32_t now_ms;                           // monotonic
 };
 
-// Owns the Winglet UI navigation state (current screen + zoom level), the
-// button handling that drives it, and the per-frame marshalling + dispatch to
-// the individual screens. Constructed once by the application.
 class ScreenManager {
    public:
     ScreenManager() = default;
+    ~ScreenManager();
 
-    // Advances navigation from the raw active-low front-panel button inputs
-    // (Expander B bits 0-3: bit0=Enter/Back, bit1=Down/zoom-out, bit2=OK,
-    // bit3=Up/zoom-in). Edge-triggered: fires once per press.
-    void HandleButtons(uint8_t button_bits);
+    // Allocates the UI's working storage (traffic list, scratch: ~120 KB) in PSRAM, never in internal DMA RAM
+    // (note winglet-esp32-internal-ram-budget-t-0455). store may be null (settings not remembered). False on failure.
+    bool Init(SettingsStore* store = nullptr);
+    bool IsInitialized() const { return shell_ != nullptr; }
 
-    // Renders the current screen into `c`. Clears the canvas, builds
-    // MapScreenData from `map_src`, and dispatches to the map / settings / debug
-    // screen. `debug_src` supplies the debug screen's live sensor references.
-    void Draw(Canvas& c, const MapDataSources& map_src, const DebugScreenSources& debug_src);
+    // Key events from the debouncer (call after ButtonDebouncer::Update each loop). Returns true if a key was
+    // handled (the next frame is pushed at once: RefreshPolicy::NoteInput()).
+    bool HandleKeys(const ButtonDebouncer& keys);
 
-    UiScreen current_screen() const { return current_screen_; }
-    int zoom_index() const { return zoom_index_; }
-    int menu_index() const { return menu_index_; }
+    // Rebuilds the UiFrame from the sources and re-derives (alerts, LEDs) at most every kUpdateMs; returns true if a
+    // new Warning appeared or the buzzer state changed (push at once: RefreshPolicy::NoteUrgent()).
+    bool Update(const UiSources& src);
+    static constexpr uint32_t kUpdateMs = 200;
+
+    // Draws the current screen (full frame) into c.
+    void Draw(Canvas& c);
+
+    int current_screen() const { return shell_ ? (int)shell_->Current() : 0; }
+    bool warning_up() const { return shell_ && shell_->WarningUp(); }
+    bool buzzer_wanted() const { return shell_ && shell_->Sounding(); }  // NEVER drive the buzzer in development
+    // Range of the traffic screen in NM (terrain loading).
+    int range_nm() const;
+    LedState Leds(bool phase) const;
+    // The UI's settings (front light level); null before Init().
+    const Settings* settings() const { return shell_ ? &shell_->state().settings : nullptr; }
 
    private:
-    UiScreen current_screen_ = UiScreen::kHome;  // Boot into the Home menu.
-    int      zoom_index_     = kDefaultZoomIndex;
-    int      menu_index_     = 0;      // Home menu selection.
-    uint8_t  prev_buttons_   = 0xFF;  // all released (active-low)
+    void BuildFrame(const UiSources& src);
+    Shell* shell_ = nullptr;
+    UiWork* work_ = nullptr;
+    UiTraffic* traffic_ = nullptr;
+    UiFrame frame_;
+    UtcClock utc_;               // GNSS UTC anchored to now_ms (clock, history buckets)
+    LastMessageAge rx_age_;      // newest message over the dictionary, kept across pruning
+    uint32_t last_update_ms_ = 0;
+    bool have_frame_ = false;
 };
 
 }  // namespace winglet_ui

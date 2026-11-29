@@ -14,15 +14,16 @@
 namespace winglet_ui {
 
 // Equirectangular, ownship-centered geo->pixel transform (matches the traffic
-// projection in map_screen.cpp so terrain and traffic register pixel-for-pixel).
+// projection of the scope, ui_scope.cpp, so terrain and traffic register pixel-for-pixel).
 struct MapProjection {
     float ownship_lat;
     float ownship_lon;
     float coslat;      // cosf(ownship_lat * pi/180)
-    float px_per_nm;   // kOuterRingRadiusPx / range_nm
+    float px_per_nm;   // outer_ring_px / range_nm
+    int center_x, center_y;  // the ownship's pixel (the scope's centre)
     bool valid;
 
-    static MapProjection FromData(const MapScreenData& d);
+    static MapProjection FromView(const ScopeMapView& d);
     void GeoToPixel(float lat_deg, float lon_deg, int* px, int* py) const;
 };
 
@@ -49,8 +50,12 @@ struct CellProjection {
 // Draw all terrain layers (for the tiles overlapping the current window) onto
 // `target`. Uses an off-screen PSRAM cache Canvas internally; cheap when nothing
 // changed (just composites the cached layer).
-void DrawTerrain(Canvas& target, const MapScreenData& data,
+void DrawTerrain(Canvas& target, const ScopeMapView& view,
                  const winglet_terrain::TerrainLoader& loader);
+
+// Terrain under the traffic scope: app_main registers its loader once (null = no terrain). ui_scope.cpp then draws
+// it first in the scope, at the scope's map view (centre 124, 82, outer ring r 66).
+void SetScopeTerrainLoader(const winglet_terrain::TerrainLoader* loader);
 
 // True when the terrain cache framebuffer could not be allocated (logged once);
 // terrain is then rasterized live every frame and the map shows a "LOW MEM" note.

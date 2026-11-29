@@ -21,8 +21,13 @@ namespace winglet_ui {
 // ScreenManager acts on); app_main uses it to refresh the panel at once after a key press.
 //
 // Long press: a key held down (debounced) for kLongPressMs raises one event bit in
-// long_press_events() on that Update() call only (one event per hold). It does not
-// suppress or delay the short-press edge.
+// long_press_events() on that Update() call only (one event per hold).
+//
+// Key grammar (C3-13, t-0473): the UI acts on
+//   press_events()        debounced press edge: only silences a sounding Warning
+//   short_events()        debounced release of a key that did NOT reach the long-press time
+//   long_press_events()   once at kLongPressMs; no short event follows that hold
+// so a hold of OK opens Options without first opening the status page.
 class ButtonDebouncer {
    public:
     static constexpr uint32_t kDebounceMs = 25;
@@ -33,6 +38,7 @@ class ButtonDebouncer {
     // debounced active-low bits (bits 4-7 are passed through as 1 = released).
     uint8_t Update(uint8_t raw_bits, uint32_t now_ms) {
         long_press_events_ = 0;
+        short_events_ = 0;
         const uint8_t prev = stable_;
         for (int k = 0; k < kNumKeys; k++) {
             const uint8_t m = (uint8_t)(1u << k);
@@ -48,6 +54,8 @@ class ButtonDebouncer {
                     if (raw_down) {
                         down_ms_[k] = now_ms;
                         long_fired_ &= (uint8_t)~m;
+                    } else if (!(long_fired_ & m)) {
+                        short_events_ |= m;  // released before the long-press time
                     }
                 }
             } else {
@@ -67,12 +75,15 @@ class ButtonDebouncer {
     uint8_t press_events() const { return press_events_; }
     // Keys whose long press was recognised on the last Update() (bit k = key k).
     uint8_t long_press_events() const { return long_press_events_; }
+    // Keys released on the last Update() before their long press fired: a short press (bit k = key k).
+    uint8_t short_events() const { return short_events_; }
 
    private:
     uint8_t stable_ = 0xFF;  // all released (active-low)
     uint8_t pending_ = 0;
     uint8_t long_fired_ = 0;
     uint8_t long_press_events_ = 0;
+    uint8_t short_events_ = 0;
     uint8_t press_events_ = 0;
     uint32_t change_ms_[kNumKeys] = {};
     uint32_t down_ms_[kNumKeys] = {};
@@ -82,11 +93,12 @@ enum class RefreshKind { kNone, kPartial, kFull };
 
 // Decides how to push a newly drawn frame to the e-paper panel:
 //   - kFull on the first frame and on a screen change;
-//   - kPartial right away for the first frame after a key press (NoteInput()):
-//     input-driven redraws bypass the rate cap and the dirty check;
+//   - kPartial right away for the first frame after a key press (NoteInput()) or a new Warning /
+//     buzzer change (NoteUrgent(), t-0473): such redraws bypass the rate cap and the dirty check;
 //   - for data-driven redraws: kNone when the last refresh was less than
 //     kMinRefreshIntervalMs ago (<= ~1 Hz); kFull once kPartialsPerFull partials
-//     have accumulated (clears ghosting; input-driven partials count too); kNone
+//     have accumulated (clears ghosting; input-driven partials count too), but never while a
+//     Warning is up (the flash would hide it; t-0473); kNone
 //     when the frame is identical to the one last pushed (dirty check); else kPartial.
 // A frame skipped by the rate cap stays dirty and is pushed on a later call.
 // WantsFrame() tells the caller whether drawing a frame now is worthwhile, so the
@@ -105,13 +117,15 @@ class RefreshPolicy {
 
     // A key press was handled: draw and push the next frame without waiting for the cap.
     void NoteInput() { input_pending_ = true; }
+    // A new Warning, or the buzzer started / stopped: push the next frame at once (BUILD_SPEC §7).
+    void NoteUrgent() { input_pending_ = true; }
 
     bool WantsFrame(int screen, uint32_t now_ms) const {
         return !have_last_ || input_pending_ || screen != last_screen_ ||
                now_ms - last_draw_ms_ >= kMinRefreshIntervalMs;
     }
 
-    RefreshKind Decide(uint32_t frame_hash, int screen, uint32_t now_ms) {
+    RefreshKind Decide(uint32_t frame_hash, int screen, uint32_t now_ms, bool warning_up = false) {
         last_draw_ms_ = now_ms;
         RefreshKind kind;
         if (!have_last_ || screen != last_screen_) {
@@ -120,7 +134,7 @@ class RefreshPolicy {
             kind = RefreshKind::kPartial;
         } else if (now_ms - last_refresh_ms_ < kMinRefreshIntervalMs) {
             return RefreshKind::kNone;
-        } else if (partials_since_full_ >= kPartialsPerFull) {
+        } else if (partials_since_full_ >= kPartialsPerFull && !warning_up) {
             kind = RefreshKind::kFull;
         } else if (frame_hash == last_hash_) {
             return RefreshKind::kNone;

@@ -45,27 +45,7 @@ struct UiRect {
 void BlitSprite2bpp(Canvas& c, int x, int y, const Sprite2bpp& s, uint16_t ink, uint16_t halo,
                     const UiRect& clip, const UiRect& exclude);
 
-// ---- Baked sprite tables (defined in ui_sprites_data.cpp) ------------------
-// Right-rail icons + battery frame (1bpp, ink-only — no halo, matching the
-// live icons). Battery internal fill bar is still drawn live from pct.
-extern const Sprite1bpp kZoomInSprite;
-extern const Sprite1bpp kGearSprite;
-extern const Sprite1bpp kZoomOutSprite;
-extern const Sprite1bpp kBatteryFrameSprite;
-
-// Scale bar (2bpp, haloed). Origin* give the offset from the sprite's top-left
-// to the geometric (x1, bar_y) reference used by the live ScaleBarDraw, so the
-// blit lands in the same place.
-extern const Sprite2bpp kScaleBarSprite;
-extern const int kScaleBarSpriteOriginX;
-extern const int kScaleBarSpriteOriginY;
-
-// 360 pre-rotated, pre-haloed aircraft arrows (2bpp), indexed by whole-degree
-// heading [0,359]. Center* give the in-sprite center; blit at
-// (contact_x - kArrowSpriteCenterX, contact_y - kArrowSpriteCenterY).
-extern const Sprite2bpp kArrowSprites[360];
-extern const int kArrowSpriteCenterX;
-extern const int kArrowSpriteCenterY;
+// (The baked sprite tables of the old map screen were removed in t-0473 with that screen.)
 
 }  // namespace winglet_ui
 
