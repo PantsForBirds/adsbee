@@ -183,6 +183,8 @@ bool ESP32::Update() {
                 .gnss_heading_deg = gnss_fix.heading_deg,
                 .gnss_speed_kts = gnss_fix.speed_kts,
                 .gnss_num_satellites = gnss_fix.num_satellites,
+                .gnss_hdop_hundredths = static_cast<uint16_t>(
+                    gnss_fix.hdop_valid ? MIN(gnss_fix.hdop_hundredths, (int32_t)UINT16_MAX) : 0),
                 .gnss_utc_time_valid = gnss_fix.utc_time_valid,
                 .gnss_utc_hour = static_cast<uint8_t>(utc_ms_of_day / 3600000),
                 .gnss_utc_minute = static_cast<uint8_t>(utc_ms_of_day / 60000 % 60),

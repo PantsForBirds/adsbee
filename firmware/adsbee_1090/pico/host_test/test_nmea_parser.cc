@@ -32,6 +32,8 @@ TEST(NMEAParser, ParsesGPGGA) {
     EXPECT_TRUE(fix.valid);
     EXPECT_EQ(fix.num_satellites, 8);
     EXPECT_EQ(fix.fix_quality, 1);
+    EXPECT_TRUE(fix.hdop_valid);
+    EXPECT_EQ(fix.hdop_hundredths, 90);
     EXPECT_NEAR(AWBToDeg(fix.latitude_awb), 48.1173f, 0.001f);
     EXPECT_NEAR(AWBToDeg(fix.longitude_awb), 11.5167f, 0.001f);
     EXPECT_NEAR(fix.altitude_ft, static_cast<int32_t>(545.4f * 3.28084f), 2);

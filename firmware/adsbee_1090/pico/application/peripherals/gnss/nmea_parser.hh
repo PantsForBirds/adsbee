@@ -56,6 +56,8 @@ class NMEAParser {
         int32_t speed_kts = 0;          // Speed over ground, knots.
         uint8_t num_satellites = 0;     // Satellites used in the GGA fix.
         uint8_t fix_quality = 0;        // GGA fix quality (0 = no fix, 1 = GPS, 2 = DGPS, ...).
+        bool hdop_valid = false;        // The last GGA carried a horizontal dilution of precision.
+        int32_t hdop_hundredths = 0;    // GGA HDOP x 100.
         bool utc_time_valid = false;    // True when a valid NMEA UTC time has been parsed.
         uint8_t utc_hour = 0;
         uint8_t utc_minute = 0;
