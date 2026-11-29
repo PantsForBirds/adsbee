@@ -63,6 +63,7 @@ class NMEAParser {
         uint8_t utc_minute = 0;
         uint8_t utc_second = 0;
         uint16_t utc_millisecond = 0;
+        uint32_t utc_timestamp_ms = 0;  // Caller-supplied timestamp of the last parsed UTC time (fix or not).
         uint32_t last_update_timestamp_ms = 0;  // Caller-supplied timestamp of last applied fix.
     };
 

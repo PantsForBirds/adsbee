@@ -250,7 +250,7 @@ NMEAParser::SentenceType NMEAParser::ParseGGA(const char* const* fields, uint8_t
     fix_.fix_quality = fix_quality;
     fix_.num_satellites = static_cast<uint8_t>(atoi(fields[7]));
     fix_.hdop_valid = ParseHundredths(fields[8], fix_.hdop_hundredths);
-    ParseUTCTime(fields[1], fix_);
+    if (ParseUTCTime(fields[1], fix_)) fix_.utc_timestamp_ms = timestamp_ms_;
 
     if (fields[9][0] != '\0') {
         float altitude_m = strtof(fields[9], nullptr);
@@ -280,7 +280,9 @@ NMEAParser::SentenceType NMEAParser::ParseRMC(const char* const* fields, uint8_t
     if (num_fields < 10) return kSentenceMalformed;
 
     bool status_valid = (fields[2][0] == 'A');
-    bool time_valid = ParseUTCTime(fields[1], fix_) && status_valid;
+    bool time_parsed = ParseUTCTime(fields[1], fix_);
+    if (time_parsed) fix_.utc_timestamp_ms = timestamp_ms_;
+    bool time_valid = time_parsed && status_valid;
     uint32_t days_since_epoch = 0;
     rmc_leap_second_ = time_valid && fix_.utc_second == 60;
     rmc_time_valid_ = time_valid && fix_.utc_second < 60 && fix_.utc_millisecond == 0 &&

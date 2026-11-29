@@ -275,3 +275,22 @@ TEST(NMEAParser, StillReportsRealChecksumFailure) {
         parser, "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6B\r\n");
     EXPECT_EQ(type, NMEAParser::kSentenceChecksumFail);
 }
+
+TEST(NMEAParser, UTCTimestampWithoutFix) {
+    // Receivers send the time before the first fix. Its timestamp must be the sentence's, not the last fix's, so the
+    // time read from it can be carried forward.
+    NMEAParser parser;
+    parser.SetTimestampMs(5000);
+    FeedSentence(parser, "$GPGGA,123519,,,,,0,00,,,M,,M,,*6B\r\n");
+    const NMEAParser::GNSSFix& fix = parser.fix();
+    EXPECT_FALSE(fix.valid);
+    EXPECT_TRUE(fix.utc_time_valid);
+    EXPECT_EQ(fix.utc_timestamp_ms, 5000u);
+    EXPECT_EQ(fix.last_update_timestamp_ms, 0u);
+
+    parser.SetTimestampMs(6000);
+    FeedSentence(parser, "$GPGGA,123520,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*4D\r\n");
+    EXPECT_TRUE(fix.valid);
+    EXPECT_EQ(fix.utc_timestamp_ms, 6000u);
+    EXPECT_EQ(fix.last_update_timestamp_ms, 6000u);
+}

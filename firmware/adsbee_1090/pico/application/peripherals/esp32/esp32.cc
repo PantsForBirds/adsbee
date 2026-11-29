@@ -164,7 +164,7 @@ bool ESP32::Update() {
     uint32_t utc_ms_of_day =
         ((((gnss_fix.utc_hour * 60u + gnss_fix.utc_minute) * 60u + gnss_fix.utc_second) * 1000u +
           gnss_fix.utc_millisecond) +
-         (status_timestamp_ms - gnss_fix.last_update_timestamp_ms)) %
+         (status_timestamp_ms - gnss_fix.utc_timestamp_ms)) %
         kMsPerDay;
     ObjectDictionary::CompositeDeviceStatus composite_status = {
         .rp2040 =
