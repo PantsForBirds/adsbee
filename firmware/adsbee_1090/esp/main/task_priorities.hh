@@ -22,7 +22,9 @@ static const unsigned int kTCPServerTaskPriority = tskIDLE_PRIORITY;
 // static const unsigned int kTCPServerTaskCore = 0;
 // Handles network console buffers but that happens in heap.
 static const unsigned int kTCPServerTaskStackSizeBytes = 4096;
-static const unsigned int kHTTPServerStackSizeBytes = 8192;
+// Peak use 3.4 KB (page load, WebSockets, firmware upload).
+static const unsigned int kHTTPServerStackSizeBytes = 6144;
+// The main task's stack is CONFIG_ESP_MAIN_TASK_STACK_SIZE (8192, peak use 4.9 KB).
 
 static const unsigned int kDeviceStatusUpdateTaskStackSizeBytes = 2048;
 static const unsigned int kDeviceStatusUpdateTaskPriority = tskIDLE_PRIORITY;
