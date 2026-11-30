@@ -78,6 +78,7 @@ class ObjectDictionary {
         kAddrDeviceIdentity = 0x14,  // SettingsManager::DeviceIdentity, RP2040 to ESP32 on request.
         kAddrESP32FirmwareHash = 0x15,  // SHA-256 of the running ESP32 application (see ESP32FirmwareCheck).
         kAddrSyncPulse = 0x16,          // SyncPulse, RP2040 to CC1312 after each sync pulse.
+        kAddrWingletTest = 0x17,  // WingletTestRequest: ADSBee Winglet self-test command for the ESP32 (AT+WINGLET_TEST).
         kNumAddrs
     };
 
@@ -106,6 +107,12 @@ class ObjectDictionary {
         kQueueIDSCCommandRequests,  // Queue for SCCommand requests from slave to master.
         kQueueIDConsole,            // Queue for network console messages.
         kNumQueueIDs
+    };
+
+    // ASCII "<test>[,<arg>...]", null-terminated. Results are printed to the console.
+    struct __attribute__((__packed__)) WingletTestRequest {
+        static constexpr uint16_t kCommandMaxLen = 63;
+        char command[kCommandMaxLen + 1] = {0};
     };
 
     struct __attribute__((__packed__)) RollQueueRequest {
@@ -493,6 +500,9 @@ class ObjectDictionary {
     // Filled by the RP2040 when requested (kAddrDeviceIdentity).
     SettingsManager::DeviceIdentity device_identity = {};
     volatile bool device_identity_valid = false;
+    // ADSBee Winglet self-test commands from the RP2040, run by WingletApp::Update(). Created by WingletApp::Init(): null
+    // on other boards, which reject the request.
+    QueueHandle_t winglet_test_request_queue = nullptr;
 #elif defined(ON_TI)
     PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_queue =
         PFBQueue<RawUATADSBPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,

@@ -227,6 +227,12 @@ void SettingsManager::ResetToDefaults() {
     DeviceInfo device_info;
     if (GetDeviceInfo(device_info)) {
         switch (device_info.GetPartNumber()) {
+            case DeviceInfo::kPNADSBeeWinglet:
+                // The Winglet's own MAX-M10S GNSS module gives the receiver position.
+                settings.gnss_enabled = true;
+                settings.gnss_receiver_type = kGNSSReceiverUBXMIA;
+                settings.rx_position.source = RxPosition::kPositionSourceGNSS;
+                break;
             case DeviceInfo::kPNADSBee1090:
             case DeviceInfo::kPNGS3MPoE:  // Nothing special needed for GS3M PoE since it's all taken care of by core
                                           // network settings.

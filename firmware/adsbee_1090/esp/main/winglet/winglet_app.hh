@@ -1,0 +1,83 @@
+#pragma once
+
+#include <stdint.h>
+
+#include "peripherals/aht20.hh"
+#include "peripherals/bq27427.hh"
+#include "peripherals/buzzer.hh"
+#include "peripherals/co_sensor.hh"
+#include "peripherals/epd/epaper_display/Display_EPD_W21_spi.hh"
+#include "peripherals/epd/gui/screens/screen_manager.hh"
+#include "peripherals/epd/gui/ui_input.hh"
+#include "peripherals/epd/gui/ui_settings_store.hh"
+#include "peripherals/fxl6408.hh"
+#include "peripherals/lsm6dsv.hh"
+#include "peripherals/ltr_329.hh"
+#include "peripherals/mmc5603.hh"
+#include "peripherals/mp2722.hh"
+#include "peripherals/sd_card.hh"
+#include "peripherals/sensor_fusion.hh"
+#include "peripherals/spa06_003.hh"
+#include "peripherals/terrain/terrain_loader.hh"
+#include "peripherals/winglet_board.hh"
+#include "peripherals/winglet_leds.hh"
+#include "peripherals/winglet_self_test.hh"
+
+/**
+ * ADSBee Winglet peripherals, e-paper UI and AHRS. Winglet::Start() (winglet.hh) allocates the one instance in PSRAM on
+ * a Winglet only, calls Init() after adsbee_server.Init() and Update() from the main loop, every 10 ms.
+ */
+class WingletApp {
+   public:
+    /**
+     * Brings up the peripherals and the UI, and creates the AT+WINGLET_TEST request queue.
+     * @param[in] part_rev Revision letter of the part code: selects the Rev A / Rev B wiring (winglet_board.hh).
+     */
+    void Init(char part_rev);
+
+    // Polls the sensors, runs the AHRS, the keys, the LEDs and the e-paper refresh.
+    void Update();
+
+   private:
+    struct Devices;
+    // Prints a one-line dump of every sensor's latest reading (2 Hz, bring-up visibility).
+    static void LogSensorReadout(uint32_t sps, const Devices& d);
+
+    // The peripherals, built in place by Init() once the board revision is known.
+    struct Devices {
+        explicit Devices(const WingletBoardConfig& board);
+
+        const WingletBoardConfig& board;
+        Fxl6408 gpio_a;
+        Fxl6408 gpio_b;
+        Ltr329 ltr;
+        Aht20 aht;
+        Spl06003 spl;
+        Lsm6dsv imu;
+        Mmc5603 mmc;
+        Mp2722 mp;
+        Bq27427 bq;
+        CoSensor co;
+        Buzzer buzzer;
+        DisplayEpdW21 epd;
+        WingletLeds leds;
+        SensorFusion fusion;
+        SdCard sd;
+        WingletSelfTest self_test;
+        winglet_terrain::TerrainLoader terrain;
+        winglet_ui::NvsKvStore ui_nvs;          // UI settings in NVS (ui_* keys)
+        winglet_ui::Rp2040WifiAp ui_wifi;       // Wi-Fi setting: the RP2040's wifi_ap_enabled
+        winglet_ui::UiSettingsStore ui_store;   // the two above, for the settings screen
+        winglet_ui::ScreenManager screens;
+        winglet_ui::ButtonDebouncer nav_keys;   // debounced keys for screen navigation (+ long-press events)
+        winglet_ui::RefreshPolicy epd_refresh;  // dirty check, ~1 Hz partial cap, periodic full refresh
+        bool epd_ok = false;                    // false: no EPD framebuffer, never push frames
+    };
+    alignas(Devices) uint8_t devices_storage_[sizeof(Devices)];
+    Devices* d_ = nullptr;  // Set by Init().
+
+    uint32_t sample_accumulator_ = 0;
+    uint32_t current_sps_ = 0;
+    int64_t last_sps_update_us_ = 0;
+    int64_t last_log_us_ = 0;
+};

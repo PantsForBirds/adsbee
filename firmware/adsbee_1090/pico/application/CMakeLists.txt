@@ -116,6 +116,7 @@ if (ON_EMBEDDED_DEVICE)
         settings.cc
         tl_learner.cc
         usb_hotplug.cc # USB CDC hot-plug re-enumeration for self-powered boards.
+        winglet/winglet_at.cc # ADSBee Winglet: AT+WINGLET_TEST.
     )
 
     pico_set_linker_script(application ${APPLICATION_LINKER_SCRIPT})

@@ -37,6 +37,16 @@ idf_component_register(
         "remote_id"
         "server"
         "target_test"
+        # ADSBee Winglet (one image for the 1090 family; winglet/winglet.hh): runs only if BoardIdentity::IsWinglet().
+        "winglet"
+        "winglet/peripherals"
+        "winglet/peripherals/epd/epaper_display"
+        "winglet/peripherals/epd/fonts"
+        "winglet/peripherals/epd/fonts/pfont"
+        "winglet/peripherals/epd/gui"
+        "winglet/peripherals/epd/gui/screens"
+        "winglet/peripherals/fusion"
+        "winglet/peripherals/terrain"
     INCLUDE_DIRS
         "."
         "${COMMON_DIR}"
@@ -71,6 +81,16 @@ idf_component_register(
         "remote_id"
         "server"
         "target_test"
+        # ADSBee Winglet (one image for the 1090 family; winglet/winglet.hh): runs only if BoardIdentity::IsWinglet().
+        "winglet"
+        "winglet/peripherals"
+        "winglet/peripherals/epd/epaper_display"
+        "winglet/peripherals/epd/fonts"
+        "winglet/peripherals/epd/fonts/pfont"
+        "winglet/peripherals/epd/gui"
+        "winglet/peripherals/epd/gui/screens"
+        "winglet/peripherals/fusion"
+        "winglet/peripherals/terrain"
     # EMBED_FILES keeps the web files at their exact length, which is what the server sends. EMBED_TXTFILES would append
     # a NUL terminator that then reached the browser.
     EMBED_FILES
@@ -83,9 +103,16 @@ idf_component_register(
         "server/web/fisb.js"
         "server/web/fisb_stations.js"
         "server/web/favicon.png"
+    LDFRAGMENTS
+        "winglet/linker.lf"  # ADSBee Winglet drivers' interrupt code in flash (see the file).
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-packed-bitfield-compat)
+
+# ADSBee Winglet UI: no fused multiply-add, so the device rounds exactly like the host parity harness
+# (winglet/peripherals/epd/gui/tools/parity), which compares every pixel with the simulator.
+file(GLOB WINGLET_UI_SRCS "winglet/peripherals/epd/gui/ui_*.cpp" "winglet/peripherals/epd/gui/screens/scr_*.cpp")
+set_source_files_properties(${WINGLET_UI_SRCS} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 # Drop the Open Drone ID library's printf/debug helpers (we only use the decode path). Saves flash and avoids stdio.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ODID_DISABLE_PRINTF)

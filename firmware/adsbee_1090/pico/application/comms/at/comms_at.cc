@@ -3033,6 +3033,13 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "sta_pwd: 8-63 characters, or a 5 or 13 character WEP key.\r\n\t"
                     "Get WiFi station params.\r\n\tAT+WIFI_STA?\r\n\t+WIFI_STA=<enabled>,<sta_ssid>,<sta_pwd>",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATWiFiSTACallback, comms_manager)},
+    {.command = "WINGLET_TEST",
+     .min_args = 0,
+     .max_args = 5,
+     .help_string = "ADSBee Winglet only: run a hardware self-test on the ESP32.\r\n\tAT+WINGLET_TEST=<test>[,<args>]\r\n\t"
+                    "Tests: REV, I2C, BATT, MAG, IMU, AHRS, SD, BUZZER, SIREN, LIGHT, BUTTONS, ALL. AT+WINGLET_TEST=HELP "
+                    "prints their arguments.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATWingletTestCallback, comms_manager)},
     {.command = "WIFI_STA_IP",
      .min_args = 0,
      .max_args = 6,

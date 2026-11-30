@@ -237,6 +237,25 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             }
             break;
         }
+        case kAddrWingletTest: {
+            if (winglet_test_request_queue == nullptr) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "Winglet test request, but this is not a Winglet.");
+                return false;
+            }
+            if (buf_len != sizeof(WingletTestRequest) || offset != 0) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "Winglet test request must be %d bytes at offset 0.",
+                              sizeof(WingletTestRequest));
+                return false;
+            }
+            WingletTestRequest request;
+            memcpy(&request, buf, sizeof(request));
+            request.command[WingletTestRequest::kCommandMaxLen] = '\0';
+            if (xQueueSend(winglet_test_request_queue, &request, 0) != pdTRUE) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "Winglet test busy, dropped '%s'.", request.command);
+                return false;
+            }
+            break;
+        }
 #elif defined(ON_TI)
         case kAddrSyncPulse: {
             SyncPulse pulse;

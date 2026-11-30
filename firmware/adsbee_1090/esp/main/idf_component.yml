@@ -3,6 +3,8 @@
 # build changes it. To update a pin, see "ESP-IDF and component versions" in firmware/README.md.
 dependencies:
   espressif/mdns: "==1.4.3"
+  andresragot/glm: "==1.0.3"  # ADSBee Winglet: vector and quaternion math for the IMU drivers and the AHRS (MIT).
+  espressif/led_strip: "==3.0.3"  # ADSBee Winglet: WS2812 key backlights and port status LEDs (Apache-2.0).
   ## Required IDF version. The exact IDF build is pinned by the esp-idf image in ../compose.yml.
   idf:
     version: ">=5.4"

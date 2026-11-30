@@ -29,6 +29,7 @@
 #include "spi_coprocessor.hh"
 #include "task_priorities.hh"
 #include "unit_conversions.hh"
+#include "winglet_gdl90.hh"
 
 // #define VERBOSE_DEBUG
 
@@ -462,6 +463,17 @@ bool ADSBeeServer::Update() {
         }
     }
 
+    // ADSBee Winglet: AHRS attitude messages (5 Hz).
+    if (BoardIdentity::IsWinglet() && (GDL90ToWiFi() || ble_output.StreamsMode(SettingsManager::kBLEOutputGDL90))) {
+        CommsManager::NetworkMessage message;
+        message.port = kGDL90Port;
+        for (uint16_t i = 0; i < WingletGDL90::kNumMessages; i++) {
+            message.len = WingletGDL90::WriteMessage(gdl90, timestamp_ms, i, message.data,
+                                                     CommsManager::NetworkMessage::kMaxLenBytes);
+            if (message.len > 0) SendGDL90(message, /*droppable=*/true);
+        }
+    }
+
     // Broadcast aircraft JSON to connected /aircraft WebSocket clients. A report starts once the last one is done.
     // Reports start between metrics messages (or on their own while none are sent).
     const uint32_t ms_since_metrics = timestamp_ms - last_network_metrics_timestamp_ms_;
@@ -528,6 +540,9 @@ bool ADSBeeServer::ReportGDL90() {
     GDL90Reporter::GDL90TargetReportData ownship_data;
     bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rp2040_status.rx_position,
                                                                rp2040_status.rx_position_available);
+    if (have_position && BoardIdentity::IsWinglet()) {
+        WingletGDL90::SetOwnshipPressureAltitude(ownship_data);  // ADSBee Winglet: barometric altitude.
+    }
 
     // Heartbeat status flags are sticky members of the shared GDL90Reporter, so set them on every report.
     gdl90.gnss_position_valid = have_position;
