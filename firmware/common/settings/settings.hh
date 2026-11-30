@@ -642,6 +642,46 @@ class SettingsManager {
             }
         }
 
+        static constexpr uint64_t kSerialNumberInvalid = UINT64_MAX;
+        /**
+         * Device serial number: the integer YYYMMDDVVXXXX from the part code, the same value as the last 6 Bytes of the
+         * default feed receiver ID (GetDefaultFeedReceiverID()).
+         * @retval Serial number, or kSerialNumberInvalid if the part code is not valid (unprovisioned board).
+         */
+        uint64_t GetSerialNumber() {
+            if (!PartCodeIsValid()) return kSerialNumberInvalid;
+            uint8_t uid[8];
+            GetDefaultFeedReceiverID(uid);
+            uint64_t serial = 0;
+            for (uint16_t i = 2; i < 8; i++) serial = (serial << 8) | uid[i];
+            return serial;
+        }
+
+        /**
+         * Product name for a part number, at most 16 characters (the ForeFlight ID message's long device name).
+         * @param[in] part_number Part number from GetPartNumber().
+         * @retval Product name, or "ADSBee" for an unknown part number.
+         */
+        static const char* ProductName(uint32_t part_number) {
+            switch (part_number) {
+                case kPNADSBee1090:
+                    return "ADSBee 1090";
+                case kPNADSBee1090U:
+                    return "ADSBee 1090U";
+                case kPNADSBee1090UIndoorPoEFeeder:
+                    return "ADSBee 1090U PoE";
+                case kPNADSBeem1090:
+                    return "ADSBee m1090";
+                case kPNADSBeem1090EvalBoard:
+                    return "ADSBee m1090 EVB";
+                case kPNGS3MPoE:
+                    return "GS3M PoE";
+                case kPNADSBeeWinglet:
+                    return "ADSBee Winglet";
+            }
+            return "ADSBee";
+        }
+
         /**
          * Extracts the part number and revision from the part code.
          * @retval Part number as an integer.

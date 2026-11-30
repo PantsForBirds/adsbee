@@ -47,6 +47,32 @@ TEST(Settings, DeviceInfoPartCodeIsValid) {
     EXPECT_FALSE(device_info.PartCodeIsValid());
 }
 
+TEST(Settings, DeviceInfoSerialNumberAndProductName) {
+    SettingsManager::DeviceInfo device_info;
+    EXPECT_EQ(device_info.GetSerialNumber(), SettingsManager::DeviceInfo::kSerialNumberInvalid);  // Unprovisioned.
+    memset(device_info.part_code, 0xFF, SettingsManager::DeviceInfo::kPartCodeLen);
+    EXPECT_EQ(device_info.GetSerialNumber(), SettingsManager::DeviceInfo::kSerialNumberInvalid);
+    strncpy(device_info.part_code, "010240002F-20240907-986541", SettingsManager::DeviceInfo::kPartCodeLen + 1);
+    EXPECT_EQ(device_info.GetSerialNumber(), 240907986541ULL);  // YYYMMDD VVXXXX = 0240907 986541.
+    // Same value as the feed receiver ID's last 6 Bytes.
+    uint8_t uid[SettingsManager::Settings::kFeedReceiverIDNumBytes];
+    device_info.GetDefaultFeedReceiverID(uid);
+    uint64_t uid_value = 0;
+    for (uint16_t i = 2; i < 8; i++) uid_value = (uid_value << 8) | uid[i];
+    EXPECT_EQ(device_info.GetSerialNumber(), uid_value);
+
+    EXPECT_STREQ(SettingsManager::DeviceInfo::ProductName(device_info.GetPartNumber()), "ADSBee 1090");
+    EXPECT_STREQ(SettingsManager::DeviceInfo::ProductName(SettingsManager::DeviceInfo::kPNADSBeeWinglet),
+                 "ADSBee Winglet");
+    EXPECT_STREQ(SettingsManager::DeviceInfo::ProductName(12345678), "ADSBee");
+    for (uint32_t pn : {SettingsManager::DeviceInfo::kPNADSBee1090, SettingsManager::DeviceInfo::kPNADSBee1090U,
+                        SettingsManager::DeviceInfo::kPNADSBee1090UIndoorPoEFeeder,
+                        SettingsManager::DeviceInfo::kPNADSBeem1090, SettingsManager::DeviceInfo::kPNADSBeem1090EvalBoard,
+                        SettingsManager::DeviceInfo::kPNGS3MPoE, SettingsManager::DeviceInfo::kPNADSBeeWinglet}) {
+        EXPECT_LE(strlen(SettingsManager::DeviceInfo::ProductName(pn)), 16u);  // ForeFlight long device name.
+    }
+}
+
 TEST(Settings, CoreNetworkSettings) {
     SettingsManager::Settings test_settings;
     EXPECT_FALSE(test_settings.core_network_settings.IsValid());
