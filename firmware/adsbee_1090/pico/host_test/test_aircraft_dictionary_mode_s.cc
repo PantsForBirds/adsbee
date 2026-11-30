@@ -781,11 +781,11 @@ TEST(AircraftDictionary, IngestValidADSBPacketsWithNothingToApply) {
     EXPECT_FALSE(aircraft->HasBitFlag(ModeSAircraft::BitFlag::kBitFlagPositionValid));
     EXPECT_FALSE(aircraft->CanDecodePosition());  // The all-zero position subfields are not a CPR frame.
 
-    // TC=0 without altitude keeps the last altitude.
+    // TC=0 without altitude keeps the last altitude, marked invalid.
     packet = DecodedModeSPacket((char*)"8DBEE000000000000000003B7147");
     ASSERT_TRUE(packet.is_valid);
     EXPECT_TRUE(dictionary.IngestDecodedModeSPacket(packet));
-    EXPECT_TRUE(aircraft->HasBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid));
+    EXPECT_FALSE(aircraft->HasBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid));
     EXPECT_EQ(aircraft->baro_altitude_ft, 850);
 
     // TC=19 with reserved subtypes 0 and 5, then TC=30 (reserved).
@@ -2214,4 +2214,136 @@ TEST(AircraftDictionary, DistanceFollowsMovesOnUpdate) {
     dictionary.Update(get_time_since_boot_ms());
     EXPECT_NEAR(aircraft->distance_m, 46897, 15);  // Geodesic: 46897 m at 18.41 deg.
     EXPECT_NEAR(Bam16ToDeg(aircraft->bearing_bam16), 18.41f, 0.2f);
+}
+
+// Reports that say data is not available mark the last value invalid and keep it (issue #470). Frames are DF17 from
+// bench address 0xBEE001: altitude 5000ft, vertical rate +640fpm, GNSS altitude 200ft above barometric.
+class ValidityFlags : public ::testing::Test {
+   protected:
+    static constexpr const char* kNoPositionWithAltitude = "8DBEE001001F00000000007564DC";  // TC=0.
+    static constexpr const char* kNoPositionNoAltitude = "8DBEE0010000000000000045AB65";    // TC=0.
+    static constexpr const char* kPositionNoAltitude = "8DBEE001580000000000007E075F";      // TC=11.
+    static constexpr const char* kPositionGNSSAltitude = "8DBEE001A01F800000000040BC82";    // TC=20, 5200ft.
+    static constexpr const char* kVelocityBaroRate = "8DBEE00199086519302C005D7BEE";
+    static constexpr const char* kVelocityGNSSRate = "8DBEE00199086519202C00803FFE";
+    static constexpr const char* kVelocityNoRate = "8DBEE001990865193000002B65E7";
+    static constexpr const char* kVelocityDifference = "8DBEE00199086519302C09A2FF8B";
+    static constexpr const char* kVelocityDifferenceTooLarge = "8DBEE00199086519302C7FA079AE";
+
+    // Returns false if the frame was kept from the aircraft dictionary.
+    bool Ingest(const char* hex, uint8_t num_corrected_bits = 0) {
+        DecodedModeSPacket packet(hex);
+        EXPECT_TRUE(packet.is_valid);
+        packet.num_corrected_bits = num_corrected_bits;
+        dictionary.IngestDecodedModeSPacket(packet);
+        if (aircraft == nullptr) {
+            aircraft = dictionary.GetAircraftPtr<ModeSAircraft>(
+                Aircraft::ICAOToUID(0xBEE001, Aircraft::kAircraftTypeModeS), false);
+        }
+        return packet.is_valid && !(packet.raw.flags & RawModeSPacket::kFlagSkipAircraftDictionary);
+    }
+    bool Has(ModeSAircraft::BitFlag flag) { return aircraft->HasBitFlag(flag); }
+
+    AircraftDictionary dictionary;
+    ModeSAircraft* aircraft = nullptr;
+};
+
+TEST_F(ValidityFlags, NoPositionMessageMarksPositionInvalid) {
+    Ingest(kNoPositionWithAltitude);
+    ASSERT_NE(aircraft, nullptr);
+    aircraft->latitude_awb = 1234;
+    aircraft->longitude_awb = 5678;
+    aircraft->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+
+    EXPECT_TRUE(Ingest(kNoPositionWithAltitude));
+    EXPECT_FALSE(Has(ModeSAircraft::kBitFlagPositionValid));
+    EXPECT_EQ(aircraft->latitude_awb, 1234u);  // The last position is kept.
+    EXPECT_EQ(aircraft->longitude_awb, 5678u);
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagBaroAltitudeValid));
+    EXPECT_EQ(aircraft->baro_altitude_ft, 5000);
+
+    // A corrected frame can't be checked against the track, so it changes nothing.
+    aircraft->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    EXPECT_FALSE(Ingest(kNoPositionNoAltitude, 1));
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagPositionValid));
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagBaroAltitudeValid));
+}
+
+TEST_F(ValidityFlags, VerticalRateNotAvailable) {
+    Ingest(kVelocityBaroRate);
+    ASSERT_NE(aircraft, nullptr);
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagBaroVerticalRateValid));
+    EXPECT_EQ(aircraft->baro_vertical_rate_fpm, 640);
+
+    Ingest(kVelocityNoRate);
+    EXPECT_FALSE(Has(ModeSAircraft::kBitFlagBaroVerticalRateValid));
+    EXPECT_FALSE(Has(ModeSAircraft::kBitFlagGNSSVerticalRateValid));
+    EXPECT_EQ(aircraft->baro_vertical_rate_fpm, 640);
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagHorizontalSpeedValid));  // The rest of the message still applies.
+
+    // A rate from the other source replaces the last one.
+    Ingest(kVelocityBaroRate);
+    Ingest(kVelocityGNSSRate);
+    EXPECT_FALSE(Has(ModeSAircraft::kBitFlagBaroVerticalRateValid));
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagGNSSVerticalRateValid));
+    EXPECT_EQ(aircraft->gnss_vertical_rate_fpm, 640);
+}
+
+TEST_F(ValidityFlags, AltitudeNotAvailable) {
+    Ingest(kNoPositionWithAltitude);
+    Ingest(kVelocityDifference);
+    ASSERT_NE(aircraft, nullptr);
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagBaroAltitudeValid));
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagGNSSAltitudeValid));
+    EXPECT_EQ(aircraft->gnss_altitude_ft, 5200);
+
+    // The GNSS altitude was derived from the barometric altitude, so it goes with it.
+    for (const char* no_altitude : {kNoPositionNoAltitude, kPositionNoAltitude}) {
+        Ingest(kNoPositionWithAltitude);
+        Ingest(kVelocityDifference);
+        Ingest(no_altitude);
+        EXPECT_FALSE(Has(ModeSAircraft::kBitFlagBaroAltitudeValid)) << no_altitude;
+        EXPECT_FALSE(Has(ModeSAircraft::kBitFlagGNSSAltitudeValid)) << no_altitude;
+        EXPECT_EQ(aircraft->baro_altitude_ft, 5000);
+        EXPECT_EQ(aircraft->gnss_altitude_ft, 5200);
+    }
+
+    // A velocity message can't bring it back without a barometric altitude.
+    Ingest(kVelocityDifference);
+    EXPECT_FALSE(Has(ModeSAircraft::kBitFlagGNSSAltitudeValid));
+}
+
+TEST_F(ValidityFlags, DerivedGNSSAltitudeNeedsDifference) {
+    for (const char* no_difference : {kVelocityBaroRate, kVelocityDifferenceTooLarge}) {
+        Ingest(kNoPositionWithAltitude);
+        Ingest(kVelocityDifference);
+        ASSERT_NE(aircraft, nullptr);
+        EXPECT_TRUE(Has(ModeSAircraft::kBitFlagGNSSAltitudeValid));
+        Ingest(no_difference);
+        EXPECT_FALSE(Has(ModeSAircraft::kBitFlagGNSSAltitudeValid)) << no_difference;
+        EXPECT_EQ(aircraft->gnss_altitude_ft, 5200);
+        EXPECT_TRUE(Has(ModeSAircraft::kBitFlagBaroAltitudeValid));
+    }
+
+    // A GNSS altitude from a position message doesn't depend on the difference.
+    Ingest(kPositionGNSSAltitude);
+    Ingest(kVelocityBaroRate);
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagGNSSAltitudeValid));
+    EXPECT_EQ(aircraft->gnss_altitude_ft, 5200);
+}
+
+TEST_F(ValidityFlags, CorrectedVelocityFrameKeepsFlags) {
+    Ingest(kNoPositionWithAltitude);
+    Ingest(kVelocityDifference);
+    ASSERT_NE(aircraft, nullptr);
+
+    // Speed and direction fit the track, but a wrong fix could read as "not available".
+    EXPECT_FALSE(Ingest(kVelocityNoRate, 1));
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagBaroVerticalRateValid));
+    EXPECT_TRUE(Has(ModeSAircraft::kBitFlagGNSSAltitudeValid));
+    EXPECT_TRUE(Ingest(kVelocityDifference, 1));  // Takes nothing away: applied.
+
+    EXPECT_TRUE(Ingest(kVelocityNoRate));  // Passed the parity check as received.
+    EXPECT_FALSE(Has(ModeSAircraft::kBitFlagBaroVerticalRateValid));
+    EXPECT_FALSE(Has(ModeSAircraft::kBitFlagGNSSAltitudeValid));
 }

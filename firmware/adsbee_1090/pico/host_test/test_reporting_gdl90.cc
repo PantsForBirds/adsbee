@@ -762,3 +762,44 @@ TEST(GDL90Utils, UATTORTicksAre80Nanoseconds) {
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(96ull << 24), 0u);
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks((96ull << 24) * 1000 + 96), 25u);
 }
+
+// Values marked invalid are sent as not available, not as their last value (issue #470).
+template <typename T>
+static void ExpectInvalidFieldsNotAvailable() {
+    T ac;
+    ac.latitude_awb = DegToAWB(37.5f);
+    ac.longitude_awb = DegToAWB(-122.3f);
+    ac.navigation_integrity_category = static_cast<ADSBTypes::NICRadiusOfContainment>(8);
+    ac.baro_altitude_ft = 5000;
+    ac.baro_vertical_rate_fpm = 640;
+    ac.gnss_vertical_rate_fpm = -640;
+    uint8_t frame[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    uint8_t msg[32];
+
+    auto encode = [&]() {
+        uint16_t frame_len = gdl90.WriteGDL90TargetReportMessage(frame, sizeof(frame), ac, /*ownship=*/false);
+        ASSERT_GE(DecodeGDL90Frame(frame, frame_len, msg, sizeof(msg)), 18u);
+    };
+    auto vertical_rate = [&]() { return ((msg[15] & 0x0F) << 8) | msg[16]; };
+
+    encode();
+    for (int i = 5; i <= 10; i++) EXPECT_EQ(msg[i], 0) << "latitude / longitude byte " << i;
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), 0xFFF);  // Altitude.
+    EXPECT_EQ(msg[13] >> 4, 0);                         // NIC.
+    EXPECT_EQ(vertical_rate(), 0x800);
+
+    ac.WriteBitFlag(T::kBitFlagPositionValid, true);
+    ac.WriteBitFlag(T::kBitFlagBaroAltitudeValid, true);
+    ac.WriteBitFlag(T::kBitFlagGNSSVerticalRateValid, true);
+    encode();
+    EXPECT_NE(msg[5], 0);
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), (5000 + 1000) / 25);
+    EXPECT_EQ(msg[13] >> 4, 8);
+    EXPECT_EQ(vertical_rate(), 0x1000 - 10);
+    ac.WriteBitFlag(T::kBitFlagBaroVerticalRateValid, true);
+    encode();
+    EXPECT_EQ(vertical_rate(), 10);  // Barometric rate preferred.
+}
+
+TEST(GDL90Utils, ModeSInvalidFieldsNotAvailable) { ExpectInvalidFieldsNotAvailable<ModeSAircraft>(); }
+TEST(GDL90Utils, UATInvalidFieldsNotAvailable) { ExpectInvalidFieldsNotAvailable<UATAircraft>(); }

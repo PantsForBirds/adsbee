@@ -330,6 +330,25 @@ bool GDL90Reporter::BuildOwnshipGeometricAltitudeData(GDL90OwnshipGeometricAltit
     return true;
 }
 
+// Fields with a validity flag: a value marked invalid is reported as not available, not as its last value.
+template <typename T>
+static void SetValidFields(GDL90Reporter::GDL90TargetReportData& data, const T& aircraft) {
+    if (aircraft.HasBitFlag(T::kBitFlagPositionValid)) {
+        data.latitude_awb = aircraft.latitude_awb;
+        data.longitude_awb = aircraft.longitude_awb;
+        data.navigation_integrity_category = aircraft.navigation_integrity_category;
+    }  // Else latitude, longitude and NIC stay 0: no valid position.
+    if (aircraft.HasBitFlag(T::kBitFlagBaroAltitudeValid)) {
+        data.altitude_ft = aircraft.baro_altitude_ft;
+    }
+    // Prefer baro vertical rate for GDL90 applications (e.g. electronic flight bag).
+    if (aircraft.HasBitFlag(T::kBitFlagBaroVerticalRateValid)) {
+        data.vertical_rate_fpm = aircraft.baro_vertical_rate_fpm;
+    } else if (aircraft.HasBitFlag(T::kBitFlagGNSSVerticalRateValid)) {
+        data.vertical_rate_fpm = aircraft.gnss_vertical_rate_fpm;
+    }
+}
+
 uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes,
                                                       const ModeSAircraft& aircraft, bool ownship) {
     GDL90TargetReportData data;
@@ -353,9 +372,7 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
             break;
     }
 
-    data.latitude_awb = aircraft.latitude_awb;
-    data.longitude_awb = aircraft.longitude_awb;
-    data.altitude_ft = aircraft.baro_altitude_ft;
+    SetValidFields(data, aircraft);
     data.direction_deg = aircraft.direction_deg;
 
     GDL90TargetReportData::MiscIndicatorTrackOrHeadingValue track_heading_value;
@@ -385,13 +402,8 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
                           aircraft_updated_position,  // Aircraft report updated?
                           !aircraft.IsOnGround()      // Aircraft is airborne?
     );
-    data.navigation_integrity_category = aircraft.navigation_integrity_category;
     data.navigation_accuracy_category_position = aircraft.navigation_accuracy_category_position;
     data.speed_kts = aircraft.speed_kts;
-    // Prefer baro vertical rate for GDL90 applications (e.g. electronic flight bag).
-    data.vertical_rate_fpm = aircraft.HasBitFlag(ModeSAircraft::kBitFlagBaroVerticalRateValid)
-                                 ? aircraft.baro_vertical_rate_fpm
-                                 : aircraft.gnss_vertical_rate_fpm;
     data.direction_deg = aircraft.direction_deg;
     // Use the decoded enum, not emitter_category_raw: the Mode S raw value is (TypeCode<<3|Category)
     // which is not a valid GDL90 emitter category code.
@@ -411,9 +423,7 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
 
     // NOTE: Traffic Alert Status currently not used.
     data.participant_address = aircraft.icao_address;
-    data.latitude_awb = aircraft.latitude_awb;
-    data.longitude_awb = aircraft.longitude_awb;
-    data.altitude_ft = aircraft.baro_altitude_ft;
+    SetValidFields(data, aircraft);
     data.direction_deg = aircraft.direction_deg;
     switch (aircraft.GetAddressQualifier()) {
         case UATAircraft::kADSBTargetWithICAO24BitAddress:
@@ -469,13 +479,8 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
                           aircraft_updated_position,                            // Aircraft report updated?
                           aircraft.HasBitFlag(UATAircraft::kBitFlagIsAirborne)  // Aircraft is airborne?
     );
-    data.navigation_integrity_category = aircraft.navigation_integrity_category;
     data.navigation_accuracy_category_position = aircraft.navigation_accuracy_category_position;
     data.speed_kts = aircraft.speed_kts;
-    // Prefer baro vertical rate for GDL90 applications (e.g. electronic flight bag).
-    data.vertical_rate_fpm = aircraft.HasBitFlag(UATAircraft::kBitFlagBaroVerticalRateValid)
-                                 ? aircraft.baro_vertical_rate_fpm
-                                 : aircraft.gnss_vertical_rate_fpm;
     data.direction_deg = aircraft.direction_deg;
     data.emitter_category = aircraft.emitter_category_raw;
     // GDL90 does not provide space for an EOS character, since it only provides 8 Bytes for the callsign.
