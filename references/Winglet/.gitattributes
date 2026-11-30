@@ -1,0 +1,2 @@
+# Some of these PDFs have no NUL byte near the start, so git would show them as text.
+*.pdf binary
