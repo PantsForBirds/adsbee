@@ -146,6 +146,9 @@ add_subdirectory(uat)
 # Make test runnable with "make test".
 enable_testing()
 
+# ADSBee Winglet UI host tests (part of the 1090 image since it runs on the Winglet too).
+add_subdirectory(${CMAKE_SOURCE_DIR}/../esp/main/winglet/peripherals/epd/gui/tools ${CMAKE_BINARY_DIR}/winglet_ui_tests)
+
 include(GoogleTest)
 foreach(_test_tgt IN ITEMS host_test host_test_fpu)
     gtest_discover_tests(${_test_tgt}
