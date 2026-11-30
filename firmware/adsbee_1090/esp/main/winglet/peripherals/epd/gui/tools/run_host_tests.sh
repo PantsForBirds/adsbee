@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds and runs every host test of the Winglet UI (t-0480): unit tests, the parity harness, the fit gate, NMEA.
+# Builds and runs every host test of the Winglet UI: unit tests, the parity harness and the fit gate. The NMEA parser
+# tests are in the ADSBee 1090 host tests (firmware/adsbee_1090: build.sh test NMEAParser).
 #   tools/run_host_tests.sh <work dir> [winglet-ui-sim checkout with data/]
 # Without a simulator checkout the parity and fit-gate runs are skipped (they need its fixtures).
 set -e
 G=$(cd "$(dirname "$0")/.." && pwd)          # .../peripherals/epd/gui
 E=$(cd "$G/.." && pwd)                       # .../peripherals/epd
-FW=$(cd "$G/../../../../../.." && pwd)       # firmware/
 W=${1:?work dir}; SIM=$2
 mkdir -p "$W"
 CXX="${CXX:-g++} -std=c++17 -O1 -Wall -Wno-unused-function -ffp-contract=off"
@@ -23,11 +23,6 @@ $CXX $INC $G/tools/test_ui_settings.cpp $G/ui_settings_store.cpp $UI -o $W/test_
 run ui_settings $W/test_ui_settings
 $CXX -I$G -I$G/screens $G/tools/test_frame_sources.cpp $G/ui_model.cpp -o $W/test_frame_sources
 run frame_sources $W/test_frame_sources
-P=$FW/adsbee_1090/pico
-GT=$FW/modules/googletest/googletest
-${CXX%% *} -std=c++17 -O1 -I$GT -I$GT/include -I$P/application/peripherals/gnss $P/host_test/test_nmea_parser.cc \
-  $P/application/peripherals/gnss/nmea_parser.cc $GT/src/gtest-all.cc $GT/src/gtest_main.cc -lpthread -o $W/test_nmea_parser
-run nmea_gtest $W/test_nmea_parser
 if [ -n "$SIM" ]; then
   "$G/tools/parity/build.sh" "$W/parity" >/dev/null
   (cd "$SIM" && node tools/parity/export_fixtures.mjs "$W/fixtures" >/dev/null && node tools/parity/export_fixtures.mjs tools/parity/states_worst.json "$W/fixtures_worst" >/dev/null)

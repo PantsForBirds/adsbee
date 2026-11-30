@@ -36,7 +36,7 @@ decodable integer-only (ROM DEFLATE + a row-predictor reverse).
   cache) and tiler git-commit/build-date are embedded in the file.
 
 Legacy per-tile format: defined by
-`firmware/adsbee_1090/esp/main/peripherals/terrain/terrain_tile.hh`; the packer
+`firmware/adsbee_1090/esp/main/winglet/peripherals/terrain/terrain_tile.hh`; the packer
 (`terrain_tiler/pack.py`) mirrors those structs byte-for-byte (verified by
 `tests/test_roundtrip.py`, which needs no geo libraries).
 

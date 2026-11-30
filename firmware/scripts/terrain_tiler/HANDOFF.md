@@ -67,7 +67,7 @@ your pass lands.
 ## Your task: the device-side reader
 
 Implement the ESP32 reader for `world.map`, per the plan's device contract.
-Files to change (all under `firmware/adsbee_1090/esp/main/peripherals/`):
+Files to change (all under `firmware/adsbee_1090/esp/main/winglet/peripherals/`):
 
 - `terrain/terrain_tile.hh` — add `PyramidHeader`, `LevelDesc`, `BlockDirEntry`,
   `VecRecordHeaderV3`, `VecPointV3`; bump/redefine magic to `'TMAP'`; drop the

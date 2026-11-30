@@ -114,7 +114,7 @@ void WingletSelfTest::Help() {
 
 void WingletSelfTest::Rev() {
     const WingletBoardConfig& b = p_.board;
-    CONSOLE_PRINTF("REV: part code '%s' -> %s%s\r\n", object_dictionary.rp2040_device_info.part_code,
+    CONSOLE_PRINTF("REV: part code '%s' -> %s%s\r\n", object_dictionary.device_identity.part_code,
                    WingletRevName(b.rev), b.rev_from_part_code ? "" : " (unknown revision letter, using Rev A)");
     CONSOLE_PRINTF("REV: buzzer=%s front_light=%s@%dHz sd_cd=%s mag_bus=%s battery=%umAh co_sensor=%d aht20=%d\r\n",
                    b.buzzer_drive == WingletBoardConfig::BuzzerDrive::kI2sAmplifier ? "NS4168 I2S" : "LEDC PWM",
@@ -143,8 +143,8 @@ void WingletSelfTest::I2cScan() {
     };
 
     i2c_master_bus_handle_t bus = nullptr;
-    if (i2c_master_get_bus_handle(bsp.periph_i2c_port, &bus) != ESP_OK) {
-        CONSOLE_PRINTF("I2C: FAIL bus %d not initialized\r\n", bsp.periph_i2c_port);
+    if (i2c_master_get_bus_handle(WingletBSP::periph_i2c_port, &bus) != ESP_OK) {
+        CONSOLE_PRINTF("I2C: FAIL bus %d not initialized\r\n", WingletBSP::periph_i2c_port);
         return;
     }
     bool found[128] = {};

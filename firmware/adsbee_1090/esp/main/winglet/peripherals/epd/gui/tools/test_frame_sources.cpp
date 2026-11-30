@@ -1,6 +1,6 @@
 // Host tests for the UiFrame source conversions (screens/frame_sources.hh, t-0478) and the clock they feed:
 //   g++ -std=c++17 -Igui -Igui/screens gui/tools/test_frame_sources.cpp gui/ui_model.cpp -o /tmp/tfs && /tmp/tfs
-//   (from firmware/adsbee_1090/esp/main/peripherals/epd)
+//   (from firmware/adsbee_1090/esp/main/winglet/peripherals/epd)
 #include <cmath>
 #include <cstdio>
 #include <cstring>

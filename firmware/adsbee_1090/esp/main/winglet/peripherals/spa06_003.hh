@@ -4,7 +4,7 @@
 #include "driver/i2c_master.h"
 #include "driver/gpio.h"
 #include "esp_err.h"
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 
 // SPL06-003 Digital Barometric Pressure Sensor Driver
 // Datasheet: https://www.gotronic.fr/pj2-spl06-003-datasheet-2.pdf
@@ -145,9 +145,9 @@ class Spl06003 {
     // if the port already has a bus (created by another driver) the existing
     // handle is reused and no new bus is created. If the port is unclaimed,
     // the driver creates and owns the bus and tears it down in Deinit().
-    i2c_port_num_t i2c_port  = bsp.periph_i2c_port;
-    gpio_num_t     sda_pin   = bsp.periph_i2c_sda_pin;
-    gpio_num_t     scl_pin   = bsp.periph_i2c_scl_pin;
+    i2c_port_num_t i2c_port  = WingletBSP::periph_i2c_port;
+    gpio_num_t     sda_pin   = WingletBSP::periph_i2c_sda_pin;
+    gpio_num_t     scl_pin   = WingletBSP::periph_i2c_scl_pin;
 
     // I2C clock speed for this device (Hz).
     uint32_t i2c_speed_hz = 400000;

@@ -1,7 +1,7 @@
 """Binary packing for terrain .map tiles.
 
 The struct layouts here MUST stay in lock-step with
-firmware/adsbee_1090/esp/main/peripherals/terrain/terrain_tile.hh. All fields are
+firmware/adsbee_1090/esp/main/winglet/peripherals/terrain/terrain_tile.hh. All fields are
 little-endian, matching the firmware's direct-memcpy parse.
 
 TileHeader layout (packed, 74 bytes), field order identical to terrain_tile.hh:

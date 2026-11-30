@@ -4,7 +4,7 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_err.h"
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 
 // AHT20 Temperature & Humidity Sensor Driver
 // Datasheet: https://asairsensors.com/wp-content/uploads/2021/09/Data-Sheet-AHT20-ASAIR-V1.0.03.pdf
@@ -49,9 +49,9 @@ class Aht20 {
     // if the port already has a bus (created by another driver) the existing
     // handle is reused and no new bus is created. If the port is unclaimed,
     // the driver creates and owns the bus and tears it down in Deinit().
-    i2c_port_num_t i2c_port  = bsp.periph_i2c_port;
-    gpio_num_t     sda_pin   = bsp.periph_i2c_sda_pin;
-    gpio_num_t     scl_pin   = bsp.periph_i2c_scl_pin;
+    i2c_port_num_t i2c_port  = WingletBSP::periph_i2c_port;
+    gpio_num_t     sda_pin   = WingletBSP::periph_i2c_sda_pin;
+    gpio_num_t     scl_pin   = WingletBSP::periph_i2c_scl_pin;
 
     // I2C clock speed for this device (Hz).
     // The AHT20 supports Standard (100 kHz) and Fast (400 kHz) modes.

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 #include "driver/gpio.h"
 #include "led_strip.h"
 
@@ -33,7 +33,7 @@ class WingletLeds {
     };
 
     struct Config {
-        gpio_num_t data_pin = bsp.status_led_data_pin;  // WS2812 data line
+        gpio_num_t data_pin = WingletBSP::status_led_data_pin;  // WS2812 data line
 
         int button_backlight_count = 4;  // LEDs 0-3: front-panel button backlights
         int port_status_count      = 5;  // LEDs 4-8: CO/GNSS/SUBG/2.4G/1090 status

@@ -11,6 +11,7 @@
 #include "comms.hh"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "geo_utils.hh"
 #include "hal.hh"
 #include "ltr_329.hh"
 #include "mp2722.hh"
@@ -76,6 +77,21 @@ static void CopyCallsign(char* dst, size_t n, const char* cs) {
     snprintf(dst, n, "%s", cs);
 }
 
+static double AWBToDeg(uint32_t awb) { return AWBToDegE7(awb) * 1e-7; }
+
+// GNSS UTC time of day from the RP2040 status as seconds on a running day count (the status has no date), 0 before the
+// first GNSS time. The clock and the history buckets only use the time of day.
+static uint32_t GnssUtcSeconds(const ObjectDictionary::RP2040DeviceStatus& st) {
+    static constexpr uint32_t kSecondsPerDay = 86400;
+    static uint32_t day = 20000;  // Any day: 2024-10-04.
+    static uint32_t last_s_of_day = 0;
+    if (!st.gnss_utc_time_valid) return 0;
+    const uint32_t s_of_day = (st.gnss_utc_hour * 60u + st.gnss_utc_minute) * 60u + st.gnss_utc_second;
+    if (s_of_day + kSecondsPerDay / 2 < last_s_of_day) day++;  // Past midnight.
+    last_s_of_day = s_of_day;
+    return day * kSecondsPerDay + s_of_day;
+}
+
 template <typename A>
 static void FillTraffic(UiTraffic& t, const A& a, TrafficSrc src, uint32_t rx_now_ms) {
     t = UiTraffic();
@@ -84,7 +100,7 @@ static void FillTraffic(UiTraffic& t, const A& a, TrafficSrc src, uint32_t rx_no
     CopyCallsign(t.callsign, sizeof t.callsign, a.callsign);
     if (a.squawk != ADSBTypes::kSquawkCodeNotYetReceived) snprintf(t.squawk, sizeof t.squawk, "%04u", (unsigned)(a.squawk % 10000u));
     t.src = src;
-    if (a.HasBitFlag(A::kBitFlagPositionValid)) { t.lat_deg = a.latitude_deg; t.lon_deg = a.longitude_deg; }
+    if (a.HasBitFlag(A::kBitFlagPositionValid)) { t.lat_deg = AWBToDeg(a.latitude_awb); t.lon_deg = AWBToDeg(a.longitude_awb); }
     if (a.HasBitFlag(A::kBitFlagDirectionValid)) t.direction_deg = a.direction_deg;
     if (a.HasBitFlag(A::kBitFlagBaroAltitudeValid)) t.baro_alt_ft = a.baro_altitude_ft;
     if (a.HasBitFlag(A::kBitFlagGNSSAltitudeValid)) t.gnss_alt_ft = a.gnss_altitude_ft;
@@ -102,9 +118,9 @@ void ScreenManager::BuildFrame(const UiSources& src) {
     const auto& m = *static_cast<const AircraftDictionary::Metrics*>(src.rx_metrics);
     const auto& st = *static_cast<const ObjectDictionary::RP2040DeviceStatus*>(src.rp2040_status);
     f.seq++;
-    // UTC from the GNSS (RMC time + date, forwarded by the RP2040 in its metrics), anchored to now_ms. Before the
-    // first GNSS time the model runs on uptime seconds and the clock shows "--:--" (time_valid = false).
-    utc_.Note(m.gnss_utc_unix_s, src.now_ms);
+    // UTC from the GNSS (forwarded by the RP2040 in its status), anchored to now_ms. Before the first GNSS time the
+    // model runs on uptime seconds and the clock shows "--:--" (time_valid = false).
+    utc_.Note(GnssUtcSeconds(st), src.now_ms);
     f.t_unix = utc_.TUnix(src.now_ms);
     f.time_valid = utc_.Valid();
     f.fixed = st.rx_position.source == SettingsManager::RxPosition::kPositionSourceFixed;
@@ -112,17 +128,17 @@ void ScreenManager::BuildFrame(const UiSources& src) {
     f.ownship = UiFrame::Ownship();
     f.ownship.valid = st.rx_position_available;
     if (st.rx_position_available) {
-        f.ownship.lat_deg = st.rx_position.latitude_deg;
-        f.ownship.lon_deg = st.rx_position.longitude_deg;
+        f.ownship.lat_deg = AWBToDeg(st.rx_position.latitude_awb);
+        f.ownship.lon_deg = AWBToDeg(st.rx_position.longitude_awb);
         f.ownship.baro_alt_ft = st.rx_position.baro_altitude_ft;
         f.ownship.gnss_alt_ft = st.rx_position.gnss_altitude_ft;
         f.ownship.track_deg = st.rx_position.heading_deg;
-        f.ownship.gs_kts = st.gnss_speed_kts >= 0 ? st.gnss_speed_kts : (double)st.rx_position.speed_kts;
+        f.ownship.gs_kts = st.gnss_fix_valid ? st.gnss_speed_kts : st.rx_position.speed_kts;
     }
     // ownship on-ground: not known on the device; the model's "we are flying" = GS > 40 kt (BUILD_SPEC §9)
-    f.gnss.fix = m.gnss_fix;
-    f.gnss.num_sats = m.gnss_num_satellites;
-    f.gnss.hdop = m.gnss_fix ? m.gnss_hdop : 99;
+    f.gnss.fix = st.gnss_fix_valid;
+    f.gnss.num_sats = st.gnss_num_satellites;
+    f.gnss.hdop = (st.gnss_fix_valid && st.gnss_hdop_hundredths > 0) ? st.gnss_hdop_hundredths / 100.0 : 99;
     // traffic (message ages on the dictionary's clock, which is not src.now_ms)
     const uint32_t rx_now_ms = get_time_since_boot_ms();
     int n = 0;

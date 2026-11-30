@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 #include "driver/sdmmc_types.h"
 #include "peripherals/fxl6408_pin_config.hh"
 
@@ -23,10 +23,10 @@
 class SdCard {
    public:
     struct Config {
-        gpio_num_t cmd  = bsp.sd_cmd_pin;
-        gpio_num_t clk  = bsp.sd_clk_pin;
-        gpio_num_t d0   = bsp.sd_dat0_pin;
-        fxl6408_pin_t cd = bsp.sd_cd_pin;
+        gpio_num_t cmd  = WingletBSP::sd_cmd_pin;
+        gpio_num_t clk  = WingletBSP::sd_clk_pin;
+        gpio_num_t d0   = WingletBSP::sd_dat0_pin;
+        fxl6408_pin_t cd = WingletBSP::sd_cd_pin;
         bool cd_active_low = true;  // Card present when the detect line reads low.
         const char* mount_point = "/sd";
         int max_files = 4;

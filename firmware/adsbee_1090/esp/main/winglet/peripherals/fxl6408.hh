@@ -7,7 +7,7 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 #include "peripherals/fxl6408_pin_config.hh"  // fxl6408_pin_t, FXL6408_PIN macros
 
 // FXL6408 8-bit I2C GPIO Expander Driver
@@ -68,9 +68,9 @@ class Fxl6408 {
     // if the port already has a bus (created by another driver) the existing
     // handle is reused and no new bus is created. If the port is unclaimed,
     // the driver creates and owns the bus and tears it down in Deinit().
-    i2c_port_num_t i2c_port  = bsp.periph_i2c_port;
-    gpio_num_t     sda_pin   = bsp.periph_i2c_sda_pin;
-    gpio_num_t     scl_pin   = bsp.periph_i2c_scl_pin;
+    i2c_port_num_t i2c_port  = WingletBSP::periph_i2c_port;
+    gpio_num_t     sda_pin   = WingletBSP::periph_i2c_sda_pin;
+    gpio_num_t     scl_pin   = WingletBSP::periph_i2c_scl_pin;
 
     // 7-bit I2C address (kI2cAddressAddrLow or kI2cAddressAddrHigh).
     uint8_t i2c_address = kI2cAddressAddrLow;
@@ -81,7 +81,7 @@ class Fxl6408 {
     // Active-low interrupt input pin shared across all expander instances.
     // Init() installs the ISR on first use; subsequent instances reuse it.
     // Set to GPIO_NUM_NC to disable interrupt support for this instance.
-    gpio_num_t int_pin = bsp.periph_i2c_expander_int_pin;
+    gpio_num_t int_pin = WingletBSP::periph_i2c_expander_int_pin;
 
     // Per-pin configuration array, index 0 = GPIO0 … index 7 = GPIO7.
     PinConfig pins[8] = {};
@@ -99,7 +99,7 @@ class Fxl6408 {
 
   // Pulses the shared active-low reset line (≥ 1 ms low per datasheet).
   // This resets all expanders sharing the line simultaneously.
-  static bool HardwareReset(gpio_num_t reset_pin = bsp.periph_i2c_expander_reset_pin);
+  static bool HardwareReset(gpio_num_t reset_pin = WingletBSP::periph_i2c_expander_reset_pin);
 
   // ---------------------------------------------------------------------------
   // Global pin access via encoded fxl6408_pin_t handle.

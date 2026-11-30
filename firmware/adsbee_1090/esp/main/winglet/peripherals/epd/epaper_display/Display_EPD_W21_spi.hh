@@ -5,7 +5,7 @@
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 #include "peripherals/epd/gui/canvas.hh"
 #include "peripherals/fxl6408.hh"
 
@@ -25,13 +25,13 @@ class DisplayEpdW21 {
   // -------------------------------------------------------------------------
   struct Config {
     // SPI host the display lives on.
-    spi_host_device_t spi_host = bsp.periph_spi_handle;
+    spi_host_device_t spi_host = WingletBSP::periph_spi_handle;
 
     // Pin configuration used when Init(true) initialises the bus.
-    gpio_num_t mosi_pin        = bsp.periph_spi_mosi_pin;
-    gpio_num_t miso_pin        = bsp.periph_spi_miso_pin;
-    gpio_num_t clk_pin         = bsp.periph_spi_clk_pin;
-    int        max_transfer_sz = bsp.periph_spi_max_transfer_sz;
+    gpio_num_t mosi_pin        = WingletBSP::periph_spi_mosi_pin;
+    gpio_num_t miso_pin        = WingletBSP::periph_spi_miso_pin;
+    gpio_num_t clk_pin         = WingletBSP::periph_spi_clk_pin;
+    int        max_transfer_sz = WingletBSP::periph_spi_max_transfer_sz;
 
     // CS and DC are driven directly on these GPIO pins.
     gpio_num_t cs_pin = GPIO_NUM_12;
@@ -44,13 +44,13 @@ class DisplayEpdW21 {
     int spi_clock_hz = 20 * 1000 * 1000;
 
     // RST and BUSY are routed through the GPIO expander.
-    fxl6408_pin_t rst_pin  = bsp.epd_rst_pin;
-    fxl6408_pin_t busy_pin = bsp.epd_busy_pin;
+    fxl6408_pin_t rst_pin  = WingletBSP::epd_rst_pin;
+    fxl6408_pin_t busy_pin = WingletBSP::epd_busy_pin;
 
     // LED front light: PWM (LEDC) on this pin; duty cycle sets brightness.
     // The LEDC timer/channel reserved for it come from the BSP (see the private
     // aliases below); the PWM frequency is front-light-specific.
-    gpio_num_t front_light_pin    = bsp.epd_front_light_pin;
+    gpio_num_t front_light_pin    = WingletBSP::epd_front_light_pin;
     // AP3019A maximum CTRL frequency is 2kHz, but using exactly 2kHz causes
     // the chip to fail to boost the output. 1kHz seems to work fine though.
     int        front_light_pwm_hz = 1000;
@@ -228,12 +228,12 @@ class DisplayEpdW21 {
   void WriteData(uint8_t data);
 
  private:
-  // LEDC timer/channel are reserved by the BSP (see bsp.hh) so all LEDC
+  // LEDC timer/channel are reserved by the BSP (see winglet_bsp.hh) so all LEDC
   // allocations are visible in one place. Mode and resolution are
   // front-light-specific. ESP32-S3 has only the low-speed mode; 10-bit = 1024
   // brightness steps.
-  static constexpr ledc_timer_t     kFrontLightTimer      = bsp.epd_front_light_ledc_timer;
-  static constexpr ledc_channel_t   kFrontLightChannel    = bsp.epd_front_light_ledc_channel;
+  static constexpr ledc_timer_t     kFrontLightTimer      = WingletBSP::epd_front_light_ledc_timer;
+  static constexpr ledc_channel_t   kFrontLightChannel    = WingletBSP::epd_front_light_ledc_channel;
   static constexpr ledc_mode_t      kFrontLightSpeedMode  = LEDC_LOW_SPEED_MODE;
   static constexpr ledc_timer_bit_t kFrontLightResolution = LEDC_TIMER_10_BIT;
   static constexpr uint32_t kFrontLightMaxDuty = (1u << kFrontLightResolution) - 1u;

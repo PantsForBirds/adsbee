@@ -5,7 +5,7 @@
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_err.h"
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 
 // CO (carbon monoxide) analog sensor driver.
 //
@@ -28,8 +28,8 @@ class CoSensor {
   // -------------------------------------------------------------------------
   struct Config {
     // ADC inputs (GPIO numbers). The ADC unit + channel are resolved from these at Init().
-    gpio_num_t vout_pin = bsp.co_vout_pin;
-    gpio_num_t vref_pin = bsp.co_vref_pin;
+    gpio_num_t vout_pin = WingletBSP::co_vout_pin;
+    gpio_num_t vref_pin = WingletBSP::co_vref_pin;
 
     // ADC channel settings. 2.5 dB attenuation (~1250 mV full-scale) gives the best accuracy for the
     // ~0.91 V max signal per the sensor design notes.

@@ -232,7 +232,7 @@ The attitude for the GDL90 AHRS messages (ForeFlight 0x65/0x01 and Stratux 0x4C)
 quaternion. The SFLP is gravity-referenced: in a coordinated turn the specific force stays on body Z, so it levels
 the attitude mid-turn. It also pitches up on a takeoff roll.
 
-What changed (`esp/main/peripherals/sensor_fusion.*`, `lsm6dsv.*`, vendored `peripherals/fusion/` = x-io Fusion
+What changed (`esp/main/winglet/peripherals/sensor_fusion.*`, `lsm6dsv.*`, vendored `peripherals/fusion/` = x-io Fusion
 v1.3.3, MIT):
 
 - **Sampling.** The IMU batches accel and gyro in its FIFO at 120 Hz. Accel/gyro ODR is now 120 Hz (was 7680 Hz), so

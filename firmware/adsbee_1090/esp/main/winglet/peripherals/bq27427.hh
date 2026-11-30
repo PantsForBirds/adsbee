@@ -5,7 +5,7 @@
 #include "driver/i2c_master.h"
 #include "esp_err.h"
 #include "esp_timer.h"
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 
 // BQ27427 System-Side Impedance Track Fuel Gauge Driver
 // Technical Reference Manual: SLUUCD5, Texas Instruments, January 2023
@@ -100,9 +100,9 @@ class Bq27427 {
     // if the port already has a bus (created by another driver) the existing
     // handle is reused and no new bus is created. If the port is unclaimed,
     // the driver creates and owns the bus and tears it down in Deinit().
-    i2c_port_num_t i2c_port  = bsp.periph_i2c_port;
-    gpio_num_t     sda_pin   = bsp.periph_i2c_sda_pin;
-    gpio_num_t     scl_pin   = bsp.periph_i2c_scl_pin;
+    i2c_port_num_t i2c_port  = WingletBSP::periph_i2c_port;
+    gpio_num_t     sda_pin   = WingletBSP::periph_i2c_sda_pin;
+    gpio_num_t     scl_pin   = WingletBSP::periph_i2c_scl_pin;
 
     // I2C clock speed. The BQ27427 supports 100 kHz and 400 kHz modes.
     uint32_t i2c_speed_hz = 400000;
@@ -115,11 +115,11 @@ class Bq27427 {
     // Battery spec configuration (Init() programs these via CONFIG UPDATE so the
     // SOC estimate is accurate). If configure_battery is false, the gauge keeps
     // its current/default configuration. chem_profile: 0=A(4.35V), 1=B(4.2V),
-    // 2=C(4.4V). Defaults come from bsp.hh.
+    // 2=C(4.4V). Defaults come from winglet_bsp.hh.
     bool     configure_battery    = true;
-    uint16_t design_capacity_mah  = bsp.battery_design_capacity_mah;
-    uint16_t terminate_voltage_mv = bsp.battery_terminate_voltage_mv;
-    uint8_t  chem_profile         = bsp.battery_chem_profile;
+    uint16_t design_capacity_mah  = WingletBSP::battery_design_capacity_mah;
+    uint16_t terminate_voltage_mv = WingletBSP::battery_terminate_voltage_mv;
+    uint8_t  chem_profile         = WingletBSP::battery_chem_profile;
   };
 
   Bq27427() : Bq27427(Config{}) {}

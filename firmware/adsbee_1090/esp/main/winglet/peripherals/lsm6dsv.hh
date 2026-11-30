@@ -7,7 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 #include "glm/glm.hpp"             // glm::vec3, glm::normalize (geometric)
 #include "glm/gtc/quaternion.hpp"  // glm::quat, glm::normalize (quat)
 
@@ -424,21 +424,21 @@ class Lsm6dsv {
   // =========================================================================
   struct Config {
     // SPI host this device lives on.
-    spi_host_device_t spi_host = bsp.periph_spi_handle;
+    spi_host_device_t spi_host = WingletBSP::periph_spi_handle;
 
     // Pin configuration used when Init(true) initialises the bus.
-    gpio_num_t mosi_pin        = bsp.periph_spi_mosi_pin;
-    gpio_num_t miso_pin        = bsp.periph_spi_miso_pin;
-    gpio_num_t clk_pin         = bsp.periph_spi_clk_pin;
-    int        max_transfer_sz = bsp.periph_spi_max_transfer_sz;
+    gpio_num_t mosi_pin        = WingletBSP::periph_spi_mosi_pin;
+    gpio_num_t miso_pin        = WingletBSP::periph_spi_miso_pin;
+    gpio_num_t clk_pin         = WingletBSP::periph_spi_clk_pin;
+    int        max_transfer_sz = WingletBSP::periph_spi_max_transfer_sz;
 
     // GPIO used as chip-select (hardware-managed by the SPI driver).
-    gpio_num_t cs_pin = bsp.periph_spi_imu_cs_pin;
+    gpio_num_t cs_pin = WingletBSP::periph_spi_imu_cs_pin;
 
     // GPIO connected to the sensor INT2 pin.  Must support edge interrupts.
     // The driver installs an ISR on this pin; the application must call
     // gpio_install_isr_service() before calling Init().
-    gpio_num_t int2_pin = bsp.periph_spi_imu_int2_pin;
+    gpio_num_t int2_pin = WingletBSP::periph_spi_imu_int2_pin;
 
     // SPI clock frequency (Hz).  The LSM6DSV supports up to 10 MHz.
     int spi_clock_hz = 10000000;

@@ -7,7 +7,7 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 #include "peripherals/fxl6408_pin_config.hh"
 
 // Buzzer driver: a square-wave siren on a single GPIO via LEDC PWM.
@@ -27,18 +27,18 @@ class Buzzer {
 
   struct Config {
     Drive          drive        = Drive::kLedcPwm;
-    gpio_num_t     pin        = bsp.buzzer_pin;
-    ledc_timer_t   ledc_timer   = bsp.buzzer_ledc_timer;
-    ledc_channel_t ledc_channel = bsp.buzzer_ledc_channel;
+    gpio_num_t     pin        = WingletBSP::buzzer_pin;
+    ledc_timer_t   ledc_timer   = WingletBSP::buzzer_ledc_timer;
+    ledc_channel_t ledc_channel = WingletBSP::buzzer_ledc_channel;
     ledc_mode_t    speed_mode   = LEDC_LOW_SPEED_MODE;
     // 8-bit duty resolution is plenty for a 50% square wave and keeps the max usable frequency high.
     ledc_timer_bit_t duty_resolution = LEDC_TIMER_8_BIT;
 
     // kI2sAmplifier (Rev B).
-    gpio_num_t    i2s_bclk_pin   = bsp.buzzer_i2s_bclk_pin;
-    gpio_num_t    i2s_lrclk_pin  = bsp.buzzer_i2s_lrclk_pin;
-    gpio_num_t    i2s_dout_pin   = bsp.buzzer_i2s_dout_pin;
-    fxl6408_pin_t amp_ctrl_pin   = bsp.buzzer_amp_ctrl_pin;
+    gpio_num_t    i2s_bclk_pin   = WingletBSP::buzzer_i2s_bclk_pin;
+    gpio_num_t    i2s_lrclk_pin  = WingletBSP::buzzer_i2s_lrclk_pin;
+    gpio_num_t    i2s_dout_pin   = WingletBSP::buzzer_i2s_dout_pin;
+    fxl6408_pin_t amp_ctrl_pin   = WingletBSP::buzzer_amp_ctrl_pin;
     uint32_t      sample_rate_hz = 16000;
     // Sine amplitude as a percent of full scale. The HC9650 buzzer is 5.5 ohm, bridged across an amplifier
     // running from VCC, so full scale is well over 1 W.

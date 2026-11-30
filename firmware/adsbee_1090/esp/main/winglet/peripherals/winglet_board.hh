@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "bsp.hh"
+#include "winglet_bsp.hh"
 #include "driver/gpio.h"
 #include "peripherals/fxl6408_pin_config.hh"
 
