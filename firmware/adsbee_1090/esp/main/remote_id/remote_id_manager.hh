@@ -4,6 +4,8 @@
 #include <cstdint>
 
 #include "data_structures.hh"  // PFBQueue
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "remote_id_guard.hh"
 #include "remote_id_packet.hh"
 #include "remote_id_tx.hh"
@@ -22,13 +24,11 @@
  *   - Received advertisements are parsed to raw ODID bytes and handed to OnRawRemoteIDPacket() (from the NimBLE host
  *     task or the WiFi promiscuous callback).
  *   - OnRawRemoteIDPacket() always ingests into the ESP32's local AircraftDictionary (drives network output) and, after
- *     rate-limiting, enqueues a copy into the out-queue (GetOutQueue()) for the RP2040 to pull.
+ *     rate-limiting, enqueues a copy into the out-queue (WithOutQueue()) for the RP2040 to pull.
  *
- * Buffers: the ingest and out queues are allocated lazily (heap) only once a transport actually starts, so a build
- * where Remote ID is disabled or Bluetooth isn't compiled in pays zero internal SRAM for them. They are not freed at
- * runtime: the out-queue is read from the SPI task (ObjectDictionary::GetBytes) while the main task services it, so
- * freeing them on disable would race those consumers; the RAM stays claimed only after Remote ID is enabled at least
- * once (rare), which is an acceptable trade for avoiding a use-after-free.
+ * Buffers: the packet queues are allocated (heap) when a receive transport starts and freed once none runs, so they
+ * cost no internal RAM while Remote ID receive is off. queues_mutex_ keeps the radio callbacks and the SPI task
+ * (WithOutQueue) off a queue while it is freed.
  *   - Apply() is called from SettingsManager::Apply() (esp/main/settings.cpp) after the WiFi/Ethernet interfaces are
  *     (re)configured; the transports are reconciled on the main task in the next Update().
  *   - GetStatus() feeds ObjectDictionary::ESP32DeviceStatus::remote_id_status so the RP2040 can explain the live state.
@@ -72,7 +72,7 @@ class RemoteIDManager {
     // Live status bits (RemoteIDGuard::Status), mirrored into ObjectDictionary::ESP32DeviceStatus::remote_id_status.
     using enum RemoteIDGuard::Status;
 
-    RemoteIDManager() = default;
+    RemoteIDManager() { queues_mutex_ = xSemaphoreCreateMutexStatic(&queues_mutex_buf_); }
 
     /**
      * Requests a reconcile of the transports with the current settings and network state, done in the next Update().
@@ -103,15 +103,21 @@ class RemoteIDManager {
     uint16_t GetStatus() const { return status_; }
 
     /**
-     * Returns the queue of rate-limited Remote ID packets waiting to be pulled by the RP2040 over SPI, or nullptr if no
-     * transport has started (queues not allocated). ObjectDictionary's ESP32 read/status paths pass this straight to
-     * CompositeArray::PackRawPacketsBuffer / CalculateRawPacketsBufferLength, which already treat nullptr as "empty".
+     * Calls f with the queue of rate-limited Remote ID packets waiting to be pulled by the RP2040 over SPI, or nullptr
+     * while no receive transport runs, and returns its result. The queue stays allocated until f returns. For
+     * CompositeArray::PackRawPacketsBuffer / CalculateRawPacketsBufferLength, which treat nullptr as "empty".
      */
-    PFBQueue<RawRemoteIDPacket>* GetOutQueue() { return out_queue_; }
+    template <typename F>
+    auto WithOutQueue(F&& f) {
+        xSemaphoreTake(queues_mutex_, portMAX_DELAY);
+        auto result = f(out_queue_);
+        xSemaphoreGive(queues_mutex_);
+        return result;
+    }
 
     /**
      * Returns the queue of every received Remote ID packet waiting for feeds, or nullptr if no feed has agreed on
-     * Remote ID frames since boot. Produced and consumed on the main task (ADSBeeServer::Update).
+     * Remote ID frames or no receive transport runs. Produced and consumed on the main task (ADSBeeServer::Update).
      */
     PFBQueue<RawRemoteIDPacket>* GetFeedQueue() { return feed_queue_; }
 
@@ -154,9 +160,10 @@ class RemoteIDManager {
     // Rate-limit decision for forwarding a packet to the RP2040. Updates the dedup table. Returns true to forward.
     bool ShouldForwardToRP2040(const RawRemoteIDPacket& packet);
 
-    // Lazily heap-allocates the ingest + out packet queues on first transport start. Returns true if both exist.
-    // Never freed at runtime (see class comment).
+    // Allocates the ingest + out packet queues if needed. Returns true if both exist.
     bool EnsureBuffers();
+    // Frees every packet queue. Call on the main task with no receive transport running.
+    void FreeBuffers();
 
     // BLE (NimBLE) control — implemented in remote_id_ble.cpp.
     bool BLEStart(bool enable_coded_phy);
@@ -218,7 +225,9 @@ class RemoteIDManager {
     uint8_t sniffer_channel_index_ = 0;
     uint32_t last_channel_hop_ms_ = 0;
 
-    // Lazily heap-allocated (see EnsureBuffers). null until the first transport starts.
+    // Allocated while a receive transport runs (EnsureBuffers, FreeBuffers), else null.
+    SemaphoreHandle_t queues_mutex_;  // Guards the pointers against FreeBuffers() for other tasks.
+    StaticSemaphore_t queues_mutex_buf_;
     PFBQueue<RawRemoteIDPacket>* ingest_queue_ = nullptr;  // BLE/WiFi producers -> main task.
     PFBQueue<RawRemoteIDPacket>* out_queue_ = nullptr;     // main task -> RP2040 (SPI) pull.
     PFBQueue<RawRemoteIDPacket>* feed_queue_ = nullptr;    // main task -> feeds that agreed on Remote ID, allocated on first use.

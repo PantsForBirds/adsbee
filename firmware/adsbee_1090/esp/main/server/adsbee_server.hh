@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
 #include "idle_session_tracker.hh"
+#include "remote_id_guard.hh"
 #include "settings.hh"
 #include "uat_uplink_utils.hh"
 #include "websocket_server.hh"
@@ -36,7 +37,7 @@ class ADSBeeServer {
     static const uint16_t kMaxNumUATUplinkPackets =
         2 * kMaxNumUATUplinkPacketsPerCompositeArray;  // Depth of queue for incoming UAT uplink packets from RP2040.
     // (The Remote ID -> RP2040 out-queue lives in RemoteIDManager, allocated lazily only when Remote ID runs, so this
-    // build pays no internal SRAM for it when Remote ID is disabled. See RemoteIDManager::GetOutQueue().)
+    // build pays no internal SRAM for it when Remote ID is disabled. See RemoteIDManager::WithOutQueue().)
     // Interval of the aircraft dictionary update and metrics message while no RP2040 metrics arrive to trigger them.
     static const uint32_t kAircraftDictionaryUpdateFallbackIntervalMs = 1500;
     static const uint32_t kRawPacketProcessingIntervalMs = 200;
@@ -76,6 +77,11 @@ class ADSBeeServer {
     static_assert(kMaxNumWebServerSessions + 3 + SettingsManager::Settings::kMaxNumFeeds + 1 <= CONFIG_LWIP_MAX_SOCKETS);
     static_assert(kMaxNumWebServerSessions + kWebServerBacklog + SettingsManager::Settings::kMaxNumFeeds <=
                   CONFIG_LWIP_MAX_ACTIVE_TCP);
+    // Without PSRAM and with less heap free than this (Remote ID or Bluetooth output running), HTTP replies are sent
+    // two TCP segments at a time, each waiting this long at most for the client's acknowledgment.
+    static constexpr uint32_t kPacedSendBelowFreeBytes = RemoteIDGuard::kReserveFreeBytes + 16 * 1024;
+    static constexpr size_t kPacedSendMaxLenBytes = 2 * CONFIG_LWIP_TCP_MSS;
+    static constexpr uint32_t kPacedSendAckTimeoutMs = 200;
     // An HTTP session unused for this long is closed.
     static constexpr uint32_t kHTTPSessionIdleTimeoutMs = 5000;
     static constexpr uint32_t kHTTPSessionSweepIntervalMs = 1000;

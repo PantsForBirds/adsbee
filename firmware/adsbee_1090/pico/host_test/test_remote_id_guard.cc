@@ -23,26 +23,46 @@ TEST(RemoteIDGuard, HeapBelowReserve) {
     EXPECT_TRUE(RemoteIDGuard::HeapBelowReserve(100 * kKB, RemoteIDGuard::kReserveLargestBlockBytes - 1));
 }
 
+// Feeds samples one second apart. @retval The last Update() result.
+static bool Feed(RemoteIDGuard::HeapWatch& watch, uint32_t& t, int num_samples, uint32_t free_bytes,
+                 uint32_t largest_block_bytes, bool running) {
+    bool paused = watch.IsPaused();
+    for (int i = 0; i < num_samples; i++) paused = watch.Update(free_bytes, largest_block_bytes, t += 1000, running);
+    return paused;
+}
+
 TEST(RemoteIDGuard, HeapWatchPausesAndBacksOff) {
     RemoteIDGuard::HeapWatch watch;
+    const int kN = RemoteIDGuard::kLowSamplesToPause;
     uint32_t t = 1000;
     // Healthy heap while running: no pause.
     EXPECT_FALSE(watch.Update(80 * kKB, 30 * kKB, t, true));
     // Low heap while not running: nothing to pause.
-    EXPECT_FALSE(watch.Update(20 * kKB, 10 * kKB, t, false));
+    EXPECT_FALSE(Feed(watch, t, 2 * kN, 20 * kKB, 10 * kKB, false));
 
-    // Low heap while running pauses for the hold-off, even once the heap recovers.
-    EXPECT_TRUE(watch.Update(30 * kKB, 30 * kKB, t, true));
+    // A short dip under the reserve (web page load) doesn't pause, however often it comes.
+    for (int i = 0; i < 5; i++) {
+        EXPECT_FALSE(Feed(watch, t, kN - 1, 45 * kKB, 30 * kKB, true));
+        EXPECT_FALSE(Feed(watch, t, 1, 56 * kKB, 30 * kKB, true));
+    }
+    EXPECT_EQ(watch.GetNumPauses(), 0);
+
+    // Staying under the reserve pauses for the hold-off, even once the heap recovers.
+    EXPECT_TRUE(Feed(watch, t, kN, 45 * kKB, 30 * kKB, true));
     EXPECT_EQ(watch.GetNumPauses(), 1);
     EXPECT_TRUE(watch.Update(110 * kKB, 40 * kKB, t + RemoteIDGuard::kResumeHoldOffMs - 1, false));
-    EXPECT_FALSE(watch.Update(110 * kKB, 40 * kKB, t + RemoteIDGuard::kResumeHoldOffMs, false));
+    EXPECT_FALSE(watch.Update(110 * kKB, 40 * kKB, t += RemoteIDGuard::kResumeHoldOffMs, false));
 
-    // Each further pause doubles the hold-off.
-    t += 10 * RemoteIDGuard::kResumeHoldOffMs;
-    EXPECT_TRUE(watch.Update(80 * kKB, 8 * kKB, t, true));  // Largest block too small.
+    // One sample under the floor pauses at once. Each further pause doubles the hold-off.
+    EXPECT_TRUE(watch.Update(RemoteIDGuard::kFloorFreeBytes - 1, 30 * kKB, t += 1000, true));
     EXPECT_EQ(watch.HoldOffMs(), 2 * RemoteIDGuard::kResumeHoldOffMs);
     EXPECT_TRUE(watch.Update(110 * kKB, 40 * kKB, t + 2 * RemoteIDGuard::kResumeHoldOffMs - 1, false));
-    EXPECT_FALSE(watch.Update(110 * kKB, 40 * kKB, t + 2 * RemoteIDGuard::kResumeHoldOffMs, false));
+    EXPECT_FALSE(watch.Update(110 * kKB, 40 * kKB, t += 2 * RemoteIDGuard::kResumeHoldOffMs, false));
+
+    // A largest block that stays too small pauses too.
+    EXPECT_FALSE(Feed(watch, t, kN - 1, 80 * kKB, 8 * kKB, true));
+    EXPECT_TRUE(Feed(watch, t, 1, 80 * kKB, 8 * kKB, true));
+    EXPECT_EQ(watch.GetNumPauses(), 3);
 
     // The hold-off is capped.
     for (int i = 0; i < 20; i++) {
@@ -50,11 +70,29 @@ TEST(RemoteIDGuard, HeapWatchPausesAndBacksOff) {
         watch.Update(10 * kKB, 10 * kKB, t, true);
     }
     EXPECT_EQ(watch.HoldOffMs(), RemoteIDGuard::kResumeHoldOffMaxMs);
-    EXPECT_FALSE(watch.Update(110 * kKB, 40 * kKB, t + RemoteIDGuard::kResumeHoldOffMaxMs, false));
+    EXPECT_FALSE(watch.Update(110 * kKB, 40 * kKB, t += RemoteIDGuard::kResumeHoldOffMaxMs, false));
 
     // Reset clears the back-off.
     watch.Reset();
     EXPECT_FALSE(watch.IsPaused());
+    EXPECT_EQ(watch.HoldOffMs(), RemoteIDGuard::kResumeHoldOffMs);
+}
+
+TEST(RemoteIDGuard, HeapWatchForgetsPausesAfterAQuietPeriod) {
+    RemoteIDGuard::HeapWatch watch;
+    uint32_t t = 1000;
+    EXPECT_TRUE(watch.Update(10 * kKB, 10 * kKB, t, true));
+    EXPECT_FALSE(watch.Update(110 * kKB, 40 * kKB, t += RemoteIDGuard::kResumeHoldOffMs, false));
+    // Running again, but not yet for the quiet period: the next pause holds off twice as long.
+    EXPECT_FALSE(watch.Update(60 * kKB, 30 * kKB, t += RemoteIDGuard::kPauseForgetMs - 1, true));
+    EXPECT_EQ(watch.GetNumPauses(), 1);
+    EXPECT_TRUE(watch.Update(10 * kKB, 10 * kKB, t += 1000, true));
+    EXPECT_EQ(watch.HoldOffMs(), 2 * RemoteIDGuard::kResumeHoldOffMs);
+    EXPECT_FALSE(watch.Update(110 * kKB, 40 * kKB, t += 2 * RemoteIDGuard::kResumeHoldOffMs, false));
+    // A quiet period after the restart: forgotten.
+    EXPECT_FALSE(watch.Update(60 * kKB, 30 * kKB, t += RemoteIDGuard::kPauseForgetMs, true));
+    EXPECT_EQ(watch.GetNumPauses(), 0);
+    EXPECT_TRUE(watch.Update(10 * kKB, 10 * kKB, t += 1000, true));
     EXPECT_EQ(watch.HoldOffMs(), RemoteIDGuard::kResumeHoldOffMs);
 }
 

@@ -150,9 +150,28 @@ static bool web_server_sessions_are_full() {
 }
 
 /**
+ * Sends an HTTP reply. While the heap is tight, two TCP segments at a time, waiting for the client to acknowledge them:
+ * lwIP keeps every unacknowledged segment on the heap, and a client delays the acknowledgment of a single segment.
+ */
+static int web_server_paced_send(httpd_handle_t hd, int sockfd, const char* buf, size_t buf_len, int flags) {
+    const bool paced = HardwareCapabilities::GetInternalFreeBytes() < ADSBeeServer::kPacedSendBelowFreeBytes;
+    int ret = send(sockfd, buf, paced ? MIN(buf_len, ADSBeeServer::kPacedSendMaxLenBytes) : buf_len, flags);
+    if (ret < 0) {
+        return HTTPD_SOCK_ERR_FAIL;  // Closes the session.
+    }
+    if (paced) {
+        WebSocketServer::ClientIsWritable(sockfd, ADSBeeServer::kPacedSendAckTimeoutMs);
+    }
+    return ret;
+}
+
+/**
  * Runs on the web server task for every new session. Keeps one session free for the next client.
  */
 esp_err_t web_server_open_fd(httpd_handle_t hd, int sockfd) {
+    if (!HardwareCapabilities::HasPSRAM()) {
+        httpd_sess_set_send_override(hd, sockfd, web_server_paced_send);
+    }
     adsbee_server.web_server_sessions.Open(sockfd, get_time_since_boot_ms());
     // The web server ignores a request to close a session that has no use count, which is the case until its first
     // HTTP request.
