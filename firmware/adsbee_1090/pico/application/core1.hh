@@ -74,6 +74,13 @@ inline void StopCore1() {
     multicore_reset_core1();
 }
 
+// Stops core 1 for good, before core 0 jumps to another image: StopCore1() and StartCore1() then do nothing, so a
+// flash write on the way can't restart it. LaunchCore1() brings it back.
+inline void RetireCore1() {
+    StopCore1();
+    core1_launched = false;
+}
+
 inline void StartCore1() {
     if (!core1_launched) {
         return;
