@@ -115,6 +115,9 @@ class Buzzer {
   std::atomic<uint32_t> i2s_freq_hz_{0};
   std::atomic<uint8_t>  i2s_volume_pct_{0};
   std::atomic<bool>     i2s_task_exit_{false};
+  static constexpr uint32_t kI2sFramesPerWrite = 160;  // 10 ms at 16 kHz.
+  // Interleaved stereo; the same sample goes to both slots so either CTRL channel selection plays it.
+  int16_t               i2s_frames_[kI2sFramesPerWrite * 2] = {};
   bool                  amp_enabled_     = false;
   int64_t               silent_since_us_ = 0;
 };

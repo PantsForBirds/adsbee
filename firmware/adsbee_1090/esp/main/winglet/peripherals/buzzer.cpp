@@ -9,7 +9,6 @@
 static const char* kTag = "Buzzer";
 
 namespace {
-constexpr uint32_t kI2sFramesPerWrite = 160;  // 10 ms at 16 kHz.
 constexpr float kTwoPi = 6.28318530718f;
 }  // namespace
 
@@ -267,8 +266,7 @@ bool Buzzer::SetAmplifierEnabled(bool enabled) {
 
 void Buzzer::I2sTask(void* arg) {
   Buzzer* self = static_cast<Buzzer*>(arg);
-  // Interleaved stereo; the same sample goes to both slots so either CTRL channel selection plays it.
-  static int16_t frames[kI2sFramesPerWrite * 2];
+  int16_t* frames = self->i2s_frames_;
   float phase = 0.0f;
   while (!self->i2s_task_exit_) {
     uint32_t freq_hz = self->i2s_freq_hz_;
@@ -288,7 +286,7 @@ void Buzzer::I2sTask(void* arg) {
       if (phase >= kTwoPi) phase -= kTwoPi;
     }
     size_t written = 0;
-    i2s_channel_write(self->tx_chan_, frames, sizeof(frames), &written, pdMS_TO_TICKS(100));
+    i2s_channel_write(self->tx_chan_, frames, sizeof(self->i2s_frames_), &written, pdMS_TO_TICKS(100));
   }
   vTaskDelete(nullptr);
 }

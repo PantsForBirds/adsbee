@@ -8,6 +8,7 @@
 
 #include "comms.hh"
 #include "driver/i2c_master.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -391,19 +392,26 @@ void WingletSelfTest::Sd(uint32_t size_kb) {
     if (size_kb == 0 || size_kb > 16384) size_kb = 1024;
     char path[48];
     snprintf(path, sizeof(path), "%s/wtest.bin", sd.mount_point());
-    static uint8_t block[4096];
+    // Test buffer in PSRAM for the duration of the test (no static RAM on boards that never run it).
+    static constexpr size_t kBlockLen = 4096;
+    uint8_t* block = static_cast<uint8_t*>(heap_caps_malloc(kBlockLen, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (block == nullptr) {
+        CONSOLE_PRINTF("SD: FAIL no memory for the test buffer\r\n");
+        return;
+    }
 
     FILE* f = fopen(path, "wb");
     if (f == nullptr) {
         CONSOLE_PRINTF("SD: FAIL open %s for write\r\n", path);
+        heap_caps_free(block);
         return;
     }
     const uint32_t num_blocks = size_kb / 4 ? size_kb / 4 : 1;
     int64_t t0 = NowUs();
     bool write_ok = true;
     for (uint32_t i = 0; i < num_blocks && write_ok; i++) {
-        for (size_t j = 0; j < sizeof(block); j++) block[j] = static_cast<uint8_t>(i * 31 + j);
-        write_ok = fwrite(block, 1, sizeof(block), f) == sizeof(block);
+        for (size_t j = 0; j < kBlockLen; j++) block[j] = static_cast<uint8_t>(i * 31 + j);
+        write_ok = fwrite(block, 1, kBlockLen, f) == kBlockLen;
     }
     write_ok = (fclose(f) == 0) && write_ok;
     const int64_t write_us = NowUs() - t0;
@@ -412,10 +420,11 @@ void WingletSelfTest::Sd(uint32_t size_kb) {
     bool read_ok = f != nullptr;
     t0 = NowUs();
     for (uint32_t i = 0; i < num_blocks && read_ok; i++) {
-        read_ok = fread(block, 1, sizeof(block), f) == sizeof(block);
-        for (size_t j = 0; j < sizeof(block) && read_ok; j++) read_ok = block[j] == static_cast<uint8_t>(i * 31 + j);
+        read_ok = fread(block, 1, kBlockLen, f) == kBlockLen;
+        for (size_t j = 0; j < kBlockLen && read_ok; j++) read_ok = block[j] == static_cast<uint8_t>(i * 31 + j);
     }
     if (f != nullptr) fclose(f);
+    heap_caps_free(block);
     const int64_t read_us = NowUs() - t0;
     remove(path);
 

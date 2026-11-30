@@ -299,10 +299,6 @@ class TerrainCache {
         if (cache_ == nullptr || cache_->byte_size() != target.byte_size()) {
             delete cache_;
             cache_ = new Canvas(target.CreateCompatible(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-            if (!cache_->ok()) {
-                delete cache_;
-                cache_ = new Canvas(target.CreateCompatible(MALLOC_CAP_8BIT));
-            }
             valid_ = false;
         }
         if (!cache_->ok()) {  // alloc failed -> rasterize live into the target
@@ -360,7 +356,11 @@ class TerrainCache {
     int32_t key_zoom_q_ = -1;
 };
 
-static TerrainCache g_terrain_cache;
+// Built on first use (a Winglet drawing terrain), so no static initializer runs on other boards.
+static TerrainCache& TheTerrainCache() {
+    static TerrainCache cache;
+    return cache;
+}
 
 // ---- DrawTerrain ----------------------------------------------------------
 void DrawTerrain(Canvas& target, const ScopeMapView& data, const TerrainLoader& loader) {
@@ -368,10 +368,10 @@ void DrawTerrain(Canvas& target, const ScopeMapView& data, const TerrainLoader& 
     if (!mp.valid) return;
     // Terrain now renders at all zoom ranges (the 40 NM gate is removed): the
     // pyramid serves the right level for any zoom.
-    g_terrain_cache.DrawInto(target, data, loader, mp);
+    TheTerrainCache().DrawInto(target, data, loader, mp);
 }
 
-bool TerrainCacheAllocFailed() { return g_terrain_cache.alloc_failed(); }
+bool TerrainCacheAllocFailed() { return TheTerrainCache().alloc_failed(); }
 
 // ---- the traffic scope's terrain (ui_scope.cpp calls it through its hook) ---------------------------------
 static const TerrainLoader* g_scope_loader = nullptr;

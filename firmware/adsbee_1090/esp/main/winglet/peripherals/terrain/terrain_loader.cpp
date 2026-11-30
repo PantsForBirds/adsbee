@@ -28,12 +28,10 @@ constexpr float kOuterRingRadiusPx = 66.0f;
 // block. Anything larger is treated as corrupt.
 constexpr uint32_t kMaxStoredLen = kBlockDecodeScratchLen + 256;
 
-// Allocate in PSRAM; fall back to internal RAM if PSRAM is absent/full.
+// Allocate in PSRAM (never internal RAM, which the 1090 functions need).
 uint8_t* PsramAlloc(uint32_t len) {
     if (len == 0) return nullptr;
-    uint8_t* p = (uint8_t*)heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
-    if (!p) p = (uint8_t*)heap_caps_malloc(len, MALLOC_CAP_8BIT);
-    return p;
+    return (uint8_t*)heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
 }
 }  // namespace
 

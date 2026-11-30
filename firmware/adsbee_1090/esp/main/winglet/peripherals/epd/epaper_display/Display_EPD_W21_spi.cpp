@@ -115,7 +115,8 @@ bool DisplayEpdW21::Init(bool init_spi_bus) {
   }
   // Allocate the drawing canvas (panel-sized framebuffer) on first Init().
   if (!canvas_.has_value()) {
-    canvas_.emplace(kWidth, kHeight, config_.canvas_rotate, config_.canvas_fill);
+    // In PSRAM, like every Winglet buffer; spi_master copies it to a DMA buffer for each frame it sends.
+    canvas_.emplace(kWidth, kHeight, config_.canvas_rotate, config_.canvas_fill, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   }
   if (!canvas_->ok()) {
     ESP_LOGE(kTag, "Canvas framebuffer allocation failed");
