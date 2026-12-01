@@ -131,6 +131,15 @@ bool SettingsManager::Load() {
         needs_persist = true;
     }
 
+    // Board defaults that stored settings may lack (Winglet: GNSS on if never configured; no-op on other boards).
+    {
+        DeviceInfo device_info;
+        if (GetDeviceInfo(device_info) && ApplyUnconfiguredBoardDefaults(settings, device_info.GetPartNumber())) {
+            CONSOLE_INFO("SettingsManager::Load", "GNSS was never configured on this Winglet: enabled the MAX-M10S.");
+            needs_persist = true;
+        }
+    }
+
     // Replace an AP SSID / hostname built from a blank (0xFF) part code, saved before the board was provisioned.
     auto printable = [](const char* str, size_t max_len) {
         for (size_t i = 0; i < max_len && str[i] != '\0'; i++) {
@@ -229,9 +238,7 @@ void SettingsManager::ResetToDefaults() {
         switch (device_info.GetPartNumber()) {
             case DeviceInfo::kPNADSBeeWinglet:
                 // The Winglet's own MAX-M10S GNSS module gives the receiver position.
-                settings.gnss_enabled = true;
-                settings.gnss_receiver_type = kGNSSReceiverUBXMIA;
-                settings.rx_position.source = RxPosition::kPositionSourceGNSS;
+                ApplyUnconfiguredBoardDefaults(settings, device_info.GetPartNumber());
                 break;
             case DeviceInfo::kPNADSBee1090:
             case DeviceInfo::kPNGS3MPoE:  // Nothing special needed for GS3M PoE since it's all taken care of by core
