@@ -923,20 +923,6 @@ class SettingsManager {
     bool Sanitize();
 
     /**
-     * Board defaults that settings saved without them must still get. Settings are kept across firmware updates (same
-     * or migratable version), so the part-number defaults in ResetToDefaults() only reach a board whose settings are
-     * reset; a Winglet that first saved its settings under other firmware, or before its part code was written, kept
-     * GNSS off. For a Winglet (kPNADSBeeWinglet) whose GNSS was never configured (disabled with receiver type NONE:
-     * every AT+GNSS=<0|1> without a type keeps the saved type, so a Winglet that ever had GNSS on keeps UBX_MIA when
-     * turned off) this turns on the MAX-M10S (UBX_MIA) and, if the position source is still the factory default
-     * (kPositionSourceLowestAircraft), makes GNSS the position source. Any other part number: no change.
-     * @param[in,out] settings Settings to update.
-     * @param[in] part_number Part number from DeviceInfo::GetPartNumber().
-     * @retval True if anything changed (caller should save), false otherwise.
-     */
-    static bool ApplyUnconfiguredBoardDefaults(Settings& settings, uint32_t part_number);
-
-    /**
      * Print the settings in human-readable format.
      */
     void Print();

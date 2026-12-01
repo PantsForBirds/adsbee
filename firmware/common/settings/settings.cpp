@@ -56,18 +56,6 @@ bool SettingsManager::ProtocolInUse(const Settings& settings, ReportingProtocol 
     return false;
 }
 
-bool SettingsManager::ApplyUnconfiguredBoardDefaults(Settings& settings, uint32_t part_number) {
-    if (part_number != DeviceInfo::kPNADSBeeWinglet) return false;
-    if (settings.gnss_enabled || settings.gnss_receiver_type != kGNSSReceiverNone) return false;  // configured
-    // The Winglet's own MAX-M10S GNSS module gives the receiver position.
-    settings.gnss_enabled = true;
-    settings.gnss_receiver_type = kGNSSReceiverUBXMIA;
-    if (settings.rx_position.source == RxPosition::kPositionSourceLowestAircraft) {
-        settings.rx_position.source = RxPosition::kPositionSourceGNSS;
-    }
-    return true;
-}
-
 bool SettingsManager::Sanitize() {
     bool changed = false;
 
