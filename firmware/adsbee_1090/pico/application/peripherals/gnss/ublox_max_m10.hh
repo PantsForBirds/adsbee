@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gnss_receiver.hh"
+#include "ubx_diag_parser.hh"           // For the GNSS diagnostics block (GnssDiag).
 #include "ublox_max_m10_defaults.hh"  // For kUbloxConfigDefaults[] (auto-generated).
 
 /**
@@ -33,6 +34,13 @@ class UbloxMAXM10 : public GNSSReceiver {
     // backed-up stream lands later and goes unlabeled instead of labeling a later edge.
     static constexpr uint32_t kFastLinkMaxLabelDelayUs = 500'000;
     static constexpr uint32_t kFastLinkMinBaudrate = 115200;
+    // The full diagnostics output (kDiagOutputs, on request: GetGnssDiagForCoprocessor) adds 266 B per epoch, 16 + 16 n
+    // B (n signals) every 5 epochs and 158 B every 10 epochs: ~410 B/s at 40 signals, ~1.2 kB/s with the output above
+    // (31 % of 38400 baud, 1.3 % of the 921600 default). 9600 baud (960 B/s) has no room, so it is only turned on at
+    // this rate or faster.
+    static constexpr uint32_t kDiagMinBaudrate = 38400;
+    // Wait between attempts to turn the full diagnostics output on (VALSET NAK or no ACK).
+    static constexpr uint32_t kDiagRetryIntervalMs = 10000;
 
     // Settle floor after power-on before we start probing. u-blox does not publish a fixed
     // Vcc-to-UART-ready time for the M10 (only TTFF, which is fix time, not UART readiness) and
@@ -77,6 +85,8 @@ class UbloxMAXM10 : public GNSSReceiver {
     static constexpr uint8_t kUbxIdNavSat = 0x35;  // UBX-NAV-SAT: per-satellite C/N0 + count.
     static constexpr uint8_t kUbxIdAckAck = 0x01;
     static constexpr uint8_t kUbxIdAckNak = 0x00;
+    static constexpr uint8_t kUbxClassSec = 0x27;
+    static constexpr uint8_t kUbxIdSecUniqId = 0x03;
     // Sentinel for WaitForUbxMessage to match any message id within the requested class. No real
     // UBX message id uses 0xFF.
     static constexpr uint8_t kUbxIdWildcard = 0xFF;
@@ -101,10 +111,29 @@ class UbloxMAXM10 : public GNSSReceiver {
     static constexpr uint32_t kCfgMsgoutNmeaVtgUart1 = 0x209100b1;     // U1
     static constexpr uint32_t kCfgNmeaProtver = 0x20930001;            // E1
     static constexpr uint32_t kCfgAnaUseAna = 0x10230001;             // L: AssistNow Autonomous enable
-    // TEMPORARY diagnostic: periodic UBX status output on UART1 (remove with the rest of the GNSS
-    // debug instrumentation).
+    // Periodic UBX status output on UART1: MON-RF and NAV-SAT on every u-blox board (GnssDiag + the status log).
     static constexpr uint32_t kCfgMsgoutUbxMonRfUart1 = 0x2091035a;   // U1
     static constexpr uint32_t kCfgMsgoutUbxNavSatUart1 = 0x20910016;  // U1
+
+    // The full diagnostics output, enabled in RAM only once the ESP32 asks for GnssDiag (only the ADSBee Winglet
+    // does): {CFG-MSGOUT key for UART1, rate in navigation epochs}. A reboot or the config pass turns it off again.
+    struct DiagOutput {
+        uint32_t key_id;
+        uint8_t rate;
+    };
+    static constexpr DiagOutput kDiagOutputs[] = {
+        {0x20910007, 1},   // CFG-MSGOUT-UBX_NAV_PVT_UART1: fix, accuracies, pDOP, UTC validity
+        {0x20910039, 1},   // CFG-MSGOUT-UBX_NAV_DOP_UART1
+        {0x2091001b, 1},   // CFG-MSGOUT-UBX_NAV_STATUS_UART1: TTFF, msss, spoofing detection
+        {0x2091005c, 1},   // CFG-MSGOUT-UBX_NAV_TIMEUTC_UART1
+        {0x20910066, 1},   // CFG-MSGOUT-UBX_NAV_CLOCK_UART1: clock bias / drift
+        {0x20910416, 1},   // CFG-MSGOUT-UBX_NAV_PL_UART1: protection levels
+        {0x20910346, 5},   // CFG-MSGOUT-UBX_NAV_SIG_UART1: per signal (summarized)
+        {0x20910350, 10},  // CFG-MSGOUT-UBX_MON_COMMS_UART1: UART buffer use, overruns
+        {0x20910355, 10},  // CFG-MSGOUT-UBX_MON_HW3_UART1: RTC calibrated, safe boot
+        {0x2091007a, 10},  // CFG-MSGOUT-UBX_NAV_AOPSTATUS_UART1: AssistNow Autonomous
+    };
+    static constexpr uint16_t kNumDiagOutputs = sizeof(kDiagOutputs) / sizeof(kDiagOutputs[0]);
 
     UbloxMAXM10(GNSSReceiverConfig config_in) : GNSSReceiver(config_in, BSP::kGNSSModuleUbloxMAXM10) {}
 
@@ -140,16 +169,27 @@ class UbloxMAXM10 : public GNSSReceiver {
     bool CfgValSetL(uint32_t key, bool v, uint8_t layers) { return CfgValSet(key, v ? 1 : 0, 1, layers); }
     bool CfgValSetE1(uint32_t key, uint8_t v, uint8_t layers) { return CfgValSet(key, v, 1, layers); }
 
+    /**
+     * Set several U1 configuration items in one UBX-CFG-VALSET (one ACK for all of them).
+     * @retval True if the module acknowledged.
+     */
+    bool CfgValSetU1Many(const DiagOutput* items, uint16_t num_items, uint8_t layers);
+
+    // GnssDiag: the latest diagnostics block; asks for the full diagnostics output (see kDiagOutputs).
+    void GetDiag(GnssDiag& out) override;
+
    protected:
     // The rate the module was last found or commanded at (the GNSS baud setting until a probe says otherwise). A
     // commanded rate persists in the module's RAM/BBR, so this is where it is after an ESP32 flash or our reboot.
     uint32_t GetLinkBaudrate() const override { return link_baudrate_; }
     bool SendInitCommands() override;
     void ResendRuntimeConfig() override;
+    // Turns the full diagnostics output on once it was asked for (one VALSET + MON-VER / SEC-UNIQID polls).
+    void UpdateVendor(uint32_t now_ms) override;
 
-    // TEMPORARY debug hooks (remove with the rest of the GNSS debug instrumentation):
-    //  - DebugIngestByte: passively sniffs UBX-MON-RF and UBX-NAV-SAT out of the live byte stream.
-    //  - DebugDumpModuleStatus: prints the latest sniffed antenna/RF + satellite snapshot.
+    // Receive hooks:
+    //  - DebugIngestByte: parses the UBX diagnostics out of the live byte stream (UbxDiagParser -> GnssDiag).
+    //  - DebugDumpModuleStatus: prints the latest antenna/RF + satellite status (TEMPORARY, with the debug print).
     void DebugIngestByte(char c) override;
     void DebugDumpModuleStatus() override;
 
@@ -215,28 +255,9 @@ class UbloxMAXM10 : public GNSSReceiver {
 
     uint32_t link_baudrate_ = SettingsManager::Settings::kDefaultGNSSUARTBaudrate;
 
-    // ---- TEMPORARY UBX sniffer state (remove with the rest of the GNSS debug instrumentation) ----
-    // Non-blocking, byte-at-a-time UBX frame state machine fed by DebugIngestByte(). It decodes
-    // UBX-MON-RF (antenna/AGC/noise) and UBX-NAV-SAT (numSvs + max C/N0) as they stream by, storing
-    // the latest snapshot for DebugDumpModuleStatus() to print.
-    enum class UbxSniffState : uint8_t { kSync1, kSync2, kClass, kId, kLen1, kLen2, kPayload, kCkA, kCkB };
-    UbxSniffState sniff_state_ = UbxSniffState::kSync1;
-    uint8_t sniff_class_ = 0;
-    uint8_t sniff_id_ = 0;
-    uint16_t sniff_payload_len_ = 0;
-    uint16_t sniff_payload_idx_ = 0;
-    static constexpr uint16_t kSniffBufLen = 32;  // Enough for the fixed MON-RF fields we read.
-    uint8_t sniff_buf_[kSniffBufLen] = {0};       // Captures the leading payload bytes (MON-RF block 0).
-    uint8_t sniff_nav_sat_numsvs_ = 0;            // NAV-SAT numSvs (decoded streaming).
-    uint8_t sniff_nav_sat_max_cno_ = 0;           // NAV-SAT running max C/N0 across SVs (streaming).
-
-    // Latest decoded snapshots (valid_ set true once at least one frame of each type seen).
-    bool mon_rf_valid_ = false;
-    uint8_t mon_rf_jamming_ = 0, mon_rf_ant_status_ = 0, mon_rf_ant_power_ = 0, mon_rf_mag_i_ = 0, mon_rf_mag_q_ = 0;
-    uint16_t mon_rf_noise_ = 0, mon_rf_agc_ = 0;
-    bool nav_sat_valid_ = false;
-    uint8_t nav_sat_numsvs_ = 0, nav_sat_max_cno_ = 0;
-
-    // Decode a completed sniffed frame (sniff_class_/sniff_id_/sniff_buf_) into the snapshots above.
-    void DebugDecodeSniffedFrame();
+    // UBX diagnostics from the receive stream (all u-blox boards: MON-RF + NAV-SAT; the rest once requested).
+    UbxDiagParser diag_parser_;
+    bool diag_requested_ = false;        // The ESP32 asked for GnssDiag (it shows it).
+    bool diag_output_on_ = false;        // kDiagOutputs are enabled on the module.
+    uint32_t diag_last_attempt_ms_ = 0;  // Last try to enable them (0 = none since the module was configured).
 };

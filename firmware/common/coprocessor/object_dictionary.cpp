@@ -237,6 +237,32 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             }
             break;
         }
+        case kAddrGnssDiag: {
+            if (gnss_diag_rx == nullptr) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "GNSS diagnostics, but this is not a Winglet.");
+                return false;
+            }
+            if (!CheckObjectBounds("ObjectDictionary::SetBytes", "GNSS diagnostics", offset, buf_len,
+                                   sizeof(GnssDiag))) {
+                return false;
+            }
+            memcpy(reinterpret_cast<uint8_t*>(&gnss_diag_rx->staging) + offset, buf, buf_len);
+            if (offset + buf_len < sizeof(GnssDiag)) break;  // More chunks to come.
+            const GnssDiag& d = gnss_diag_rx->staging;
+            if (d.version != GnssDiag::kVersion || d.size != sizeof(GnssDiag)) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes",
+                              "GNSS diagnostics version %d size %d, expected %d size %d: RP2040 and ESP32 firmware are "
+                              "out of sync.",
+                              d.version, d.size, GnssDiag::kVersion, sizeof(GnssDiag));
+                return false;
+            }
+            if (xSemaphoreTake(gnss_diag_rx->mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+                gnss_diag_rx->latest = d;
+                gnss_diag_rx->num_received++;
+                xSemaphoreGive(gnss_diag_rx->mutex);
+            }
+            break;
+        }
         case kAddrWingletTest: {
             if (winglet_test_request_queue == nullptr) {
                 CONSOLE_ERROR("ObjectDictionary::SetBytes", "Winglet test request, but this is not a Winglet.");

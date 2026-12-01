@@ -139,6 +139,9 @@ void ScreenManager::BuildFrame(const UiSources& src) {
     f.gnss.fix = st.gnss_fix_valid;
     f.gnss.num_sats = st.gnss_num_satellites;
     f.gnss.hdop = (st.gnss_fix_valid && st.gnss_hdop_hundredths > 0) ? st.gnss_hdop_hundredths / 100.0 : 99;
+    f.gnss_diag.valid = src.gnss_diag != nullptr;
+    f.gnss_diag.age_s = src.gnss_diag != nullptr ? src.gnss_diag_age_s : kNull;
+    if (src.gnss_diag != nullptr) f.gnss_diag.d = *src.gnss_diag;
     // traffic (message ages on the dictionary's clock, which is not src.now_ms)
     const uint32_t rx_now_ms = get_time_since_boot_ms();
     int n = 0;

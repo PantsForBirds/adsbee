@@ -6,6 +6,7 @@
 #include "comms.hh"             // For comms_manager (UART I/O + baud) and CONSOLE_* logging.
 #include "cpu_utils.hh"
 #include "geo_utils.hh"
+#include "gnss_interface.hh"  // For the application-wide `gnss` (GetGnssDiagForCoprocessor).
 #include "hal.hh"               // For get_time_since_boot_ms().
 
 void GNSSReceiver::ClaimUart() {
@@ -186,6 +187,8 @@ bool GNSSReceiver::Update() {
             if (result == NMEAParser::kSentenceChecksumFail) debug_cksum_fail_count_++;
         }
     }
+
+    UpdateVendor(now_ms);
 
     // TEMPORARY periodic debug print (remove once root cause found). Logged at INFO level, so it only shows with
     // AT+LOG_LEVEL=INFO.
@@ -424,4 +427,15 @@ bool GNSSReceiver::GetAltitudeStdDevCm(int32_t& std_dev_cm) const {
     }
     std_dev_cm = f.altitude_std_dev_cm;
     return true;
+}
+
+GnssDiag& GetGnssDiagForCoprocessor() {
+    // Without an enabled receiver the block says so (module_present 0); the ESP32 shows "no GNSS diagnostics".
+    static GnssDiag diag;
+    if (gnss == nullptr || !gnss_enabled) {
+        diag = GnssDiag();
+    } else {
+        gnss->GetDiag(diag);
+    }
+    return diag;
 }

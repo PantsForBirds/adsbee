@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include "object_dictionary.hh"  // GnssDiag, ObjectDictionary::GnssDiagRx
+
 #include "peripherals/aht20.hh"
 #include "peripherals/bq27427.hh"
 #include "peripherals/buzzer.hh"
@@ -80,4 +82,13 @@ class WingletApp {
     uint32_t current_sps_ = 0;
     int64_t last_sps_update_us_ = 0;
     int64_t last_log_us_ = 0;
+
+    // GNSS diagnostics from the RP2040 (kAddrGnssDiag), asked for once a second by UpdateGnssDiag().
+    void UpdateGnssDiag(int64_t now_us);
+    ObjectDictionary::GnssDiagRx gnss_diag_rx_;  // the SPI receive side writes here (object_dictionary.gnss_diag_rx)
+    GnssDiag gnss_diag_;                         // the latest complete block, for the UI
+    uint32_t gnss_diag_seen_ = 0;                // gnss_diag_rx_.num_received when gnss_diag_ was copied
+    int64_t gnss_diag_rx_us_ = 0;                // when gnss_diag_ was copied (0 = never)
+    int64_t gnss_diag_request_us_ = 0;           // last request
+    volatile bool gnss_diag_pending_ = false;    // a request is queued and not answered yet
 };

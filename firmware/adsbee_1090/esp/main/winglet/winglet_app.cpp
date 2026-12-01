@@ -151,6 +151,10 @@ void WingletApp::Init(char part_rev) {
     // AT+WINGLET_TEST requests from the RP2040 (ObjectDictionary::SetBytes, kAddrWingletTest), run by Update().
     object_dictionary.winglet_test_request_queue = xQueueCreate(2, sizeof(ObjectDictionary::WingletTestRequest));
 
+    // GNSS diagnostics from the RP2040 (kAddrGnssDiag): this board asks for them, so it receives them.
+    gnss_diag_rx_.mutex = xSemaphoreCreateMutex();
+    if (gnss_diag_rx_.mutex != nullptr) object_dictionary.gnss_diag_rx = &gnss_diag_rx_;
+
     last_sps_update_us_ = esp_timer_get_time();
 }
 
@@ -222,6 +226,8 @@ void WingletApp::Update() {
         LogSensorReadout(current_sps_, d);
     }
 
+    UpdateGnssDiag(now);
+
     // UI model: rebuilt from the live sources every 200 ms (alerts, LEDs); a new Warning pushes a frame at once. The UI
     // never drives the buzzer.
     const uint32_t now_ms = (uint32_t)(now / 1000);
@@ -230,6 +236,8 @@ void WingletApp::Update() {
             .dict = adsbee_server.aircraft_dictionary,
             .rx_metrics = &adsbee_server.rp2040_aircraft_dictionary_metrics,
             .rp2040_status = &rp2040,
+            .gnss_diag = gnss_diag_rx_us_ != 0 ? &gnss_diag_ : nullptr,
+            .gnss_diag_age_s = gnss_diag_rx_us_ != 0 ? (double)(now - gnss_diag_rx_us_) / 1e6 : -1,
             .bq = d.bq,
             .mp = d.mp,
             .fusion = d.fusion,
@@ -274,6 +282,30 @@ void WingletApp::Update() {
                 break;
         }
     }
+}
+
+void WingletApp::UpdateGnssDiag(int64_t now_us) {
+    if (object_dictionary.gnss_diag_rx == nullptr) return;
+    // Take the latest complete block (the SPI task copies it in under the mutex).
+    if (xSemaphoreTake(gnss_diag_rx_.mutex, 0) == pdTRUE) {
+        if (gnss_diag_rx_.num_received != gnss_diag_seen_) {
+            gnss_diag_seen_ = gnss_diag_rx_.num_received;
+            gnss_diag_ = gnss_diag_rx_.latest;
+            gnss_diag_rx_us_ = now_us;
+        }
+        xSemaphoreGive(gnss_diag_rx_.mutex);
+    }
+    // Ask once a second, one request at a time (a request the RP2040 never answers is given up after 5 s).
+    static constexpr int64_t kRequestIntervalUs = 1'000'000, kRequestTimeoutUs = 5'000'000;
+    const int64_t since = now_us - gnss_diag_request_us_;
+    if (since < kRequestIntervalUs || (gnss_diag_pending_ && since < kRequestTimeoutUs)) return;
+    gnss_diag_request_us_ = now_us;
+    gnss_diag_pending_ = object_dictionary.RequestSCCommand(ObjectDictionary::SCCommandRequestWithCallback{
+        .request = {.command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
+                    .addr = ObjectDictionary::Address::kAddrGnssDiag,
+                    .offset = 0,
+                    .len = sizeof(GnssDiag)},
+        .complete_callback = [this]() { gnss_diag_pending_ = false; }});
 }
 
 void WingletApp::LogSensorReadout(uint32_t sps, const Devices& d) {

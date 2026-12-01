@@ -29,6 +29,8 @@ struct UiSources {
     const AircraftDictionary& dict;            // traffic + Mode S / UAT counts
     const void* rx_metrics;                    // const AircraftDictionary::Metrics* from the RP2040 (GNSS, message rates)
     const void* rp2040_status;                 // const ObjectDictionary::RP2040DeviceStatus* (ownship position)
+    const GnssDiag* gnss_diag;                 // latest GNSS diagnostics block from the RP2040, null before the first
+    double gnss_diag_age_s;                    // seconds since it arrived
     const Bq27427& bq;
     const Mp2722& mp;
     const SensorFusion& fusion;

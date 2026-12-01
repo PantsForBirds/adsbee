@@ -330,6 +330,17 @@ bool SPICoprocessor::ExecuteSCCommandRequest(const ObjectDictionary::SCCommandRe
                     }
                     break;
                 }
+                case ObjectDictionary::Address::kAddrGnssDiag: {
+                    // Asked for by the ADSBee Winglet's ESP32 only (its GNSS diagnostics page).
+                    GnssDiag& diag = GetGnssDiagForCoprocessor();
+                    if (request.offset != 0 || request.len != sizeof(diag) ||
+                        !Write(request.addr, diag, write_requires_ack)) {
+                        CONSOLE_ERROR("SPICoprocessor::ExecuteSCCommandRequest",
+                                      "Unable to write GNSS diagnostics to coprocessor.");
+                        return false;
+                    }
+                    break;
+                }
 #endif
                 default:
                     CONSOLE_ERROR("SPICoprocessor::ExecuteSCCommandRequest",

@@ -12,6 +12,7 @@
 
 #include "composite_array.hh"
 #include "data_structures.hh"
+#include "gnss_diag.hh"
 #include "hal.hh"
 #include "macros.hh"
 #include "mode_s_packet.hh"
@@ -79,6 +80,7 @@ class ObjectDictionary {
         kAddrESP32FirmwareHash = 0x15,  // SHA-256 of the running ESP32 application (see ESP32FirmwareCheck).
         kAddrSyncPulse = 0x16,          // SyncPulse, RP2040 to CC1312 after each sync pulse.
         kAddrWingletTest = 0x17,  // WingletTestRequest: ADSBee Winglet self-test command for the ESP32 (AT+WINGLET_TEST).
+        kAddrGnssDiag = 0x18,     // GnssDiag, RP2040 to ESP32 on request (ADSBee Winglet GNSS diagnostics).
         kNumAddrs
     };
 
@@ -503,6 +505,16 @@ class ObjectDictionary {
     // ADSBee Winglet self-test commands from the RP2040, run by WingletApp::Update(). Created by WingletApp::Init(): null
     // on other boards, which reject the request.
     QueueHandle_t winglet_test_request_queue = nullptr;
+    // GNSS diagnostics from the RP2040 (kAddrGnssDiag), asked for by the ADSBee Winglet. Allocated (PSRAM) by
+    // WingletApp::Init(): null on other boards, which reject the write. Chunks land in `staging`; a complete block of
+    // this firmware's GnssDiag version and size is copied to `latest` under `mutex`.
+    struct GnssDiagRx {
+        GnssDiag staging;
+        GnssDiag latest;
+        uint32_t num_received = 0;  // Complete blocks copied to latest.
+        SemaphoreHandle_t mutex = nullptr;
+    };
+    GnssDiagRx* gnss_diag_rx = nullptr;
 #elif defined(ON_TI)
     PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_queue =
         PFBQueue<RawUATADSBPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
