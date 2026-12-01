@@ -1826,3 +1826,68 @@ TEST(SettingsMigration, StoredIPModeIsKeptOnUpgrade) {
         EXPECT_EQ(out.ip_mode, SettingsManager::kIPModeIPv6) << version;
     }
 }
+
+// t-0528: a Winglet whose stored settings never configured GNSS (kept across firmware updates, so ResetToDefaults()
+// never ran with its part number) gets its MAX-M10S on at the next Load(); an explicit choice and other boards don't.
+TEST(Settings, WingletGNSSDefaultForUnconfiguredSettings) {
+    using SM = SettingsManager;
+    using RP = SM::RxPosition;
+    {  // factory-default settings on a Winglet: GNSS on, u-blox, GNSS position source; applied once
+        SM::Settings s;
+        EXPECT_FALSE(s.gnss_enabled);
+        EXPECT_EQ(s.gnss_receiver_type, SM::kGNSSReceiverNone);
+        EXPECT_TRUE(SM::ApplyUnconfiguredBoardDefaults(s, SM::DeviceInfo::kPNADSBeeWinglet));
+        EXPECT_TRUE(s.gnss_enabled);
+        EXPECT_EQ(s.gnss_receiver_type, SM::kGNSSReceiverUBXMIA);
+        EXPECT_EQ(s.rx_position.source, RP::kPositionSourceGNSS);
+        EXPECT_FALSE(SM::ApplyUnconfiguredBoardDefaults(s, SM::DeviceInfo::kPNADSBeeWinglet));  // nothing to save again
+    }
+    {  // a user-chosen position source is kept
+        SM::Settings s;
+        s.rx_position.source = RP::kPositionSourceFixed;
+        EXPECT_TRUE(SM::ApplyUnconfiguredBoardDefaults(s, SM::DeviceInfo::kPNADSBeeWinglet));
+        EXPECT_TRUE(s.gnss_enabled);
+        EXPECT_EQ(s.rx_position.source, RP::kPositionSourceFixed);
+    }
+    {  // turned off after it was configured (AT+GNSS=0 keeps the receiver type): stays off
+        SM::Settings s;
+        s.gnss_receiver_type = SM::kGNSSReceiverUBXMIA;
+        EXPECT_FALSE(SM::ApplyUnconfiguredBoardDefaults(s, SM::DeviceInfo::kPNADSBeeWinglet));
+        EXPECT_FALSE(s.gnss_enabled);
+        EXPECT_EQ(s.rx_position.source, RP::kPositionSourceLowestAircraft);
+        s.gnss_receiver_type = SM::kGNSSReceiverGeneric;
+        EXPECT_FALSE(SM::ApplyUnconfiguredBoardDefaults(s, SM::DeviceInfo::kPNADSBeeWinglet));
+        EXPECT_FALSE(s.gnss_enabled);
+    }
+    {  // turned on by hand (AT+GNSS=1,UBX_MIA; the owner's board after its first rc3 boot): untouched, incl. source
+        SM::Settings s;
+        s.gnss_enabled = true;
+        s.gnss_receiver_type = SM::kGNSSReceiverUBXMIA;
+        EXPECT_FALSE(SM::ApplyUnconfiguredBoardDefaults(s, SM::DeviceInfo::kPNADSBeeWinglet));
+        EXPECT_TRUE(s.gnss_enabled);
+        EXPECT_EQ(s.gnss_receiver_type, SM::kGNSSReceiverUBXMIA);
+        EXPECT_EQ(s.rx_position.source, RP::kPositionSourceLowestAircraft);
+    }
+    {  // already on with another receiver type: unchanged
+        SM::Settings s;
+        s.gnss_enabled = true;
+        s.gnss_receiver_type = SM::kGNSSReceiverGeneric;
+        EXPECT_FALSE(SM::ApplyUnconfiguredBoardDefaults(s, SM::DeviceInfo::kPNADSBeeWinglet));
+        EXPECT_EQ(s.gnss_receiver_type, SM::kGNSSReceiverGeneric);
+    }
+    // Every other board keeps the stock defaults (GNSS off), including an unprovisioned one.
+    for (uint32_t pn : {(uint32_t)SM::DeviceInfo::kPNADSBee1090, (uint32_t)SM::DeviceInfo::kPNADSBee1090U,
+                        (uint32_t)SM::DeviceInfo::kPNADSBee1090UIndoorPoEFeeder, (uint32_t)SM::DeviceInfo::kPNGS3MPoE,
+                        (uint32_t)SM::DeviceInfo::kPNADSBeem1090, (uint32_t)SM::DeviceInfo::kPNADSBeem1090EvalBoard,
+                        0u, 0xFFFFFFFFu}) {
+        SM::Settings s;
+        EXPECT_FALSE(SM::ApplyUnconfiguredBoardDefaults(s, pn)) << pn;
+        EXPECT_FALSE(s.gnss_enabled) << pn;
+        EXPECT_EQ(s.gnss_receiver_type, SM::kGNSSReceiverNone) << pn;
+        EXPECT_EQ(s.rx_position.source, RP::kPositionSourceLowestAircraft) << pn;
+    }
+    // The part number the Winglet's part code carries.
+    SM::DeviceInfo device_info;
+    strncpy(device_info.part_code, "010260008B-20261113-000001", SM::DeviceInfo::kPartCodeLen + 1);
+    EXPECT_EQ(device_info.GetPartNumber(), (uint32_t)SM::DeviceInfo::kPNADSBeeWinglet);
+}

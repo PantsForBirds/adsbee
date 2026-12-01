@@ -95,18 +95,33 @@ enum class RefreshKind { kNone, kPartial, kFull };
 //   - kFull on the first frame and on a screen change;
 //   - kPartial right away for the first frame after a key press (NoteInput()) or a new Warning /
 //     buzzer change (NoteUrgent(), t-0473): such redraws bypass the rate cap and the dirty check;
-//   - for data-driven redraws: kNone when the last refresh was less than
-//     kMinRefreshIntervalMs ago (<= ~1 Hz); kFull once kPartialsPerFull partials
+//   - for data-driven redraws: kNone when the last pushed change was less than
+//     kMinRefreshIntervalMs ago (new content at most ~1 Hz); kFull once kPartialsPerFull partials
 //     have accumulated (clears ghosting; input-driven partials count too), but never while a
 //     Warning is up (the flash would hide it; t-0473); kNone
 //     when the frame is identical to the one last pushed (dirty check); else kPartial.
 // A frame skipped by the rate cap stays dirty and is pushed on a later call.
 // WantsFrame() tells the caller whether drawing a frame now is worthwhile, so the
 // screen is drawn (and hashed) at about the refresh cap rather than every loop.
+//
+// Settle passes (t-0528): a partial refresh leaves ghosting that shrinks with every further partial
+// refresh of the same image. After every pushed frame (partial or full) the same framebuffer is
+// re-pushed as a partial kSettlePasses more times, back to back (as fast as the panel allows): the
+// caller asks TakeSettlePass() whenever the panel is idle and it is not drawing a frame, and pushes
+// the unchanged canvas (no redraw) on true. A new pushed frame restarts the count; once it runs out
+// a static screen goes quiet. A screen whose content keeps changing (>= every ~2 s) therefore keeps
+// the panel refreshing continuously: new content at the ~1 Hz cap, settle passes in between.
+// Settle passes do not count toward kPartialsPerFull (they add no new content, so no ghost-clearing
+// full refresh is owed for them, and the full-refresh cadence stays one per kPartialsPerFull content
+// changes), and an owed full refresh waits until settling ends unless new content arrives first.
 class RefreshPolicy {
    public:
-    static constexpr uint32_t kMinRefreshIntervalMs = 1000;  // partial refreshes at most ~1 Hz
-    static constexpr int kPartialsPerFull = 25;               // full refresh every N partials
+    static constexpr uint32_t kMinRefreshIntervalMs = 1000;  // new content at most ~1 Hz (keys exempt)
+    static constexpr int kPartialsPerFull = 25;               // full refresh every N content partials
+    // Re-pushes of an unchanged frame after each pushed frame. Ghosting shrinks asymptotically, most
+    // on the first re-push; 6 back-to-back partials (~2-3 s) catch the visible part and then stop, so
+    // a static screen does not refresh forever.
+    static constexpr int kSettlePasses = 6;
 
     // FNV-1a over the framebuffer: the dirty check without a second frame copy.
     static uint32_t HashFrame(const uint8_t* data, size_t len) {
@@ -125,25 +140,38 @@ class RefreshPolicy {
                now_ms - last_draw_ms_ >= kMinRefreshIntervalMs;
     }
 
+    // Call when the panel is idle and WantsFrame() is false: true = push the canvas again as a
+    // partial refresh now (it still holds the last pushed frame). Counts the pass.
+    bool TakeSettlePass() {
+        if (settle_left_ <= 0 || !canvas_is_last_) return false;
+        settle_left_--;
+        return true;
+    }
+    int settle_passes_left() const { return settle_left_; }
+
     RefreshKind Decide(uint32_t frame_hash, int screen, uint32_t now_ms, bool warning_up = false) {
         last_draw_ms_ = now_ms;
+        canvas_is_last_ = have_last_ && frame_hash == last_hash_;
         RefreshKind kind;
         if (!have_last_ || screen != last_screen_) {
             kind = RefreshKind::kFull;
         } else if (input_pending_) {
             kind = RefreshKind::kPartial;
         } else if (now_ms - last_refresh_ms_ < kMinRefreshIntervalMs) {
-            return RefreshKind::kNone;
-        } else if (partials_since_full_ >= kPartialsPerFull && !warning_up) {
-            kind = RefreshKind::kFull;
+            return TakeSettlePass() ? RefreshKind::kPartial : RefreshKind::kNone;
+        } else if (partials_since_full_ >= kPartialsPerFull && !warning_up &&
+                   (frame_hash != last_hash_ || settle_left_ <= 0)) {
+            kind = RefreshKind::kFull;  // owed full: with new content, or once settling has ended
         } else if (frame_hash == last_hash_) {
-            return RefreshKind::kNone;
+            return TakeSettlePass() ? RefreshKind::kPartial : RefreshKind::kNone;
         } else {
             kind = RefreshKind::kPartial;
         }
         input_pending_ = false;
         partials_since_full_ = (kind == RefreshKind::kFull) ? 0 : partials_since_full_ + 1;
         have_last_ = true;
+        canvas_is_last_ = true;
+        settle_left_ = kSettlePasses;
         last_hash_ = frame_hash;
         last_screen_ = screen;
         last_refresh_ms_ = now_ms;
@@ -153,11 +181,13 @@ class RefreshPolicy {
    private:
     bool have_last_ = false;
     bool input_pending_ = false;
+    bool canvas_is_last_ = false;  // the canvas holds the last pushed frame (a settle pass may re-push it)
     uint32_t last_hash_ = 0;
     int last_screen_ = -1;
     uint32_t last_refresh_ms_ = 0;
     uint32_t last_draw_ms_ = 0;
     int partials_since_full_ = 0;
+    int settle_left_ = 0;
 };
 
 }  // namespace winglet_ui

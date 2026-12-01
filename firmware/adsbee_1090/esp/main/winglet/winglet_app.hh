@@ -72,7 +72,7 @@ class WingletApp {
         winglet_ui::UiSettingsStore ui_store;   // the two above, for the settings screen
         winglet_ui::ScreenManager screens;
         winglet_ui::ButtonDebouncer nav_keys;   // debounced keys for screen navigation (+ long-press events)
-        winglet_ui::RefreshPolicy epd_refresh;  // dirty check, ~1 Hz partial cap, periodic full refresh
+        winglet_ui::RefreshPolicy epd_refresh;  // dirty check, ~1 Hz content cap, settle passes, periodic full
         bool epd_ok = false;                    // false: no EPD framebuffer, never push frames
     };
     alignas(Devices) uint8_t devices_storage_[sizeof(Devices)];

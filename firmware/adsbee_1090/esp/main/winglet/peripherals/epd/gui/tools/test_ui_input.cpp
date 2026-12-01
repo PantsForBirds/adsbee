@@ -185,19 +185,22 @@ static void TestInputRefresh() {
         }
         p.NoteInput();
         CHECK(p.Decide(99, 0, 2000) == K::kPartial);  // never a slow full on a key press
-        CHECK(p.Decide(99, 0, 3000) == K::kFull);     // frozen data: ghost-clearing full once
-        CHECK(p.Decide(99, 0, 4000) == K::kNone);
+        for (int i = 0; i < RefreshPolicy::kSettlePasses; i++)  // frozen data: the owed full waits for settling
+            CHECK(p.Decide(99, 0, 3000 + i) == K::kPartial);
+        CHECK(p.Decide(99, 0, 4000) == K::kFull);  // then the ghost-clearing full once
+        for (int i = 0; i < RefreshPolicy::kSettlePasses; i++) CHECK(p.Decide(99, 0, 4001 + i) == K::kPartial);
+        CHECK(p.Decide(99, 0, 5000) == K::kNone);
     }
 }
 
 static void TestRefresh() {
     using K = RefreshKind;
-    {  // first frame full; identical frames never refresh (frozen data)
+    {  // first frame full; identical frames: kSettlePasses settle partials, then never again (frozen data)
         RefreshPolicy p;
         CHECK(p.Decide(1, 0, 0) == K::kFull);
         int n = 0;
         for (uint32_t t = 10; t < 40000; t += 33) n += p.Decide(1, 0, t) != K::kNone;
-        CHECK(n == 0);
+        CHECK(n == RefreshPolicy::kSettlePasses);
     }
     {  // changing every loop (30 Hz) -> partials at <= 1 Hz
         RefreshPolicy p;
@@ -299,6 +302,139 @@ static void TestWarningRefresh() {
     CHECK(p.Decide(101, 1, t, true) == RefreshKind::kFull);   // a screen change is still a full refresh
 }
 
+// t-0528 settle passes. Model of the WingletApp::Update() EPD block: every loop (10 ms) the panel is
+// either busy (kPassMs after a push) or idle; when idle, WantsFrame() -> draw (content(t)) + Decide(),
+// else TakeSettlePass() -> re-push the canvas. Records every push with the frame it carried.
+struct Push {
+    uint32_t t;
+    RefreshKind kind;
+    uint32_t frame;  // content on the panel after the push
+    bool settle;     // pushed by TakeSettlePass() (no redraw)
+};
+template <typename Content, typename Keys>
+static std::vector<Push> RunLoop(RefreshPolicy& p, uint32_t t_end, Content content, Keys key_at, int screen = 0,
+                                 uint32_t pass_ms = 300) {
+    std::vector<Push> out;
+    uint32_t busy_until = 0, canvas = 0;
+    for (uint32_t t = 0; t < t_end; t += 10) {
+        if (key_at(t)) p.NoteInput();
+        if (t < busy_until) continue;
+        if (!p.WantsFrame(screen, t)) {
+            if (p.TakeSettlePass()) {
+                out.push_back({t, RefreshKind::kPartial, canvas, true});
+                busy_until = t + pass_ms;
+            }
+        } else {
+            canvas = content(t);
+            RefreshKind k = p.Decide(canvas, screen, t);
+            if (k != RefreshKind::kNone) {  // a partial of the frame already shown is a settle pass too
+                const bool same = !out.empty() && out.back().frame == canvas && k == RefreshKind::kPartial;
+                out.push_back({t, k, canvas, same});
+                busy_until = t + (k == RefreshKind::kFull ? 2000 : pass_ms);
+            }
+        }
+    }
+    return out;
+}
+
+static void TestSettle() {
+    using K = RefreshKind;
+    const int S = RefreshPolicy::kSettlePasses;
+    CHECK(S >= 3 && S <= 12);
+    auto no_keys = [](uint32_t) { return false; };
+    {  // static screen: full, then exactly S back-to-back settle partials of the same frame, then quiet
+        RefreshPolicy p;
+        auto v = RunLoop(p, 60000, [](uint32_t) { return 7u; }, no_keys);
+        CHECK((int)v.size() == 1 + S);
+        CHECK(v[0].kind == K::kFull);
+        for (int i = 1; i < (int)v.size(); i++) {
+            CHECK(v[i].kind == K::kPartial && v[i].frame == 7u);
+            CHECK(v[i].t - v[i - 1].t <= (i == 1 ? 2000u : 300u) + 10u);  // back to back, as fast as the panel allows
+        }
+        CHECK(p.settle_passes_left() == 0);
+    }
+    {  // one data change after quiet: one content partial + S settle passes, then quiet again
+        RefreshPolicy p;
+        auto v = RunLoop(p, 60000, [](uint32_t t) { return t < 20000 ? 1u : 2u; }, no_keys);
+        int content = 0, settle = 0, after = 0;
+        for (auto& e : v) {
+            if (e.t < 20000) continue;
+            after++;
+            if (e.settle) { settle++; CHECK(e.frame == 2u); } else { content++; CHECK(e.kind == K::kPartial); }
+        }
+        CHECK(content == 1 && settle == S && after == 1 + S);
+        CHECK(v.back().t < 20000 + 1000 + (uint32_t)S * 310);
+    }
+    {  // a change during settling restarts the count (S passes after the LAST change)
+        RefreshPolicy p;
+        auto v = RunLoop(p, 60000, [](uint32_t t) { return t < 10000 ? 1u : (t < 11000 ? 2u : 3u); }, no_keys);
+        int i3 = -1;
+        for (int i = 0; i < (int)v.size(); i++) if (!v[i].settle && v[i].frame == 3u) i3 = i;
+        CHECK(i3 > 0);
+        CHECK(v[i3 - 1].settle && v[i3 - 1].frame == 2u);  // frame 3 arrived mid-settle of frame 2
+        CHECK((int)v.size() - 1 - i3 == S);               // then S full settle passes of frame 3
+        for (int i = i3 + 1; i < (int)v.size(); i++) CHECK(v[i].settle && v[i].frame == 3u);
+    }
+    {  // content changing every 500 ms: panel refreshes continuously, new content at the ~1 Hz cap,
+       // settle passes do not count toward kPartialsPerFull (full every kPartialsPerFull content changes)
+        RefreshPolicy p;
+        auto v = RunLoop(p, 120000, [](uint32_t t) { return 100u + t / 500; }, no_keys);
+        int fulls = 0, content = 0, settle = 0, run = 0;
+        uint32_t max_gap = 0;
+        for (int i = 1; i < (int)v.size(); i++) {
+            uint32_t gap = v[i].t - v[i - 1].t;
+            uint32_t busy = v[i - 1].kind == K::kFull ? 2000 : 300;
+            if (gap - busy > max_gap) max_gap = gap - busy;
+            if (v[i].settle) { settle++; continue; }
+            if (v[i].kind == K::kFull) { CHECK(run == RefreshPolicy::kPartialsPerFull); run = 0; fulls++; }
+            else { content++; run++; }
+        }
+        CHECK(max_gap <= 10);  // never idle: the next pass starts on the first loop after the panel frees up
+        CHECK(settle > content);
+        CHECK(fulls >= 3 && fulls <= 5);  // ~110 content frames at <= 1 Hz / 25
+        for (int i = 1; i < (int)v.size(); i++)
+            if (!v[i].settle && !v[i - 1].settle && v[i].kind != K::kFull) CHECK(v[i].t - v[i - 1].t >= 1000);
+    }
+    {  // key press mid-settle: pushed on the first idle loop (not after the remaining passes), restarts settling
+        RefreshPolicy p;
+        uint32_t frame = 1;
+        auto v = RunLoop(p, 30000, [&](uint32_t t) { return t >= 5000 ? 9u : frame; },
+                         [](uint32_t t) { return t == 5000; });
+        int ik = -1;
+        for (int i = 0; i < (int)v.size(); i++) if (!v[i].settle && v[i].frame == 9u) { ik = i; break; }
+        CHECK(ik > 0 && v[ik].kind == K::kPartial && v[ik].t <= 5000 + 300);
+        CHECK((int)v.size() - 1 - ik == S);
+    }
+    {  // Decide() directly: within the cap an unchanged frame gives the settle passes, a changed one waits
+        RefreshPolicy p;
+        CHECK(p.Decide(1, 0, 0) == K::kFull);
+        CHECK(p.Decide(2, 0, 300) == K::kNone);  // new content inside the cap: deferred...
+        CHECK(!p.TakeSettlePass());               // ...and the canvas no longer holds frame 1: no re-push
+        CHECK(p.Decide(1, 0, 400) == K::kPartial);  // canvas back to frame 1: settle pass
+        CHECK(p.TakeSettlePass());
+        CHECK(p.settle_passes_left() == S - 2);
+        CHECK(p.Decide(2, 0, 1000) == K::kPartial);  // the deferred change, restarting the count
+        CHECK(p.settle_passes_left() == S);
+    }
+    {  // an owed full refresh waits until settling ends; settle passes never trigger it
+        RefreshPolicy p;
+        p.Decide(0, 0, 0);
+        uint32_t t = 0;
+        for (int i = 1; i <= RefreshPolicy::kPartialsPerFull; i++) CHECK(p.Decide(i, 0, t += 1000) == K::kPartial);
+        for (int i = 0; i < S; i++) CHECK(p.Decide(RefreshPolicy::kPartialsPerFull, 0, t += 1000) == K::kPartial);
+        CHECK(p.Decide(RefreshPolicy::kPartialsPerFull, 0, t += 1000) == K::kFull);
+    }
+    {  // ...but new content when the full is owed gets it at once (as before t-0528); never with a Warning up
+        RefreshPolicy p;
+        p.Decide(0, 0, 0);
+        uint32_t t = 0;
+        for (int i = 1; i <= RefreshPolicy::kPartialsPerFull; i++) p.Decide(i, 0, t += 1000);
+        CHECK(p.settle_passes_left() == S);
+        CHECK(p.Decide(500, 0, t += 1000, true) == K::kPartial);
+        CHECK(p.Decide(501, 0, t += 1000) == K::kFull);
+    }
+}
+
 int main() {
     TestShortLong();
     TestWarningRefresh();
@@ -306,6 +442,7 @@ int main() {
     TestRefresh();
     TestPressEvents();
     TestInputRefresh();
+    TestSettle();
     printf(g_fail ? "%d FAILED\n" : "all ui_input tests passed\n", g_fail);
     return g_fail ? 1 : 0;
 }
