@@ -7,6 +7,7 @@ services:
       - ./pico:/firmware/adsbee_1090/pico
       - ../common:/firmware/common
       - ../modules:/firmware/modules
+      - ../adsbee_1421/cmake:/firmware/adsbee_1421/cmake:ro # fw_version.cmake, used to name the version-stamped release artifacts.
       - ./esp:/firmware/adsbee_1090/esp # Bind the ESP32 directory so that its firmware can be packaged into the RP2040 image.
       - ./ti:/firmware/adsbee_1090/ti # Bind the TI directory so that its firmware can be packaged into the RP2040 image.
       - .vscode:/firmware/adsbee_1090/.vscode
