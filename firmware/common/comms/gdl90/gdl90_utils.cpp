@@ -75,6 +75,7 @@ uint16_t GDL90Reporter::WriteGDL90HeartbeatMessage(uint8_t* to_buf, uint16_t to_
     uint8_t message_buf[kMessageBufLenBytes];
     // 1: Message ID
     message_buf[0] = kGDL90MessageIDHeartbeat;
+    timestamp_sec_since_0000z %= 86400;  // 17-bit field, one day.
     // 2: Status Byte 1
     message_buf[1] = (gnss_position_valid << 7)  // GPS Position Valid: Set valid when ownship GPS position available.
                      | (maintenance_required << 6)  // Maintenance Required: Set to 1 if indicating an error.
@@ -227,8 +228,14 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
     message_buf[17] = static_cast<uint32_t>(data.direction_deg * kHeadingTrackDegTo8BitFrac) & 0x000000FF;
     // ee: Emitter Category.
     message_buf[18] = data.emitter_category;
-    // cc cc cc cc cc cc cc cc: Call sign. 8 ASCII characters, 0-9 and A-Z.
-    memcpy(message_buf + 19, data.callsign, 8);                  // message[19] - message[26]
+    // cc cc cc cc cc cc cc cc: Call sign. 8 ASCII characters, 0-9 and A-Z, padded with spaces.
+    bool callsign_ended = false;
+    for (uint16_t i = 0; i < 8; i++) {
+        char c = data.callsign[i];
+        callsign_ended |= c == '\0';
+        bool allowed = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z');
+        message_buf[19 + i] = !callsign_ended && allowed ? c : ' ';  // message[19] - message[26]
+    }
     message_buf[27] = (data.emergency_priority_code & 0xF) << 4  // p: Emergency / Priority Code.
                       | 0b0;                                     // x: Spare
     return WriteGDL90Message(to_buf, to_buf_num_bytes, message_buf, kMessageBufLenBytes);
@@ -264,7 +271,7 @@ bool GDL90Reporter::BuildOwnshipReportData(GDL90TargetReportData& data,
     // Non-zero NIC so EFBs treat the position as valid. Conservative fixed accuracy category (<92.6 m).
     data.navigation_integrity_category = 8;
     data.navigation_accuracy_category_position = 8;
-    data.SetMiscIndicator(GDL90TargetReportData::kMiscIndicatorTTIsTrueTrackAngle, false,
+    data.SetMiscIndicator(GDL90TargetReportData::kMiscIndicatorTTIsTrueTrackAngle,
                           rx_position.speed_kts > kOwnshipAirborneSpeedKts);
     return true;
 }
@@ -355,15 +362,13 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
 
     data.latitude_awb = aircraft.latitude_awb;
     data.longitude_awb = aircraft.longitude_awb;
-    data.altitude_ft = aircraft.baro_altitude_ft;
-    data.direction_deg = aircraft.direction_deg;
+    // Pressure altitude, or 0xFFF (invalid) when none was received.
+    if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagBaroAltitudeValid)) data.altitude_ft = aircraft.baro_altitude_ft;
 
     GDL90TargetReportData::MiscIndicatorTrackOrHeadingValue track_heading_value;
-    if (!aircraft.HasBitFlag(ModeSAircraft::kBitFlagPositionValid)) {
-        // No valid position.
+    if (!aircraft.HasBitFlag(ModeSAircraft::kBitFlagDirectionValid)) {
         track_heading_value = GDL90TargetReportData::kMiscIndicatorTTNotValid;
     } else {
-        // Valid position: indicate what kind of value the track angle / heading field is.
         if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagDirectionIsHeading)) {
             // Aircraft is reporting heading instead of track.
             track_heading_value = aircraft.HasBitFlag(ModeSAircraft::kBitFlagHeadingUsesMagneticNorth)
@@ -374,24 +379,16 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
             track_heading_value = GDL90TargetReportData::kMiscIndicatorTTIsTrueTrackAngle;
         }
     }
-    bool aircraft_updated_position = aircraft.HasBitFlag(ModeSAircraft::kBitFlagUpdatedBaroAltitude) ||
-                                     aircraft.HasBitFlag(ModeSAircraft::kBitFlagUpdatedGNSSAltitude) ||
-                                     aircraft.HasBitFlag(ModeSAircraft::kBitFlagUpdatedHorizontalSpeed) ||
-                                     aircraft.HasBitFlag(ModeSAircraft::kBitFlagUpdatedBaroVerticalRate) ||
-                                     aircraft.HasBitFlag(ModeSAircraft::kBitFlagUpdatedGNSSVerticalRate) ||
-                                     aircraft.HasBitFlag(ModeSAircraft::kBitFlagUpdatedPosition) ||
-                                     aircraft.HasBitFlag(ModeSAircraft::kBitFlagUpdatedDirection);
-    data.SetMiscIndicator(track_heading_value,
-                          aircraft_updated_position,  // Aircraft report updated?
-                          !aircraft.IsOnGround()      // Aircraft is airborne?
-    );
+    data.SetMiscIndicator(track_heading_value, !aircraft.IsOnGround());
     data.navigation_integrity_category = aircraft.navigation_integrity_category;
     data.navigation_accuracy_category_position = aircraft.navigation_accuracy_category_position;
-    data.speed_kts = aircraft.speed_kts;
+    if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagHorizontalSpeedValid)) data.speed_kts = aircraft.speed_kts;
     // Prefer baro vertical rate for GDL90 applications (e.g. electronic flight bag).
-    data.vertical_rate_fpm = aircraft.HasBitFlag(ModeSAircraft::kBitFlagBaroVerticalRateValid)
-                                 ? aircraft.baro_vertical_rate_fpm
-                                 : aircraft.gnss_vertical_rate_fpm;
+    if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagBaroVerticalRateValid)) {
+        data.vertical_rate_fpm = aircraft.baro_vertical_rate_fpm;
+    } else if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagGNSSVerticalRateValid)) {
+        data.vertical_rate_fpm = aircraft.gnss_vertical_rate_fpm;
+    }
     data.direction_deg = aircraft.direction_deg;
     // Use the decoded enum, not emitter_category_raw: the Mode S raw value is (TypeCode<<3|Category)
     // which is not a valid GDL90 emitter category code.
@@ -413,8 +410,8 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
     data.participant_address = aircraft.icao_address;
     data.latitude_awb = aircraft.latitude_awb;
     data.longitude_awb = aircraft.longitude_awb;
-    data.altitude_ft = aircraft.baro_altitude_ft;
-    data.direction_deg = aircraft.direction_deg;
+    // Pressure altitude, or 0xFFF (invalid) when none was received.
+    if (aircraft.HasBitFlag(UATAircraft::kBitFlagBaroAltitudeValid)) data.altitude_ft = aircraft.baro_altitude_ft;
     switch (aircraft.GetAddressQualifier()) {
         case UATAircraft::kADSBTargetWithICAO24BitAddress:
             data.address_type = GDL90TargetReportData::kAddressTypeADSBWithICAOAddress;
@@ -443,11 +440,9 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
     }
 
     GDL90TargetReportData::MiscIndicatorTrackOrHeadingValue track_heading_value;
-    if (!aircraft.HasBitFlag(UATAircraft::kBitFlagPositionValid)) {
-        // No valid position.
+    if (!aircraft.HasBitFlag(UATAircraft::kBitFlagDirectionValid)) {
         track_heading_value = GDL90TargetReportData::kMiscIndicatorTTNotValid;
     } else {
-        // Valid position: indicate what kind of value the track angle / heading field is.
         if (aircraft.HasBitFlag(UATAircraft::kBitFlagDirectionIsHeading)) {
             // Aircraft is reporting heading instead of track.
             track_heading_value = aircraft.HasBitFlag(UATAircraft::kBitFlagHeadingUsesMagneticNorth)
@@ -458,29 +453,24 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
             track_heading_value = GDL90TargetReportData::kMiscIndicatorTTIsTrueTrackAngle;
         }
     }
-    bool aircraft_updated_position = aircraft.HasBitFlag(UATAircraft::kBitFlagUpdatedBaroAltitude) ||
-                                     aircraft.HasBitFlag(UATAircraft::kBitFlagUpdatedGNSSAltitude) ||
-                                     aircraft.HasBitFlag(UATAircraft::kBitFlagUpdatedHorizontalSpeed) ||
-                                     aircraft.HasBitFlag(UATAircraft::kBitFlagUpdatedBaroVerticalRate) ||
-                                     aircraft.HasBitFlag(UATAircraft::kBitFlagUpdatedGNSSVerticalRate) ||
-                                     aircraft.HasBitFlag(UATAircraft::kBitFlagUpdatedPosition) ||
-                                     aircraft.HasBitFlag(UATAircraft::kBitFlagUpdatedDirection);
-    data.SetMiscIndicator(track_heading_value,
-                          aircraft_updated_position,                            // Aircraft report updated?
-                          aircraft.HasBitFlag(UATAircraft::kBitFlagIsAirborne)  // Aircraft is airborne?
-    );
+    data.SetMiscIndicator(track_heading_value, aircraft.HasBitFlag(UATAircraft::kBitFlagIsAirborne));
     data.navigation_integrity_category = aircraft.navigation_integrity_category;
     data.navigation_accuracy_category_position = aircraft.navigation_accuracy_category_position;
-    data.speed_kts = aircraft.speed_kts;
+    if (aircraft.HasBitFlag(UATAircraft::kBitFlagHorizontalSpeedValid)) data.speed_kts = aircraft.speed_kts;
     // Prefer baro vertical rate for GDL90 applications (e.g. electronic flight bag).
-    data.vertical_rate_fpm = aircraft.HasBitFlag(UATAircraft::kBitFlagBaroVerticalRateValid)
-                                 ? aircraft.baro_vertical_rate_fpm
-                                 : aircraft.gnss_vertical_rate_fpm;
+    if (aircraft.HasBitFlag(UATAircraft::kBitFlagBaroVerticalRateValid)) {
+        data.vertical_rate_fpm = aircraft.baro_vertical_rate_fpm;
+    } else if (aircraft.HasBitFlag(UATAircraft::kBitFlagGNSSVerticalRateValid)) {
+        data.vertical_rate_fpm = aircraft.gnss_vertical_rate_fpm;
+    }
     data.direction_deg = aircraft.direction_deg;
-    data.emitter_category = aircraft.emitter_category_raw;
+    data.emitter_category = aircraft.emitter_category_raw;  // UAT and GDL90 share the category codes.
+    if (aircraft.emergency_priority_status <= UATAircraft::kEmergencyStatusDownedAircraft) {
+        data.emergency_priority_code =
+            static_cast<GDL90TargetReportData::EmergencyPriorityCode>(aircraft.emergency_priority_status);
+    }
     // GDL90 does not provide space for an EOS character, since it only provides 8 Bytes for the callsign.
     memcpy(data.callsign, aircraft.callsign, UATAircraft::kCallSignMaxNumChars);
-    // NOTE: Emergency Priority code currently not used.
 
     return WriteGDL90TargetReportMessage(to_buf, to_buf_num_bytes, data, ownship);
 }
@@ -508,8 +498,7 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
          aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagDirectionValid))
             ? GDL90TargetReportData::kMiscIndicatorTTIsTrueTrackAngle
             : GDL90TargetReportData::kMiscIndicatorTTNotValid;
-    data.SetMiscIndicator(track_heading_value, /*report_is_extrapolated=*/false,
-                          aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagIsAirborne));
+    data.SetMiscIndicator(track_heading_value, aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagIsAirborne));
 
     // NIC/NAC unknown for Remote ID.
     data.navigation_integrity_category = 0;

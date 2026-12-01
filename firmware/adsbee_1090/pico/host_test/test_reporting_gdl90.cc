@@ -663,10 +663,6 @@ TEST(GDL90Utils, OwnshipGeometricAltitudeOnlyForGNSS) {
     }
 }
 
-TEST(GDL90Utils, TrafficReport) {
-    // TODO: Add tests here!
-}
-
 TEST(GDL90Utils, ModeSEmitterCategoryUsesDecodedEnum) {
     // Mode S emitter_category_raw = (TypeCode<<3)|Category (values 8–39), not a valid GDL90
     // emitter category code. The GDL90 serializer must use the decoded emitter_category enum.
@@ -761,4 +757,159 @@ TEST(GDL90Utils, UATTORTicksAre80Nanoseconds) {
     // Wraps at 2^24 ticks (1.342 s), also from large counts.
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(96ull << 24), 0u);
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks((96ull << 24) * 1000 + 96), 25u);
+}
+
+// Encodes a Mode S or UAT aircraft as a GDL90 traffic report and returns the de-escaped message buffer.
+template <typename AircraftType>
+static uint16_t EncodeTrafficReport(const AircraftType& aircraft, uint8_t* msg, uint16_t msg_len) {
+    uint8_t frame[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    uint16_t frame_len = gdl90.WriteGDL90TargetReportMessage(frame, sizeof(frame), aircraft, /*ownship=*/false);
+    return DecodeGDL90Frame(frame, frame_len, msg, msg_len);
+}
+
+// Sets every "updated this interval" flag, as after a fresh position and velocity.
+template <typename AircraftType>
+static void SetAllUpdatedFlags(AircraftType& aircraft) {
+    for (auto flag : {AircraftType::kBitFlagUpdatedBaroAltitude, AircraftType::kBitFlagUpdatedGNSSAltitude,
+                      AircraftType::kBitFlagUpdatedPosition, AircraftType::kBitFlagUpdatedDirection,
+                      AircraftType::kBitFlagUpdatedHorizontalSpeed, AircraftType::kBitFlagUpdatedBaroVerticalRate,
+                      AircraftType::kBitFlagUpdatedGNSSVerticalRate}) {
+        aircraft.WriteBitFlag(flag, true);
+    }
+}
+
+TEST(GDL90Utils, ModeSTrafficMiscIndicator) {
+    // Misc nibble: bit 3 airborne, bit 2 extrapolated (never: we send received data), bits 1-0 track type.
+    struct Case {
+        bool airborne, direction_valid;
+        uint8_t misc;
+    };
+    for (const Case& c :
+         {Case{true, true, 0x9}, Case{true, false, 0x8}, Case{false, true, 0x1}, Case{false, false, 0x0}}) {
+        ModeSAircraft ac(0xA1B2C3);
+        ac.SetAirGroundFromADSB(c.airborne, 1000);
+        ac.WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+        ac.WriteBitFlag(ModeSAircraft::kBitFlagDirectionValid, c.direction_valid);
+        SetAllUpdatedFlags(ac);
+        uint8_t msg[32];
+        ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+        EXPECT_EQ(msg[12] & 0xF, c.misc) << "airborne " << c.airborne << " direction " << c.direction_valid;
+    }
+    // Air/ground not heard yet: reported airborne.
+    ModeSAircraft ac(0xA1B2C3);
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[12] & 0xF, 0x8);
+}
+
+TEST(GDL90Utils, UATTrafficMiscIndicator) {
+    struct Case {
+        bool airborne, direction_valid;
+        uint8_t misc;
+    };
+    for (const Case& c :
+         {Case{true, true, 0x9}, Case{true, false, 0x8}, Case{false, true, 0x1}, Case{false, false, 0x0}}) {
+        UATAircraft ac(0xA1B2C3);
+        ac.WriteBitFlag(UATAircraft::kBitFlagIsAirborne, c.airborne);
+        ac.WriteBitFlag(UATAircraft::kBitFlagPositionValid, true);
+        ac.WriteBitFlag(UATAircraft::kBitFlagDirectionValid, c.direction_valid);
+        SetAllUpdatedFlags(ac);
+        uint8_t msg[32];
+        ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+        EXPECT_EQ(msg[12] & 0xF, c.misc) << "airborne " << c.airborne << " direction " << c.direction_valid;
+    }
+}
+
+// A fully known airborne aircraft, byte by byte.
+TEST(GDL90Utils, ModeSTrafficReportBytes) {
+    ModeSAircraft ac(0xA1B2C3);
+    ac.SetAirGroundFromADSB(true, 1000);
+    ac.latitude_awb = DegToAWB(37.5f);
+    ac.longitude_awb = DegToAWB(-122.25f);
+    ac.baro_altitude_ft = 5000;
+    ac.speed_kts = 120;
+    ac.direction_deg = 90.0f;
+    ac.baro_vertical_rate_fpm = 640;
+    ac.navigation_integrity_category = static_cast<ADSBTypes::NICRadiusOfContainment>(8);
+    ac.navigation_accuracy_category_position = static_cast<ADSBTypes::NACEstimatedPositionUncertainty>(9);
+    ac.emitter_category = ADSBTypes::kEmitterCategoryLight;
+    strcpy(ac.callsign, "N123AB");
+    for (auto flag : {ModeSAircraft::kBitFlagPositionValid, ModeSAircraft::kBitFlagBaroAltitudeValid,
+                      ModeSAircraft::kBitFlagDirectionValid, ModeSAircraft::kBitFlagHorizontalSpeedValid,
+                      ModeSAircraft::kBitFlagBaroVerticalRateValid}) {
+        ac.WriteBitFlag(flag, true);
+    }
+    SetAllUpdatedFlags(ac);
+
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    const uint8_t expected[28] = {20,                // Traffic report.
+                                  0x00,              // No alert, ADS-B with ICAO address.
+                                  0xA1, 0xB2, 0xC3,  // Address.
+                                  0x1A, 0xAA, 0xAB,  // Latitude 37.5.
+                                  0xA9, 0x11, 0x11,  // Longitude -122.25.
+                                  0x0F, 0x09,        // Altitude 5000 ft (0x0F0), airborne, updated, true track.
+                                  0x89,              // NIC 8, NACp 9.
+                                  0x07, 0x80, 0x0A,  // 120 kt, +640 fpm.
+                                  0x40,              // Track 90 degrees.
+                                  0x01,              // Light.
+                                  'N',  '1',  '2',  '3', 'A', 'B', ' ', ' ',  // Call sign, space padded.
+                                  0x00};                                      // No emergency.
+    for (int i = 0; i < 28; i++) {
+        EXPECT_EQ(msg[i], expected[i]) << "byte " << i;
+    }
+}
+
+TEST(GDL90Utils, TrafficUnknownFieldsAreInvalid) {
+    // Fields never received are sent as "not available", not as stale zeros.
+    ModeSAircraft mode_s(0xA1B2C3);
+    mode_s.WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    UATAircraft uat(0xA1B2C3);
+    uat.WriteBitFlag(UATAircraft::kBitFlagPositionValid, true);
+    uint8_t msgs[2][32];
+    ASSERT_EQ(EncodeTrafficReport(mode_s, msgs[0], sizeof(msgs[0])), 28u);
+    ASSERT_EQ(EncodeTrafficReport(uat, msgs[1], sizeof(msgs[1])), 28u);
+    for (auto& msg : msgs) {
+        EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), 0xFFF);   // Altitude invalid.
+        EXPECT_EQ((msg[14] << 4) | (msg[15] >> 4), 0xFFF);   // Horizontal velocity unavailable.
+        EXPECT_EQ(((msg[15] & 0xF) << 8) | msg[16], 0x800);  // Vertical velocity unavailable.
+        EXPECT_EQ(msg[12] & 0b11, 0);                        // Track not valid.
+        EXPECT_EQ(memcmp(msg + 19, "        ", 8), 0);       // No call sign ("?" in the dictionary): spaces.
+    }
+
+    // GNSS vertical rate is used when there is no baro rate.
+    mode_s.gnss_vertical_rate_fpm = -1280;
+    mode_s.WriteBitFlag(ModeSAircraft::kBitFlagGNSSVerticalRateValid, true);
+    ASSERT_EQ(EncodeTrafficReport(mode_s, msgs[0], sizeof(msgs[0])), 28u);
+    EXPECT_EQ(((msgs[0][15] & 0xF) << 8) | msgs[0][16], 0xFEC);  // -20 x 64 fpm.
+}
+
+TEST(GDL90Utils, TrafficCallsignCharacters) {
+    // Only 0-9, A-Z and space go out; the rest of the field is spaces.
+    ModeSAircraft ac(0xA1B2C3);
+    strcpy(ac.callsign, "AB#1");  // '#' marks an invalid Mode S callsign character.
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(memcmp(msg + 19, "AB 1    ", 8), 0);
+}
+
+TEST(GDL90Utils, UATTrafficEmergencyCode) {
+    UATAircraft ac(0xA1B2C3);
+    ac.emergency_priority_status = UATAircraft::kEmergencyStatusMinimumFuel;
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[27] >> 4, GDL90Reporter::GDL90TargetReportData::kEmergencyPriorityCodeMinimumFuel);
+    ac.emergency_priority_status = UATAircraft::kEmergencyStatusReserved;
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[27] >> 4, 0);
+}
+
+TEST(GDL90Utils, HeartbeatTimestampWrapsAtOneDay) {
+    uint8_t buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    uint8_t msg[16];
+    gdl90.utc_timing_is_valid = false;
+    uint16_t len = gdl90.WriteGDL90HeartbeatMessage(buf, sizeof(buf), 2 * 86400 + 0x11234, 0, 0);  // 0x11234 = 70196 s.
+    ASSERT_EQ(DecodeGDL90Frame(buf, len, msg, sizeof(msg)), 7u);
+    EXPECT_EQ(msg[2] & 0x81, 0x80);  // Timestamp bit 16 set, UTC OK clear.
+    EXPECT_EQ(msg[3] | (msg[4] << 8), 0x1234);
 }
