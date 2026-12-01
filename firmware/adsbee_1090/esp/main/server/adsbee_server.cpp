@@ -534,8 +534,12 @@ bool ADSBeeServer::ReportGDL90() {
     gdl90.maintenance_required = false;
 
     // Heartbeat Message
+    // The heartbeat time stamp is UTC only when the UTC OK flag says so.
+    const uint32_t utc_sec_of_day =
+        (rp2040_status.gnss_utc_hour * 60u + rp2040_status.gnss_utc_minute) * 60u + rp2040_status.gnss_utc_second;
     message.len = gdl90.WriteGDL90HeartbeatMessage(
-        message.data, CommsManager::NetworkMessage::kMaxLenBytes, get_time_since_boot_ms() / 1000,
+        message.data, CommsManager::NetworkMessage::kMaxLenBytes,
+        rp2040_status.gnss_utc_time_valid ? utc_sec_of_day : get_time_since_boot_ms() / 1000,
         aircraft_dictionary.metrics.valid_squitter_frames + aircraft_dictionary.metrics.valid_extended_squitter_frames +
             aircraft_dictionary.metrics.valid_uat_adsb_frames,  // ADS-B message count includes UAT ADS-B messages.
         aircraft_dictionary.metrics.valid_uat_uplink_frames);
