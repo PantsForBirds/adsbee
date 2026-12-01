@@ -7,6 +7,7 @@
 #include "hardware/dma.h"  // for CRC32 calculation
 #include "hardware/flash.h"
 #include "hardware/sync.h"
+#include "hardware/watchdog.h"
 #elif ON_ESP32
 #include "stdint.h"
 #endif
@@ -126,6 +127,15 @@ class FirmwareUpdateManager {
             return;
         }
 
+#ifndef ON_PICO_BOOTLOADER
+        // From the application, reset instead: the bootloader boots the valid partition with both cores, the
+        // peripherals and USB in their reset state. Only a stale partition (a rollback) still needs the jump.
+        if (status == kFlashPartitionStatusValid) {
+            watchdog_reboot(0, 0, 0);
+            while (true) {
+            }
+        }
+#endif
         DisableInterruptsForJump();
         ResetPeripherals();
         JumpToVTOR(kFlashAppStartAddrs[partition]);
