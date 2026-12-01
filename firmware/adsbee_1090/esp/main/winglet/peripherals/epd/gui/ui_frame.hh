@@ -72,7 +72,7 @@ struct UiFrame {
     } gnss;
 
     // GNSS receiver diagnostics (the u-blox UBX output, GnssDiag from the RP2040; the simulator's gnssDiag). valid: a
-    // block arrived; age_s: seconds since. The fields keep the UBX units (gnss_diag.hh). Not drawn yet (t-0508 options).
+    // block arrived; age_s: seconds since. The fields keep the UBX units (gnss_diag.hh). Drawn by screens/scr_gnss_diag.cpp.
     struct GnssDiagFrame {
         bool valid = false;
         double age_s = kNull;

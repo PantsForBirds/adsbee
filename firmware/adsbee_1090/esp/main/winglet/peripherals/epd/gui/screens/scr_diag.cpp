@@ -1,10 +1,12 @@
-// Diagnostics: five pages (Radios, GNSS, Power, Network, Sensors), graphs first (C3-7 A).
+// Diagnostics: five pages (Radios, GNSS, Power, Network, Sensors), graphs first (C3-7 A); the GNSS page is the u-blox
+// diagnostics page (scr_gnss_diag.cpp, t-0512).
 // Port of SHARED_SCREENS.diag + drawDiag (simulator src/concepts/wl/product.js).
 // t-0473 foundation: keys and hints are complete; the drawing is TASK (c).
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
+#include "scr_gnss_diag.hh"
 #include "ui_primitives.hh"
 #include "ui_shell.hh"
 
@@ -51,10 +53,8 @@ const char* JsNum(char* buf, size_t len, double v) {
 
 void FieldsOf(const Derived& D, int page, DiagFields& F) {
     const UiFrame& fr = *D.fr;
-    const auto& g = fr.gnss;
     const auto& b = fr.battery;
     const auto& a = fr.ahrs;
-    const auto& o = fr.ownship;
     const auto& tm = fr.traffic_metrics;
     char t[40], t2[24];
     switch (page) {
@@ -79,37 +79,8 @@ void FieldsOf(const Derived& D, int page, DiagFields& F) {
             else { char age[16]; snprintf(t, sizeof t, "%s ago", FmtAge(age, sizeof age, D.rx_age)); F.Set("Last message", t); }
             break;
         }
-        case 1: {  // GNSS
-            F.Set("Fix", D.fixed ? "Fixed" : g.fix ? "3D" : "None");
-            snprintf(t, sizeof t, "%d", g.num_sats);
-            F.Set("Satellites", t);
-            if (g.fix) F.Num("HDOP", g.hdop, 1);
-            else F.Set("HDOP", nullptr);
-            if (!IsNull(o.nacp)) {
-                char n1[24];
-                snprintf(t, sizeof t, "%s / %s", JsNum(n1, sizeof n1, o.nacp), JsNum(t2, sizeof t2, o.nic));
-                F.Set("NACp / NIC", t);
-            } else {
-                F.Set("NACp / NIC", nullptr);
-            }
-            if (o.valid && !IsNull(o.lat_deg)) F.Num("Latitude", o.lat_deg, 4);
-            else F.Set("Latitude", nullptr);
-            if (o.valid && !IsNull(o.lon_deg)) F.Num("Longitude", o.lon_deg, 4);
-            else F.Set("Longitude", nullptr);
-            if (o.valid) {
-                snprintf(t, sizeof t, "%s ft", FmtFt(t2, sizeof t2, o.gnss_alt_ft));
-                F.Set("GNSS altitude", t);
-            } else {
-                F.Set("GNSS altitude", nullptr);
-            }
-            if (o.valid && !IsNull(o.gs_kts)) {
-                snprintf(t, sizeof t, "%.0f kt, %03.0f deg", JsRound(o.gs_kts), JsRound(IsNull(o.track_deg) ? 0 : o.track_deg));
-                F.Set("Speed, track", t);
-            } else {
-                F.Set("Speed, track", nullptr);
-            }
+        case 1:  // GNSS: the u-blox diagnostics page, scr_gnss_diag.cpp (t-0512)
             break;
-        }
         case 2: {  // Power
             F.Set("Source", fr.power_source == PowerSource::kPoe ? "PoE" : fr.power_source == PowerSource::kUsb ? "USB" : "Battery");
             snprintf(t, sizeof t, "%d %%", b.soc_pct);
@@ -160,16 +131,6 @@ void FieldsOf(const Derived& D, int page, DiagFields& F) {
             break;
         }
     }
-}
-
-void Dop(Canvas& c, int x, int y, int w, const UiFrame& fr) {
-    Text(c, x, y, "HDOP", Role::kS, kBlack);
-    const bool have = fr.gnss.fix;
-    char t[16];
-    Text(c, x + 2, y + 13, have ? JsToFixed(t, sizeof t, fr.gnss.hdop, 1) : "--", Role::kL, kBlack);
-    Bar(c, x, y + 36, w, 7, have ? std::fmax(0, 1 - fr.gnss.hdop / 5) : 0);
-    Text(c, x, y + 44, "worse", Role::kS, kBlack);
-    Text(c, x + w, y + 44, "better", Role::kS, kBlack, Align::kRight);
 }
 
 void BattGauge(Canvas& c, int x, int y, int w, const UiFrame& fr) {
@@ -241,10 +202,18 @@ void DrawDiag(Ctx& ctx) {
     Canvas& c = *ctx.c;
     const Derived& D = ctx.D;
     const int page = ctx.st.diag_page;
+    const bool detail = page == 1 && ctx.st.gnss_detail;
     char title[40], right[24];
-    snprintf(title, sizeof title, "Diagnostics: %s", page == 1 ? "GNSS" : page == 0 ? "radios" : page == 2 ? "power" : page == 3 ? "network" : "sensors");
+    snprintf(title, sizeof title, "Diagnostics: %s", detail ? "GNSS, all" : page == 1 ? "GNSS" : page == 0 ? "radios" : page == 2 ? "power" : page == 3 ? "network" : "sensors");
     snprintf(right, sizeof right, "%d of %d", page + 1, kDiagPages);
     int y = DrawTitle(c, title, right);
+    if (page == 1) {
+        // t-0512: the u-blox diagnostics page (C/N0 bars + 14 values; OK: every number). Footer: how old a stale block is.
+        char foot[48];
+        DrawGnssDiag(c, y, *D.fr, detail, foot, sizeof foot);
+        if (foot[0]) FootInfo(c, foot);
+        return;
+    }
     DiagFields F;
     FieldsOf(D, page, F);
     const History& hf = ctx.st.mem.hist_fast;
@@ -261,10 +230,6 @@ void DrawDiag(Ctx& ctx) {
         so.label = "Positions/s";
         Spark(c, gx + hw + 6, y + 1, hw, GH, series, hf.Series(kHPos, false, series), so);
     } else if (page == 1) {
-        so.label = "Satellites";
-        so.max = 24;
-        Spark(c, gx, y + 1, hw, GH, series, hf.Series(kHSats, false, series), so);
-        Dop(c, gx + hw + 6, y + 1, hw, *D.fr);
     } else if (page == 2) {
         so.label = "Battery %";
         so.max = 100;
@@ -291,13 +256,18 @@ void DrawDiag(Ctx& ctx) {
 void HintsDiag(Ctx& ctx, Hints& h) {
     const int p = ctx.st.diag_page;
     SetHint(h.up, "Prev", kDiagPageNames[(p + kDiagPages - 1) % kDiagPages]);
+    // t-0512: OK on the GNSS page opens every number ("All"); OK ("Less") or Back returns
+    if (p == 1 && GnssDiagHasData(*ctx.D.fr)) SetHint(h.ok, ctx.st.gnss_detail ? "Less" : "All");
     SetHint(h.down, "Next", kDiagPageNames[(p + 1) % kDiagPages]);
     SetHint(h.back, "Back");
 }
 void KeyDiag(Ctx& ctx, Key k) {
     UiState& st = ctx.st;
-    if (k == Key::kUp) st.diag_page = (st.diag_page + kDiagPages - 1) % kDiagPages;
-    else if (k == Key::kDown) st.diag_page = (st.diag_page + 1) % kDiagPages;
+    const bool gnss_ok = st.diag_page == 1 && GnssDiagHasData(*ctx.D.fr);
+    if (k == Key::kUp) { st.diag_page = (st.diag_page + kDiagPages - 1) % kDiagPages; st.gnss_detail = false; }
+    else if (k == Key::kDown) { st.diag_page = (st.diag_page + 1) % kDiagPages; st.gnss_detail = false; }
+    else if (k == Key::kOk && gnss_ok) { st.gnss_detail = !st.gnss_detail; st.dirty = true; }
+    else if (k == Key::kBack && st.gnss_detail) { st.gnss_detail = false; st.dirty = true; }
     else if (k == Key::kBack) ctx.nav.Back();
 }
 }  // namespace

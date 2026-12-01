@@ -53,6 +53,7 @@ struct UiState {
     int list_sel = 0, list_top = 0;
     char card_hex[8] = "";   // the aircraft shown on the card ("" = none: take list_sel)
     int menu_sel = 0, menu_top = 0, set_sel = 0, opt_sel = 0, diag_page = 0;
+    bool gnss_detail = false;  // Diagnostics, GNSS page: OK shows every number (t-0512)
     bool dirty = true, full = true;
     bool is_home = true, saved_note = false;
     int swallow = -1;        // key whose press only silenced the buzzer (-1 none)
