@@ -9,6 +9,10 @@ class GNSSReceiver {
    public:
     struct GNSSFix {
         bool utc_time_valid = false;
+        uint8_t utc_hour = 0;
+        uint8_t utc_minute = 0;
+        uint8_t utc_second = 0;
+        uint32_t last_update_timestamp_ms = 0;
         bool geoid_separation_valid = false;
         int32_t geoid_separation_cm = 0;
     };
