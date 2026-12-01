@@ -257,21 +257,25 @@ void WingletApp::Update() {
     // RefreshPolicy then pushes it as a differential (no-flash) DisplayFast() at once after a key press or a new
     // Warning, and for data-driven changes only if it changed and at most ~1 Hz, with a full ghost-clearing refresh
     // (DisplayFastRebase()) on the first frame, on a screen change and every kPartialsPerFull partials (never while a
-    // Warning is up).
-    if (d.epd_ok && d.screens.IsInitialized() && d.epd_refresh.WantsFrame(d.screens.current_screen(), now_ms) &&
-        !d.epd.IsBusy()) {
-        d.screens.Draw(d.epd.canvas());
-        switch (d.epd_refresh.Decide(
-            winglet_ui::RefreshPolicy::HashFrame(d.epd.canvas().data(), d.epd.canvas().byte_size()),
-            d.screens.current_screen(), now_ms, d.screens.warning_up())) {
-            case winglet_ui::RefreshKind::kFull:
-                d.epd.DisplayFastRebase();  // full OTP refresh + new partial base, non-blocking
-                break;
-            case winglet_ui::RefreshKind::kPartial:
-                d.epd.DisplayFast();  // OTP partial, non-blocking; booster stays on
-                break;
-            case winglet_ui::RefreshKind::kNone:
-                break;
+    // Warning is up). After every pushed frame the unchanged canvas is re-pushed kSettlePasses times back to back
+    // (settle passes: each partial refresh of the same image shrinks the ghosting), then a static screen goes quiet.
+    if (d.epd_ok && d.screens.IsInitialized() && !d.epd.IsBusy()) {
+        if (!d.epd_refresh.WantsFrame(d.screens.current_screen(), now_ms)) {
+            if (d.epd_refresh.TakeSettlePass()) d.epd.DisplayFast();  // settle pass: same framebuffer, non-blocking
+        } else {
+            d.screens.Draw(d.epd.canvas());
+            switch (d.epd_refresh.Decide(
+                winglet_ui::RefreshPolicy::HashFrame(d.epd.canvas().data(), d.epd.canvas().byte_size()),
+                d.screens.current_screen(), now_ms, d.screens.warning_up())) {
+                case winglet_ui::RefreshKind::kFull:
+                    d.epd.DisplayFastRebase();  // full OTP refresh + new partial base, non-blocking
+                    break;
+                case winglet_ui::RefreshKind::kPartial:
+                    d.epd.DisplayFast();  // OTP partial, non-blocking; booster stays on
+                    break;
+                case winglet_ui::RefreshKind::kNone:
+                    break;
+            }
         }
     }
 }
