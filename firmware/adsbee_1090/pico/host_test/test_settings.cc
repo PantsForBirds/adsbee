@@ -1859,6 +1859,15 @@ TEST(Settings, WingletGNSSDefaultForUnconfiguredSettings) {
         EXPECT_FALSE(SM::ApplyUnconfiguredBoardDefaults(s, SM::DeviceInfo::kPNADSBeeWinglet));
         EXPECT_FALSE(s.gnss_enabled);
     }
+    {  // turned on by hand (AT+GNSS=1,UBX_MIA; the owner's board after its first rc3 boot): untouched, incl. source
+        SM::Settings s;
+        s.gnss_enabled = true;
+        s.gnss_receiver_type = SM::kGNSSReceiverUBXMIA;
+        EXPECT_FALSE(SM::ApplyUnconfiguredBoardDefaults(s, SM::DeviceInfo::kPNADSBeeWinglet));
+        EXPECT_TRUE(s.gnss_enabled);
+        EXPECT_EQ(s.gnss_receiver_type, SM::kGNSSReceiverUBXMIA);
+        EXPECT_EQ(s.rx_position.source, RP::kPositionSourceLowestAircraft);
+    }
     {  // already on with another receiver type: unchanged
         SM::Settings s;
         s.gnss_enabled = true;
