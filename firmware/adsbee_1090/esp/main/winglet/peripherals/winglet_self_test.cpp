@@ -105,6 +105,40 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
         CONSOLE_PRINTF("EPD: not initialized\r\n");
         return;
     }
+    // EXPERIMENTAL tuning (t-0531), RAM only: EPD,<key>,<value>. Every change prints the tuning line below.
+    if (num_args > 0) {
+        DisplayEpdW21::Tuning t = epd.tuning();
+        const char* key = args[0];
+        const char* val = num_args > 1 ? args[1] : "";
+        if (strcasecmp(key, "DEFAULTS") == 0) {
+            t = DisplayEpdW21::Tuning{};
+        } else if (strcasecmp(key, "PCTRL") == 0) {
+            t.partial_ctrl = (uint8_t)strtoul(val, nullptr, 16);
+        } else if (strcasecmp(key, "SCTRL") == 0) {
+            t.settle_ctrl = (uint8_t)strtoul(val, nullptr, 16);
+        } else if (strcasecmp(key, "FULL") == 0) {
+            t.fast_full = strcasecmp(val, "FAST") == 0 || strcmp(val, "1") == 0;
+        } else if (strcasecmp(key, "SETTLE") == 0) {
+            t.settle_passes = (int)strtol(val, nullptr, 0);
+        } else if (strcasecmp(key, "LUT") == 0) {
+            if (strcasecmp(val, "PLAIN") == 0) t.lut = (int)DisplayEpdW21::PartialLut::kPlain;
+            else if (strcasecmp(val, "REINF") == 0) t.lut = (int)DisplayEpdW21::PartialLut::kReinforce;
+            else if (strcasecmp(val, "FAST5") == 0) t.lut = (int)DisplayEpdW21::PartialLut::kFast5Hz;
+            else t.lut = -1;
+            t.lut_frames = (uint8_t)ArgOr(args, num_args, 2, 0);
+        } else {
+            CONSOLE_PRINTF("EPD: unknown '%s' (RESET DEFAULTS PCTRL SCTRL FULL SETTLE LUT)\r\n", key);
+            return;
+        }
+        epd.SetTuning(t);
+        epd.ResetTiming();
+        const DisplayEpdW21::Tuning& n = epd.tuning();
+        static const char* const kLuts[] = {"PLAIN", "REINF", "FAST5"};
+        CONSOLE_PRINTF("EPD: tuning PCTRL=%02X SCTRL=%02X FULL=%s SETTLE=%d LUT=%s FRAMES=%u (timing reset)\r\n",
+                       n.partial_ctrl, n.settle_ctrl, n.fast_full ? "FAST" : "NORMAL", n.settle_passes,
+                       n.lut < 0 ? "OTP" : kLuts[n.lut], n.lut_frames);
+        return;
+    }
     using S = DisplayEpdW21::TimingStat;
     const DisplayEpdW21::Timing& t = epd.timing();
     const auto line = [](const char* name, const S& st) {
@@ -124,6 +158,13 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
     }
     line("draw", t.draw);
     line("poll gap", t.poll_gap);
+    {
+        const DisplayEpdW21::Tuning& n = epd.tuning();
+        static const char* const kLuts[] = {"PLAIN", "REINF", "FAST5"};
+        CONSOLE_PRINTF("EPD: tuning PCTRL=%02X SCTRL=%02X FULL=%s SETTLE=%d LUT=%s FRAMES=%u\r\n", n.partial_ctrl,
+                       n.settle_ctrl, n.fast_full ? "FAST" : "NORMAL", n.settle_passes,
+                       n.lut < 0 ? "OTP" : kLuts[n.lut], n.lut_frames);
+    }
     CONSOLE_PRINTF("EPD: busy = activation to first idle read (upper bound by the poll gap)\r\n");
 }
 
@@ -143,6 +184,8 @@ void WingletSelfTest::Help() {
         "  LIGHT[,pct[,s]]          hold the front light at pct (default 100%, 10 s)",
         "  BUTTONS[,s]              print button changes for s seconds (default 15)",
         "  EPD[,RESET]              e-paper refresh timing: BUSY time per refresh kind, push, draw, poll gap",
+        "  EPD,<key>,<val>          EXPERIMENTAL refresh tuning, RAM only: PCTRL/SCTRL FC|CC|0C, FULL NORMAL|FAST,",
+        "                           SETTLE n (-1 default), LUT OTP|PLAIN|REINF|FAST5[,frames], DEFAULTS",
         "  ALL                      REV, I2C, BATT, MAG, IMU, SD (256 KB), BUZZER",
     };
     for (const char* line : kLines) {

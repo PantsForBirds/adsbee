@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -296,8 +297,10 @@ void DisplayEpdW21::Display(uint8_t* image) {
   // refresh disturbs the partial baseline, so the next DisplayFast() must
   // re-stage its base image and ping-pong reference.
   ReleaseBus();
-  partial_ready_ = false;
-  faster_ready_  = false;
+  partial_ready_   = false;
+  faster_ready_    = false;
+  reuse_ok_        = false;
+  tuned_lut_ready_ = false;
 }
 
 void DisplayEpdW21::DisplayBlocking(uint8_t* image) {
@@ -306,6 +309,8 @@ void DisplayEpdW21::DisplayBlocking(uint8_t* image) {
 }
 
 void DisplayEpdW21::Update() {
+  reuse_ok_        = false;
+  tuned_lut_ready_ = false;
   AcquireBus();
   TriggerUpdate();
   ReleaseBus();
@@ -321,8 +326,10 @@ void DisplayEpdW21::WhiteScreen() {
   }
   TriggerUpdate();  // full refresh for a clean white baseline.
   ReleaseBus();
-  partial_ready_ = false;
-  faster_ready_  = false;
+  partial_ready_   = false;
+  faster_ready_    = false;
+  reuse_ok_        = false;
+  tuned_lut_ready_ = false;
 }
 
 void DisplayEpdW21::PowerDown() {
@@ -331,6 +338,7 @@ void DisplayEpdW21::PowerDown() {
   // This turns them back off without driving the panel: 0x22=0x83 = enable clock
   // + disable analog + disable OSC. Call it when continuous fast updates stop so
   // the panel isn't left drawing booster current. Lighter than DeepSleep().
+  reuse_ok_ = false;  // analog off: the next partial must enable it again
   AcquireBus();
   WriteCommand(0x22);
   WriteData(0x83);
@@ -340,6 +348,8 @@ void DisplayEpdW21::PowerDown() {
 }
 
 void DisplayEpdW21::DeepSleep() {
+  reuse_ok_        = false;
+  tuned_lut_ready_ = false;
   AcquireBus();
   WriteCommand(0x10);
   WriteData(0x01);
@@ -348,6 +358,8 @@ void DisplayEpdW21::DeepSleep() {
 }
 
 void DisplayEpdW21::HwReset() {
+  reuse_ok_        = false;  // the reset clears the LUT register and powers analog down
+  tuned_lut_ready_ = false;
   Fxl6408::WritePin(config_.rst_pin, false);
   vTaskDelay(pdMS_TO_TICKS(10));
   Fxl6408::WritePin(config_.rst_pin, true);
@@ -614,7 +626,9 @@ bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
   // ping-pong for Display Mode 2, so each differential update auto-promotes the
   // new frame to the "old" reference (no manual 0x26 re-stage). All other bytes
   // left at default. DisplayFaster() sets conflicting state, so invalidate it here.
-  faster_ready_ = false;
+  faster_ready_    = false;
+  tuned_lut_ready_ = false;
+  reuse_ok_        = false;  // the full refresh loads the Display Mode 1 (full) LUT
   const int64_t start = esp_timer_get_time();
   AcquireBus();
   WriteCommand(0x37);
@@ -638,7 +652,10 @@ bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
   // clean full refresh to display it. (Vendor EPD_SetRAMValue_BaseMap.)
   WriteRamFull(0x24, base);
   WriteRamFull(0x26, base);
-  TriggerUpdate();  // full (OTP) refresh — blocking baseline.
+  const uint8_t full_ctrl = FullCtrl();  // 0xF4 = TriggerUpdate() unless Tuning::fast_full
+  WriteCommand(0x22);
+  WriteData(full_ctrl);
+  WriteCommand(0x20);  // full (OTP) refresh — the baseline
   NoteActivation(RefreshClass::kFull, start);
   ReleaseBus();
   if (wait) WaitBusy();
@@ -651,29 +668,164 @@ void DisplayEpdW21::DisplayFast(uint8_t* image, RefreshClass cls) {
   // True partial (differential, Display Mode 2) refresh: no full-screen flash,
   // sub-second. The first call stages `image` as the base (blocking); subsequent
   // calls are non-blocking differential updates against the previous frame.
+  if (tuning_.lut >= 0) {
+    DisplayTunedLut(image, cls);  // EXPERIMENTAL register-LUT path (t-0531 tuning)
+    return;
+  }
   if (!partial_ready_) {
-    InitPartial(image);
+    const bool wait = !restage_nonblocking_;  // after SetTuning(): the caller polls IsBusy()
+    restage_nonblocking_ = false;
+    InitPartial(image, wait);
     return;  // base image is now shown; next call begins differential updates.
   }
 
+  // 0x22 = 0xFC (shipped: TriggerPartialUpdate()). EXPERIMENTAL tuning may reuse the loaded LUT (0xCC / 0x0C), but
+  // only right after another partial, when that LUT is the OTP Display Mode 2 LUT and clock + analog are on.
+  uint8_t ctrl = 0xFC;
+  if (reuse_ok_) ctrl = (cls == RefreshClass::kSettle) ? tuning_.settle_ctrl : tuning_.partial_ctrl;
   const int64_t start = esp_timer_get_time();
   AcquireBus();
   WriteRamFull(0x24, image);  // new frame into BW RAM
-  TriggerPartialUpdate();     // 0x22=0xFC — ping-pong promotes it to the reference
+  WriteCommand(0x22);
+  WriteData(ctrl);
+  WriteCommand(0x20);         // ping-pong promotes the new frame to the reference
   NoteActivation(cls, start);
   ReleaseBus();
+  reuse_ok_ = true;
   // Non-blocking: caller polls IsBusy().
 }
 
 void DisplayEpdW21::DisplayFastRebase(uint8_t* image) {
+  if (tuning_.lut >= 0) {
+    RebaseTunedLut(image);  // EXPERIMENTAL register-LUT path (t-0531 tuning)
+    return;
+  }
   InitPartial(image, /*wait=*/false);  // full refresh + new partial base; caller polls IsBusy()
+}
+
+// ---------------------------------------------------------------------------
+// EXPERIMENTAL refresh tuning (t-0531). Defaults reproduce the shipped behaviour.
+// ---------------------------------------------------------------------------
+
+namespace {
+bool ValidCtrl(uint8_t c) { return c == 0xFC || c == 0xCC || c == 0x0C; }
+}  // namespace
+
+void DisplayEpdW21::SetTuning(const Tuning& t) {
+  Tuning n = t;
+  if (!ValidCtrl(n.partial_ctrl)) n.partial_ctrl = 0xFC;
+  if (!ValidCtrl(n.settle_ctrl)) n.settle_ctrl = 0xFC;
+  if (n.lut > (int)PartialLut::kFast5Hz) n.lut = -1;
+  if (n.lut < -1) n.lut = -1;
+  if (n.settle_passes > 12) n.settle_passes = 12;
+  const bool path_changed = n.lut != tuning_.lut || (n.lut >= 0 && n.lut_frames != tuning_.lut_frames);
+  tuning_ = n;
+  if (path_changed) {  // the next push re-stages with a full refresh, without blocking the caller
+    partial_ready_       = false;
+    tuned_lut_ready_     = false;
+    reuse_ok_            = false;
+    restage_nonblocking_ = true;
+  }
+}
+
+uint8_t DisplayEpdW21::FullCtrl() {
+  if (!tuning_.fast_full) return 0xF4;  // 0xF7 & ~0x03: sensed temperature, OTP full LUT, display, analog stays on
+  // GxEPD2 GDEY027T91 useFastFullUpdate: force 100 C so the OTP search picks the fast full waveform, then load the
+  // LUT WITHOUT re-sensing the temperature (bit 5 clear). Bus must be held. The next 0xFC partial re-senses it.
+  WriteCommand(0x1A);
+  WriteData(0x64);
+  WriteData(0x00);
+  return 0xD4;  // 0xD7 & ~0x03
+}
+
+void DisplayEpdW21::RebaseTunedLut(const uint8_t* base) {
+  partial_ready_ = false;
+  faster_ready_  = false;
+  reuse_ok_      = false;
+  const int64_t start = esp_timer_get_time();
+  AcquireBus();
+  // The OTP full refresh runs with the POR display options (Display Mode 1 for every waveform setting, no
+  // ping-pong), as after InitFaster()'s SWRESET; UploadTunedLut() sets the register-LUT options afterwards.
+  WriteCommand(0x37);
+  for (int i = 0; i < 10; i++) WriteData(0x00);
+  WriteCommand(0x3C);
+  WriteData(0x80);
+  WriteRamFull(0x24, base);
+  WriteRamFull(0x26, base);
+  const uint8_t full_ctrl = FullCtrl();
+  WriteCommand(0x22);
+  WriteData(full_ctrl);  // bit 4: loads the OTP LUT, so the register LUT is uploaded after this refresh
+  WriteCommand(0x20);
+  NoteActivation(RefreshClass::kFull, start);
+  ReleaseBus();
+  tuned_lut_ready_   = true;
+  tuned_lut_pending_ = true;
+}
+
+void DisplayEpdW21::UploadTunedLut() {
+  // Bus must be held. Same registers as InitFaster(), from a RAM copy so Tuning::lut_frames can override Group0 TP[A].
+  const uint8_t* src = kPartialLut;
+  if (tuning_.lut == (int)PartialLut::kReinforce) src = kPartialLutReinforce;
+  else if (tuning_.lut == (int)PartialLut::kFast5Hz) src = kPartialLutFast5Hz;
+  uint8_t lut[159];
+  memcpy(lut, src, sizeof(lut));
+  if (tuning_.lut_frames != 0) lut[60] = tuning_.lut_frames;  // Group0 TP[A] (SSD1680_LUT_FORMAT.md 2c)
+  WriteCommand(0x32);
+  for (int i = 0; i < 153; i++) WriteData(lut[i]);
+  WriteCommand(0x3F);
+  WriteData(lut[153]);
+  WriteCommand(0x03);
+  WriteData(lut[154]);
+  WriteCommand(0x04);
+  WriteData(lut[155]);
+  WriteData(lut[156]);
+  WriteData(lut[157]);
+  WriteCommand(0x2C);
+  WriteData(lut[158]);
+  WriteCommand(0x37);  // vendor EPD_Part_Update_LUT display options (as InitFaster), F[6] = RAM ping-pong
+  WriteData(0x00);
+  WriteData(0x40);
+  WriteData(0x20);
+  WriteData(0x10);
+  WriteData(0x00);
+  WriteData(0x40);
+  WriteData(0x00);
+  WriteData(0x00);
+  WriteCommand(0x3C);
+  WriteData(0x80);
+}
+
+void DisplayEpdW21::DisplayTunedLut(uint8_t* image, RefreshClass cls) {
+  if (!tuned_lut_ready_) {
+    RebaseTunedLut(image);  // non-blocking full re-stage; the caller polls IsBusy()
+    return;
+  }
+  const int64_t start = esp_timer_get_time();
+  AcquireBus();
+  if (tuned_lut_pending_) {
+    UploadTunedLut();
+    tuned_lut_pending_ = false;
+    reuse_ok_          = false;
+  }
+  WriteRamFull(0x24, image);
+  // Never 0xFC here (it would reload the OTP LUT over the register LUT): 0xCC, or 0x0C right after a partial.
+  const uint8_t want = (cls == RefreshClass::kSettle) ? tuning_.settle_ctrl : tuning_.partial_ctrl;
+  const uint8_t ctrl = (want == 0x0C && reuse_ok_) ? 0x0C : 0xCC;
+  WriteCommand(0x22);
+  WriteData(ctrl);
+  WriteCommand(0x20);
+  NoteActivation(cls, start);
+  ReleaseBus();
+  reuse_ok_ = true;
 }
 
 bool DisplayEpdW21::InitFaster(const uint8_t* base, PartialLut lut) {
   // Stage the vendor custom-LUT partial path (vendor EPD_Part_Update_LUT's
   // register loads, hoisted out of the per-frame path). DisplayFast() sets a
   // conflicting 0x37/ping-pong state, so invalidate it here.
-  partial_ready_ = false;
+  partial_ready_   = false;
+  reuse_ok_        = false;
+  tuned_lut_ready_ = false;
 
   // Select which custom waveform array to upload.
   const uint8_t* lut_data = kPartialLut;  // kPlain (pure differential)

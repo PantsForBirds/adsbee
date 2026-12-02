@@ -405,6 +405,19 @@ static void TestSettle() {
         CHECK(ik > 0 && v[ik].kind == K::kPartial && v[ik].t <= 5000 + 300);
         CHECK((int)v.size() - 1 - ik == S);
     }
+    {  // t-0531 tuning hook: the settle-pass count can be changed at run time (0..12)
+        for (int n : {0, 2, 12}) {
+            RefreshPolicy p;
+            p.set_settle_passes(n);
+            auto v = RunLoop(p, 60000, [](uint32_t) { return 7u; }, no_keys);
+            CHECK((int)v.size() == 1 + n);
+        }
+        RefreshPolicy p;
+        p.set_settle_passes(99);
+        CHECK(p.settle_passes() == 12);
+        p.set_settle_passes(-3);
+        CHECK(p.settle_passes() == 0);
+    }
     {  // Decide() directly: within the cap an unchanged frame gives the settle passes, a changed one waits
         RefreshPolicy p;
         CHECK(p.Decide(1, 0, 0) == K::kFull);

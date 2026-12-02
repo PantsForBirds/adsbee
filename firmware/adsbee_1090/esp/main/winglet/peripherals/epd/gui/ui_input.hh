@@ -150,6 +150,9 @@ class RefreshPolicy {
         return true;
     }
     int settle_passes_left() const { return settle_left_; }
+    // EXPERIMENTAL (t-0531 tuning hook): settle passes per pushed frame, 0..12; default kSettlePasses.
+    void set_settle_passes(int n) { settle_passes_ = n < 0 ? 0 : (n > 12 ? 12 : n); }
+    int settle_passes() const { return settle_passes_; }
 
     RefreshKind Decide(uint32_t frame_hash, int screen, uint32_t now_ms, bool warning_up = false) {
         last_draw_ms_ = now_ms;
@@ -173,7 +176,7 @@ class RefreshPolicy {
         partials_since_full_ = (kind == RefreshKind::kFull) ? 0 : partials_since_full_ + 1;
         have_last_ = true;
         canvas_is_last_ = true;
-        settle_left_ = kSettlePasses;
+        settle_left_ = settle_passes_;
         last_hash_ = frame_hash;
         last_screen_ = screen;
         last_refresh_ms_ = now_ms;
@@ -190,6 +193,7 @@ class RefreshPolicy {
     uint32_t last_draw_ms_ = 0;
     int partials_since_full_ = 0;
     int settle_left_ = 0;
+    int settle_passes_ = kSettlePasses;
 };
 
 }  // namespace winglet_ui
