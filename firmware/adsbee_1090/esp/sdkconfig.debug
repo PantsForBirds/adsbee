@@ -12,3 +12,6 @@ CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
 CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=64
 CONFIG_ESP_COREDUMP_STACK_SIZE=0x400
+
+# t-0532: diagnosis build: a stalled main loop (any board) panics, so the panic record and the core dump name it.
+CONFIG_ESP_TASK_WDT_PANIC=y
