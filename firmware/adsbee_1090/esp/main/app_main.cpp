@@ -105,8 +105,10 @@ extern "C" void app_main(void) {
     esp32_mlat_sync.Init();  // Before the RP2040 starts sending sync pulses.
     adsbee_server.Init();
     Esp32SelfTest::Init();  // AT+ESP32_TEST (t-0532): its own task, so it also runs with a stuck main loop.
-    BoardIdentity::Detect();  // Part number from the RP2040, over the SPI link adsbee_server.Init() started.
-    if (BoardIdentity::IsWinglet()) Winglet::Start();  // ADSBee Winglet peripherals and UI (winglet/winglet.hh).
+    // Part number from the RP2040, over the SPI link adsbee_server.Init() started; retried until known.
+    BoardIdentity::DetectWithRetry();
+    bool winglet_started = BoardIdentity::IsWinglet();
+    if (winglet_started) Winglet::Start();  // ADSBee Winglet peripherals and UI (winglet/winglet.hh).
     HeapDiagnostics::Mark("init_done");
 
 #ifdef HARDWARE_UNIT_TESTS
@@ -118,12 +120,15 @@ extern "C" void app_main(void) {
 #endif
     uint32_t last_heap_diagnostics_timestamp_ms = 0;
     while (1) {
+        // ADSBee Winglet whose identity came from a retried Detect() (t-0532).
+        if (!winglet_started && BoardIdentity::IsWinglet()) {
+            Winglet::Start();
+            winglet_started = true;
+        }
         Esp32HealthMonitor::SetStage(ESP32Health::kStageServer);
         adsbee_server.Update();
         Esp32HealthMonitor::SetStage(ESP32Health::kStageMlat);
         esp32_mlat_sync.Update();  // Logs for the SPI task's sync pulse handler.
-        // A part code the RP2040 sent late (or not at boot): start the board's code now (t-0532).
-        if (BoardIdentity::Poll(get_time_since_boot_ms()) && BoardIdentity::IsWinglet()) Winglet::Start();
         if (BoardIdentity::IsWinglet()) Winglet::Update();  // sets its own stages
 
         // Yield to the idle task to avoid a watchdog trigger. Note: Delay must be >= 10ms since 100Hz tick is typical.

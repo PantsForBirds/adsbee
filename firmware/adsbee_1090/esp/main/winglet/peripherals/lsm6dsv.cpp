@@ -574,6 +574,7 @@ void Lsm6dsv::DecodeAndNormalizeQuaternion(const uint8_t raw[8]) {
   data_.quaternion       = (norm > 1e-6f) ? glm::normalize(glm::quat(w, x, y, z))
                                           : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
   data_.quaternion_valid = true;
+  data_.quaternion_count++;
 }
 
 float Lsm6dsv::AccelSensitivity() const {

@@ -487,6 +487,7 @@ class Lsm6dsv {
     float temperature_c = 0.0f;
     glm::quat quaternion{1.0f, 0.0f, 0.0f, 0.0f};  // identity (w, x, y, z)
     bool quaternion_valid = false;  // True after first INT2_EMB_FUNC_ENDOP
+    uint32_t quaternion_count = 0;  // quaternions read, for staleness checks
   };
 
   Lsm6dsv() : Lsm6dsv(Config{}) {}
@@ -586,6 +587,7 @@ class Lsm6dsv {
   float GetTemperatureC() const { return data_.temperature_c; }
   const glm::quat& GetQuaternion() const { return data_.quaternion; }
   bool  IsQuaternionValid() const { return data_.quaternion_valid; }
+  uint32_t GetQuaternionCount() const { return data_.quaternion_count; }
 
   // -------------------------------------------------------------------------
   // Sensor hub: the LSM6DSV's I2C master on SDx/SCx (Rev B routes the

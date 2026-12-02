@@ -91,21 +91,31 @@ idf_component_register(
         "winglet/peripherals/epd/gui/screens"
         "winglet/peripherals/fusion"
         "winglet/peripherals/terrain"
-    # EMBED_FILES keeps the web files at their exact length, which is what the server sends. EMBED_TXTFILES would append
-    # a NUL terminator that then reached the browser.
+    # EMBED_FILES keeps the file at its exact length, which is what the server sends. EMBED_TXTFILES would append a
+    # NUL terminator that then reached the browser.
     EMBED_FILES
-        "server/web/index.html"
-        "server/web/style.css"
-        "server/web/adsbee.js"
-        "server/web/settings.js"
-        "server/web/ota_updater.js"
-        "server/web/firmware_release.js"
-        "server/web/fisb.js"
-        "server/web/fisb_stations.js"
         "server/web/favicon.png"
     LDFRAGMENTS
         "winglet/linker.lf"  # ADSBee Winglet drivers' interrupt code in flash (see the file).
 )
+
+# The other web files are embedded gzipped and sent that way. index.html carries style.css and its scripts inline
+# (pack_web.py); the weather scripts stay separate because the page only loads them when weather is switched on.
+idf_build_get_property(python PYTHON)
+set(WEB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/server/web")
+file(GLOB WEB_INLINED CONFIGURE_DEPENDS "${WEB_DIR}/*.css" "${WEB_DIR}/*.js")
+foreach(name index.html fisb.js fisb_stations.js)
+    set(gz "${CMAKE_CURRENT_BINARY_DIR}/web/${name}.gz")
+    set(depends "${WEB_DIR}/${name}" "${WEB_DIR}/../pack_web.py")
+    if(name STREQUAL "index.html")
+        list(APPEND depends ${WEB_INLINED})
+    endif()
+    add_custom_command(OUTPUT "${gz}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/web"
+        COMMAND ${python} "${WEB_DIR}/../pack_web.py" "${WEB_DIR}/${name}" "${gz}"
+        DEPENDS ${depends} VERBATIM)
+    target_add_binary_data(${COMPONENT_LIB} "${gz}" BINARY DEPENDS "${gz}")
+endforeach()
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-packed-bitfield-compat)
 

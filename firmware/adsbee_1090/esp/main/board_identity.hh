@@ -14,20 +14,22 @@ class BoardIdentity {
     /**
      * Asks the RP2040 for the device identity (one SPI request, the one the auto-updater uses) and keeps only the part
      * number, revision and serial number; the OTA keys are wiped. Call once from app_main(), after adsbee_server.Init()
-     * (the SPI link) and before the main loop. Blocks up to AutoUpdateManager::kIdentityTimeoutMs. Without a valid
-     * answer the board stays unknown (IsWinglet() false) and Poll() retries.
+     * (the SPI link) and before the main loop. Without an answer the board is unknown and IsWinglet() stays false.
+     * @retval False if the RP2040 didn't answer (true for an answer without a valid part code: unprovisioned board).
      */
-    static void Detect();
-
+    static bool Detect();
     /**
-     * Main loop: while the board is unknown after Detect(), asks the RP2040 again without blocking (the request is sent,
-     * the answer is picked up on a later pass), up to kMaxRetries times with growing gaps (5 s, 10 s, 20 s, 40 s, 60 s,
-     * 60 s: ~3 min). Each failed try is counted (ESP32Health kSiteBoardIdentity). Returns true on the pass the board
-     * became known, so the caller can start board-specific code late (t-0532: a late or failed read at boot used to
-     * leave an ADSBee Winglet without its UI until the next reset).
+     * Detect(), and while the RP2040 doesn't answer, Detect() again every kRetryIntervalMs from a background task. A
+     * failed request blocks for up to 5 s, so the retries stay out of the main loop.
      */
-    static bool Poll(uint32_t now_ms);
-    static constexpr int kMaxRetries = 6;
+    static void DetectWithRetry();
+    static constexpr uint32_t kRetryIntervalMs = 5000;
+    // Sets the identity (Detect(); host tests).
+    static void Set(uint32_t part_number, char part_rev, uint64_t serial_number) {
+        part_number_ = part_number;
+        part_rev_ = part_rev;
+        serial_number_ = serial_number;
+    }
 
     // True if the RP2040 sent a valid part code.
     static bool IsKnown() { return part_number_ != 0; }
@@ -42,10 +44,7 @@ class BoardIdentity {
     static bool IsWinglet() { return part_number_ == SettingsManager::DeviceInfo::kPNADSBeeWinglet; }
 
    private:
-    // Keeps the part number, revision and serial from a part code; false if the code is invalid.
-    static bool Apply(const char* part_code);
-
-    static uint32_t part_number_;
-    static char part_rev_;
-    static uint64_t serial_number_;
+    static inline uint32_t part_number_ = 0;
+    static inline char part_rev_ = '\0';
+    static inline uint64_t serial_number_ = SettingsManager::DeviceInfo::kSerialNumberInvalid;
 };
