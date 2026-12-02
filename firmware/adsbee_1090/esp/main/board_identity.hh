@@ -17,6 +17,12 @@ class BoardIdentity {
      * (the SPI link) and before the main loop. Without an answer the board is unknown and IsWinglet() stays false.
      */
     static void Detect();
+    // Sets the identity (Detect(); host tests).
+    static void Set(uint32_t part_number, char part_rev, uint64_t serial_number) {
+        part_number_ = part_number;
+        part_rev_ = part_rev;
+        serial_number_ = serial_number;
+    }
 
     // True if the RP2040 sent a valid part code.
     static bool IsKnown() { return part_number_ != 0; }
@@ -31,7 +37,7 @@ class BoardIdentity {
     static bool IsWinglet() { return part_number_ == SettingsManager::DeviceInfo::kPNADSBeeWinglet; }
 
    private:
-    static uint32_t part_number_;
-    static char part_rev_;
-    static uint64_t serial_number_;
+    static inline uint32_t part_number_ = 0;
+    static inline char part_rev_ = '\0';
+    static inline uint64_t serial_number_ = SettingsManager::DeviceInfo::kSerialNumberInvalid;
 };

@@ -622,6 +622,12 @@ void SensorFusion::Update() {
   // ESP32 AHRS on the IMU FIFO samples (drained every call, also while the SFLP isn't valid yet).
   const bool ahrs_ok = config_.ahrs_enabled && UpdateAhrs(q_sflp_raw, now_us);
   ahrs_status_.active = ahrs_ok;
+  const uint32_t sflp_count = imu_.GetQuaternionCount();
+  if (sflp_count != sflp_count_) {
+    sflp_count_ = sflp_count;
+    sflp_sample_us_ = now_us;
+  }
+  fused_sample_us_ = ahrs_ok ? last_fifo_sample_us_ : sflp_sample_us_;
   ahrs_status_.update_us = static_cast<float>(esp_timer_get_time() - now_us);
 
   // Output validity. Without GNSS compensation a sustained turn is levelled by the accelerometer correction, and
