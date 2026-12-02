@@ -385,7 +385,8 @@ bool DisplayEpdW21::WaitBusy() {
   // After a timeout, don't wait again until Recover(): one stuck panel costs
   // one kBusyTimeoutMs, not one per remaining step of the sequence.
   if (needs_recovery_) return false;
-  // 1 ms polls (one I2C read each): a blocking wait returns within ~1 ms of BUSY falling (was 5 ms).
+  // 5 ms polls: each is an FXL6408 I2C read; faster polling only adds bus load (and I2C-timeout exposure, b9a3c8c0)
+  // to the blocking init/staging paths, which are rare. The refresh loop polls with IsBusy() instead.
   bool busy = false;
   const int64_t deadline_us = esp_timer_get_time() + static_cast<int64_t>(kBusyTimeoutMs) * 1000;
   while (Fxl6408::ReadPin(config_.busy_pin, &busy) && busy) {
@@ -396,7 +397,7 @@ bool DisplayEpdW21::WaitBusy() {
                (unsigned long)kBusyTimeoutMs);
       return false;
     }
-    vTaskDelay(pdMS_TO_TICKS(1));
+    vTaskDelay(pdMS_TO_TICKS(5));
   }
   NoteIdle(esp_timer_get_time());
   return true;
