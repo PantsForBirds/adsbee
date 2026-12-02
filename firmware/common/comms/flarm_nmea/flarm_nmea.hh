@@ -5,6 +5,7 @@
 #include "adsb_types.hh"
 #include "aircraft_dictionary.hh"
 #include "geo_utils.hh"
+#include "gnss/gnss_fix.hh"
 #include "settings.hh"
 
 /**
@@ -19,7 +20,7 @@
  * and Remote ID geometric altitudes are heights above the WGS-84 ellipsoid (HAE); a GNSS receiver's altitude is above
  * mean sea level, which differs from HAE by the local geoid height (up to about 100 m). A GNSS ownship therefore has a
  * geometric altitude only when the receiver reports its geoid separation (HAE = MSL + separation, as the GDL90 Ownship
- * Geometric Altitude message, GDL90Reporter::GNSSHeightAboveEllipsoidFt()); without one it is not compared with them. Baro and geometric altitudes differ by the weather and temperature, so they are compared only through a
+ * Geometric Altitude message, GNSSFix::HeightAboveEllipsoidFt()); without one it is not compared with them. Baro and geometric altitudes differ by the weather and temperature, so they are compared only through a
  * measured difference: ADS-B airborne velocity messages carry each aircraft's GNSS minus baro difference, from which
  * the dictionary derives its geometric altitude. A target with no altitude in ownship's references gets no PFLAA
  * (FTD-012 defines no "unknown" RelativeVertical, and XCSoar drops a PFLAA without one); it is still counted in PFLAU.
@@ -117,13 +118,11 @@ class FLARMNMEAReporter {
      * Ownship from the receiver position. A GNSS fix gives the mean sea level altitude (GPGGA) and, with the receiver's
      * geoid separation, a geometric altitude (MSL + separation) to compare traffic with; without one, none. For the tracked aircraft with the configured ICAO address, RxPosition carries altitudes
      * without validity flags: they are left invalid, and OwnshipAltitudesFromAircraft() sets them from the aircraft.
-     * @param[in] geoid_separation_valid Whether the GNSS receiver reported a geoid separation (GNSS source only).
-     * @param[in] geoid_separation_cm Geoid height above the WGS-84 ellipsoid, in centimeters.
+     * @param[in] gnss The GNSS fix, for its geoid separation (GNSS source only).
      * @retval False if the position isn't this aircraft's own (GDL90Reporter::IsValidOwnshipSource) or unavailable.
      */
     static bool OwnshipFromRxPosition(Ownship& own, const SettingsManager::RxPosition& rx_position,
-                                      bool rx_position_available, bool geoid_separation_valid = false,
-                                      int32_t geoid_separation_cm = 0);
+                                      bool rx_position_available, const GNSSFix& gnss = GNSSFix());
 
     // Baro and geometric altitudes of the tracked aircraft that is ownship, as valid as the aircraft has them.
     static void OwnshipAltitudesFromAircraft(Ownship& own, const ModeSAircraft& aircraft);

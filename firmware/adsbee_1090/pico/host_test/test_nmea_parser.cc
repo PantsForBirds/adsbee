@@ -18,6 +18,17 @@ NMEAParser::SentenceType FeedSentence(NMEAParser& parser, const char* sentence) 
     return result;
 }
 
+// Feed a sentence body (between '$' and '*') with its checksum appended.
+NMEAParser::SentenceType FeedBody(NMEAParser& parser, const char* body) {
+    uint8_t checksum = 0;
+    for (const char* p = body; *p != '\0'; p++) checksum ^= static_cast<uint8_t>(*p);
+    char sentence[NMEAParser::kLineBufMaxLen + 8];
+    snprintf(sentence, sizeof(sentence), "$%s*%02X\r\n", body, checksum);
+    return FeedSentence(parser, sentence);
+}
+
+constexpr uint32_t UTCMs(uint32_t h, uint32_t m, uint32_t s) { return ((h * 60 + m) * 60 + s) * 1000; }
+
 }  // namespace
 
 TEST(NMEAParser, ParsesGPGGA) {
@@ -274,4 +285,98 @@ TEST(NMEAParser, StillReportsRealChecksumFailure) {
     auto type = FeedSentence(
         parser, "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6B\r\n");
     EXPECT_EQ(type, NMEAParser::kSentenceChecksumFail);
+}
+
+TEST(NMEAParser, UTCTimestampWithoutFix) {
+    // Receivers send the time before the first fix. Its timestamp must be the sentence's, not the last fix's, so the
+    // time read from it can be carried forward.
+    NMEAParser parser;
+    parser.SetTimestampMs(5000);
+    FeedSentence(parser, "$GPGGA,123519,,,,,0,00,,,M,,M,,*6B\r\n");
+    const NMEAParser::GNSSFix& fix = parser.fix();
+    EXPECT_FALSE(fix.valid);
+    EXPECT_TRUE(fix.utc_time_valid);
+    EXPECT_EQ(fix.utc_timestamp_ms, 5000u);
+    EXPECT_EQ(fix.last_update_timestamp_ms, 0u);
+
+    parser.SetTimestampMs(6000);
+    FeedSentence(parser, "$GPGGA,123520,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*4D\r\n");
+    EXPECT_TRUE(fix.valid);
+    EXPECT_EQ(fix.utc_timestamp_ms, 6000u);
+    EXPECT_EQ(fix.last_update_timestamp_ms, 6000u);
+}
+
+TEST(NMEAParser, SnapshotCarriesUTCFromItsOwnSentence) {
+    // Bug B1: UTC was carried forward from the last position fix, so before the first fix (or after losing it) it ran
+    // ahead by the time since boot (or since the fix).
+    NMEAParser parser;
+    parser.SetTimestampMs(600000);  // 10 min after boot, no fix yet.
+    ASSERT_EQ(FeedBody(parser, "GPGGA,120000,,,,,0,00,,,M,,M,,"), NMEAParser::kSentenceGGA);
+    GNSSFix fix = parser.Snapshot(600000);
+    EXPECT_FALSE(fix.position_valid);
+    ASSERT_TRUE(fix.utc_valid);
+    EXPECT_EQ(fix.utc_ms_of_day, UTCMs(12, 0, 0));
+    EXPECT_EQ(parser.Snapshot(602500).utc_ms_of_day, UTCMs(12, 0, 2) + 500);
+
+    parser.SetTimestampMs(610000);
+    FeedBody(parser, "GPGGA,120010,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,");
+    fix = parser.Snapshot(610000);
+    EXPECT_TRUE(fix.position_valid);
+    EXPECT_EQ(fix.utc_ms_of_day, UTCMs(12, 0, 10));
+
+    // Fix lost for 5 minutes; the receiver keeps sending the time.
+    parser.SetTimestampMs(910000);
+    FeedBody(parser, "GPGGA,120510,,,,,0,00,,,M,,M,,");
+    fix = parser.Snapshot(910000);
+    EXPECT_FALSE(fix.position_valid);
+    ASSERT_TRUE(fix.utc_valid);
+    EXPECT_EQ(fix.utc_ms_of_day, UTCMs(12, 5, 10));
+
+    // Carried across midnight.
+    parser.SetTimestampMs(1000000);
+    FeedBody(parser, "GPGGA,235959,,,,,0,00,,,M,,M,,");
+    EXPECT_EQ(parser.Snapshot(1001500).utc_ms_of_day, 500u);
+}
+
+TEST(NMEAParser, SnapshotValuesGoStaleTogether) {
+    // Bug B2: the geoid separation, HDOP and UTC stayed valid forever after the receiver went quiet.
+    NMEAParser parser;
+    parser.SetTimestampMs(1000);
+    FeedBody(parser, "GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,");
+    FeedBody(parser, "GNGST,123519.00,7.2,4.1,2.9,79.4,3.1,2.4,5.0");
+
+    GNSSFix fix = parser.Snapshot(1000);
+    EXPECT_FALSE(fix.enabled);  // Set by GNSSReceiver.
+    EXPECT_TRUE(fix.position_valid);
+    EXPECT_NEAR(AWBToDeg(fix.latitude_awb), 48.1173f, 0.001f);
+    EXPECT_NEAR(fix.altitude_msl_ft, 1789, 1);  // 545.4 m.
+    EXPECT_EQ(fix.num_satellites, 8);
+    EXPECT_TRUE(fix.hdop_valid);
+    EXPECT_EQ(fix.hdop_hundredths, 90);
+    EXPECT_TRUE(fix.geoid_separation_valid);
+    EXPECT_EQ(fix.geoid_separation_cm, 4690);
+    EXPECT_TRUE(fix.altitude_std_dev_valid);
+    EXPECT_EQ(fix.altitude_std_dev_cm, 500);
+    EXPECT_TRUE(fix.utc_valid);
+
+    const uint32_t kLastFreshMs = 1000 + GNSSFix::kStaleTimeoutMs - 1;
+    fix = parser.Snapshot(kLastFreshMs);
+    EXPECT_TRUE(fix.position_valid && fix.hdop_valid && fix.geoid_separation_valid && fix.altitude_std_dev_valid &&
+                fix.utc_valid);
+    fix = parser.Snapshot(kLastFreshMs + 1);
+    EXPECT_FALSE(fix.position_valid);
+    EXPECT_FALSE(fix.hdop_valid);
+    EXPECT_FALSE(fix.geoid_separation_valid);
+    EXPECT_FALSE(fix.altitude_std_dev_valid);
+    EXPECT_FALSE(fix.utc_valid);
+    EXPECT_EQ(fix.utc_ms_of_day, 0u);
+    EXPECT_EQ(fix.geoid_separation_cm, 4690);  // Values stay; only the flags say they are stale.
+
+    // A newer position without GST: the altitude error goes stale on its own.
+    parser.SetTimestampMs(4000);
+    FeedBody(parser, "GPGGA,123522,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,");
+    fix = parser.Snapshot(7000);
+    EXPECT_TRUE(fix.position_valid);
+    EXPECT_TRUE(fix.geoid_separation_valid);
+    EXPECT_FALSE(fix.altitude_std_dev_valid);
 }
