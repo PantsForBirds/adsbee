@@ -6,6 +6,7 @@
 #include <cstring>
 
 #ifdef ESP_PLATFORM
+#include "esp32_health_monitor.hh"
 #include "esp_log.h"
 #include "nvs.h"
 #include "object_dictionary.hh"
@@ -118,7 +119,13 @@ void Rp2040WifiAp::Set(bool on) {
     // the same path as the web console (NetworkConsoleMessageReceivedCallback): characters into the console queue
     char cmd[48];
     const int n = snprintf(cmd, sizeof cmd, "AT+WIFI_AP=%d\r\nAT+SETTINGS=SAVE\r\n", on ? 1 : 0);
-    xSemaphoreTake(object_dictionary.network_console_rx_queue_mutex, portMAX_DELAY);
+    // Bounded (t-0532): the SPI task holds this mutex only to copy a few bytes; if it is stuck, drop the request
+    // (counted) instead of freezing the UI.
+    if (xSemaphoreTake(object_dictionary.network_console_rx_queue_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        Esp32HealthMonitor::NoteTimeout(ESP32Health::kSiteConsoleMutex);
+        ESP_LOGW(kTag, "console queue busy: Wi-Fi %s not sent", on ? "on" : "off");
+        return;
+    }
     if (object_dictionary.network_console_rx_queue.MaxNumElements() -
             object_dictionary.network_console_rx_queue.Length() < (uint16_t)n) {
         ESP_LOGW(kTag, "console queue full: Wi-Fi %s not sent", on ? "on" : "off");
