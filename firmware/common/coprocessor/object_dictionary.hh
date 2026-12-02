@@ -12,6 +12,7 @@
 
 #include "composite_array.hh"
 #include "data_structures.hh"
+#include "esp32_health.hh"
 #include "gnss_diag.hh"
 #include "hal.hh"
 #include "macros.hh"
@@ -81,6 +82,7 @@ class ObjectDictionary {
         kAddrSyncPulse = 0x16,          // SyncPulse, RP2040 to CC1312 after each sync pulse.
         kAddrWingletTest = 0x17,  // WingletTestRequest: ADSBee Winglet self-test command for the ESP32 (AT+WINGLET_TEST).
         kAddrGnssDiag = 0x18,     // GnssDiag, RP2040 to ESP32 on request (ADSBee Winglet GNSS diagnostics).
+        kAddrESP32Health = 0x19,  // ESP32Health::Health: main loop, stack, heap, timeouts (AT+DEVICE_INFO?).
         kNumAddrs
     };
 
@@ -279,6 +281,7 @@ class ObjectDictionary {
         uint8_t reset_reason;                    // esp_reset_reason_t cast to uint8_t
         char reset_reason_str[kResetReasonStrMaxLen + 1];
         bool core_dump_to_flash_enabled;         // True if built with CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
+        ESP32Health::PanicRecord panic;          // The last panic (t-0532), valid = 0 if none was recorded.
     };
 
     static constexpr uint16_t kIP6AddrStrLen = 45;  // Longest IPv6 text form (does not include null terminator).

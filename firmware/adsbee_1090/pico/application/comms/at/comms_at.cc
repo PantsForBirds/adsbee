@@ -498,6 +498,40 @@ CPP_AT_CALLBACK(CommsManager::ATBootloader) {
     }
 }
 
+// ESP32 health (t-0532): main loop, main task stack, internal heap low-water marks and bounded waits that timed out.
+// Read on demand; a firmware without it just prints that it is unavailable.
+static void PrintESP32Health() {
+    using namespace ESP32Health;
+    Health h;
+    if (!esp32.Read(ObjectDictionary::Address::kAddrESP32Health, h, sizeof(h))) {
+        CPP_AT_PRINTF("ESP32 Health: unavailable\r\n");
+        return;
+    }
+    CPP_AT_PRINTF("ESP32 Uptime: %lu s (ESP32 boot %u)\r\n", (unsigned long)(h.uptime_ms / 1000), h.boot_count);
+    CPP_AT_PRINTF("ESP32 Main Loop: last pass %lu ms ago, now in %s; longest pass %lu ms (in %s)\r\n",
+                  (unsigned long)h.main_loop_age_ms, StageName(h.main_loop_stage), (unsigned long)h.main_loop_max_ms,
+                  StageName(h.main_loop_max_stage));
+    CPP_AT_PRINTF("ESP32 Main Stack: %u of %u B never used\r\n", h.main_stack_free_min, h.main_stack_size);
+    CPP_AT_PRINTF("ESP32 Internal Heap: %lu B free, %lu B lowest free, %lu B largest block\r\n",
+                  (unsigned long)h.heap_internal_free, (unsigned long)h.heap_internal_min_free,
+                  (unsigned long)h.heap_internal_largest);
+    CPP_AT_PRINTF("ESP32 Timeouts:");
+    bool any = false;
+    for (int i = 1; i < kNumSites; i++) {
+        if (h.timeouts[i] == 0) continue;
+        CPP_AT_PRINTF(" %s %u", SiteName(i), h.timeouts[i]);
+        any = true;
+    }
+    if (any) {
+        CPP_AT_PRINTF(" (last %s at %lu s", SiteName(h.last_timeout_site), (unsigned long)(h.last_timeout_uptime_ms / 1000));
+        if (h.timeouts[kSiteTaskWdt]) CPP_AT_PRINTF("; main loop stalled in %s", StageName(h.stall_stage));
+        CPP_AT_PRINTF(")");
+    } else {
+        CPP_AT_PRINTF(" none");
+    }
+    CPP_AT_PRINTF("\r\n");
+}
+
 CPP_AT_CALLBACK(CommsManager::ATDeviceInfoCallback) {
     switch (op) {
         case '?': {
@@ -608,6 +642,7 @@ CPP_AT_CALLBACK(CommsManager::ATDeviceInfoCallback) {
                 CPP_AT_PRINTF("ESP32 Heap: %lu KB free, %lu KB largest block\r\n",
                               (unsigned long)(esp32_ll.heap_free_bytes / 1024),
                               (unsigned long)(esp32_ll.heap_largest_free_block_bytes / 1024));
+                PrintESP32Health();
             } else {
                 CPP_AT_PRINTF("ESP32 Disabled\r\n");
             }
@@ -732,6 +767,30 @@ CPP_AT_CALLBACK(CommsManager::ATESP32RebootInfoCallback) {
                 CPP_AT_ERROR("Failed to read ESP32 reboot info.");
             }
             CPP_AT_PRINTF("ESP32 Reset Reason: %d (%s)\r\n", reboot_info.reset_reason, reboot_info.reset_reason_str);
+            {
+                using namespace ESP32Health;
+                const PanicRecord& p = reboot_info.panic;
+                if (!p.valid) {
+                    CPP_AT_PRINTF("ESP32 Panic Record: none\r\n");
+                } else {
+                    CPP_AT_PRINTF("ESP32 Panic Record: %s, panic %u, in ESP32 boot %u after %lu s\r\n",
+                                  p.this_boot ? "caused this boot" : "an earlier boot", p.count, p.boot_count,
+                                  (unsigned long)(p.uptime_ms / 1000));
+                    CPP_AT_PRINTF("ESP32 Panic: %s on core %u in task '%.16s', PC 0x%08lx, cause %lu, vaddr 0x%08lx\r\n",
+                                  ExceptionName(p.exception), p.core, p.task, (unsigned long)p.pc,
+                                  (unsigned long)p.exc_cause, (unsigned long)p.exc_vaddr);
+                    CPP_AT_PRINTF("ESP32 Panic Reason: %.96s\r\n", p.reason);
+                    CPP_AT_PRINTF("ESP32 Panic Main Loop: in %s, last pass %lu ms before; main stack %u B never used; "
+                                  "last timeout %s\r\n",
+                                  StageName(p.stage), (unsigned long)p.main_loop_age_ms, p.main_stack_free_min,
+                                  SiteName(p.last_timeout_site));
+                    CPP_AT_PRINTF("ESP32 Panic Backtrace:");
+                    for (int i = 0; i < p.bt_depth && i < PanicRecord::kMaxBacktrace; i++) {
+                        CPP_AT_PRINTF(" 0x%08lx", (unsigned long)p.bt[i]);
+                    }
+                    CPP_AT_PRINTF("\r\n");
+                }
+            }
             CPP_AT_PRINTF("ESP32 Core Dump To Flash: %s\r\n",
                           reboot_info.core_dump_to_flash_enabled ? "enabled" : "disabled");
             if (reboot_info.core_dump_to_flash_enabled) {

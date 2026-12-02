@@ -109,6 +109,10 @@ idf_component_register(
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-packed-bitfield-compat)
 
+# ESP32 health monitor (esp32_health_monitor.cpp): its panic handler wrapper keeps a panic record in RTC memory for the
+# RP2040 to read after the reset (the console is USB-Serial-JTAG, unread in the field).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+
 # ADSBee Winglet UI: no fused multiply-add, so the device rounds exactly like the host parity harness
 # (winglet/peripherals/epd/gui/tools/parity), which compares every pixel with the simulator.
 file(GLOB WINGLET_UI_SRCS "winglet/peripherals/epd/gui/ui_*.cpp" "winglet/peripherals/epd/gui/screens/scr_*.cpp")

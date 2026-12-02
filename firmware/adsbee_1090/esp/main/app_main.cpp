@@ -28,6 +28,7 @@
 #include "hardware_unit_tests.hh"
 #include "heap_diagnostics.hh"
 #include "pico.hh"
+#include "esp32_health_monitor.hh"
 #include "settings.hh"
 #include "spi_coprocessor.hh"
 #include "task_priorities.hh"
@@ -83,6 +84,7 @@ void device_status_update_task(void* pvParameters) {
 
 // Main application
 extern "C" void app_main(void) {
+    Esp32HealthMonitor::Init();  // First: main task handle, task watchdog subscription (t-0532).
     heap_caps_register_failed_alloc_callback(heap_caps_alloc_failed_hook);
     HeapDiagnostics::Mark("app_main");
 
@@ -101,6 +103,7 @@ extern "C" void app_main(void) {
                 kDeviceStatusUpdateTaskPriority, NULL);
     esp32_mlat_sync.Init();  // Before the RP2040 starts sending sync pulses.
     adsbee_server.Init();
+    Esp32HealthMonitor::OnNvsReady();  // NVS is up (CommsManager::Init): boot count, last panic record.
     BoardIdentity::Detect();  // Part number from the RP2040, over the SPI link adsbee_server.Init() started.
     if (BoardIdentity::IsWinglet()) Winglet::Start();  // ADSBee Winglet peripherals and UI (winglet/winglet.hh).
     HeapDiagnostics::Mark("init_done");
@@ -114,12 +117,16 @@ extern "C" void app_main(void) {
 #endif
     uint32_t last_heap_diagnostics_timestamp_ms = 0;
     while (1) {
+        Esp32HealthMonitor::SetStage(ESP32Health::kStageServer);
         adsbee_server.Update();
+        Esp32HealthMonitor::SetStage(ESP32Health::kStageMlat);
         esp32_mlat_sync.Update();  // Logs for the SPI task's sync pulse handler.
-        if (BoardIdentity::IsWinglet()) Winglet::Update();
+        if (BoardIdentity::IsWinglet()) Winglet::Update();  // sets its own stages
 
         // Yield to the idle task to avoid a watchdog trigger. Note: Delay must be >= 10ms since 100Hz tick is typical.
+        Esp32HealthMonitor::SetStage(ESP32Health::kStageDelay);
         vTaskDelay(1);  // Delay 1 tick (10ms).
+        Esp32HealthMonitor::PassDone();
 
         if (get_time_since_boot_ms() - last_heap_diagnostics_timestamp_ms > kHeapDiagnosticsReportIntervalMs) {
             HeapDiagnostics::Report();  // No-op unless built with HEAP_DIAGNOSTICS.

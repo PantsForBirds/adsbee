@@ -7,6 +7,7 @@
 #include "cpu_utils.hh"
 #include "device_info.hh"
 #include "esp32_firmware_check.hh"
+#include "esp32_health_monitor.hh"
 #include "esp_app_desc.h"
 #include "esp32_mlat_sync.hh"
 #include "esp_system.h"
@@ -403,8 +404,23 @@ bool ObjectDictionary::GetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             memcpy(buf, esp_app_get_description()->app_elf_sha256 + offset, buf_len);
             break;
         }
+        case kAddrESP32Health: {
+            if (!CheckObjectBounds("ObjectDictionary::GetBytes", "ESP32 health", offset, buf_len,
+                                   sizeof(ESP32Health::Health))) {
+                return false;
+            }
+            ESP32Health::Health health;
+            Esp32HealthMonitor::GetHealth(health);
+            memcpy(buf, reinterpret_cast<uint8_t*>(&health) + offset, buf_len);
+            break;
+        }
         case kAddrESP32RebootInfo: {
+            if (!CheckObjectBounds("ObjectDictionary::GetBytes", "ESP32 reboot info", offset, buf_len,
+                                   sizeof(ESP32RebootInfo))) {
+                return false;
+            }
             ESP32RebootInfo reboot_info = {};
+            Esp32HealthMonitor::GetPanicRecord(reboot_info.panic);
             esp_reset_reason_t reason = esp_reset_reason();
             reboot_info.reset_reason = static_cast<uint8_t>(reason);
             const char* reason_str;

@@ -4,6 +4,7 @@
 
 #include "adsbee_server.hh"
 #include "comms.hh"
+#include "esp32_health_monitor.hh"  // main-loop stages (t-0532)
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -163,6 +164,7 @@ void WingletApp::Update() {
     Devices& d = *d_;
     const WingletBoardConfig& board = d.board;
 
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWLight);
     d.ltr.Update();
     const float ambient = d.ltr.GetAmbientLevel();
     if (!d.self_test.FrontLightOverrideActive()) {
@@ -176,8 +178,10 @@ void WingletApp::Update() {
     }
 
     // Front-panel buttons (Expander B, active-low), read once per loop for the self-test and the screen navigation.
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWButtons);
     uint8_t button_bits = 0xFF;  // default: none pressed (active-low)
     d.gpio_b.ReadInputs(&button_bits);
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWSelfTest);
 
     ObjectDictionary::WingletTestRequest test_request;
     if (object_dictionary.winglet_test_request_queue != nullptr &&
@@ -186,6 +190,7 @@ void WingletApp::Update() {
     }
     d.self_test.Update(button_bits);
 
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWEnv);
     if (board.has_co_sensor) {
         d.co.Update();  // CO driver + serial log kept (Rev A); no CO in the UI or the LEDs.
     }
@@ -194,23 +199,29 @@ void WingletApp::Update() {
     }
     d.spl.Update();
     // GNSS ground speed and track for the AHRS turn (centripetal) compensation and the 0x4C heading.
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWFusion);
     const ObjectDictionary::RP2040DeviceStatus& rp2040 = object_dictionary.composite_device_status.rp2040;
     d.fusion.SetGnss(rp2040.gnss_fix_valid, static_cast<float>(rp2040.gnss_speed_kts) * kKnotsToMetersPerSecond,
                      rp2040.gnss_heading_deg);
     d.fusion.Update();  // drives mmc.Update() internally, then fuses IMU + mag
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWPower);
     d.mp.Update();
     d.bq.Update();
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWSd);
     d.sd.Update();  // hot-plug: mounts on insertion, unmounts on removal
 
     // Front-panel keys -> UI: the press edge only silences a sounding Warning, a short press fires on release, a long
     // press once at 800 ms (no short after it). Key-driven redraws skip the refresh cap.
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWKeys);
     d.nav_keys.Update(button_bits, (uint32_t)(esp_timer_get_time() / 1000));
     if (d.screens.HandleKeys(d.nav_keys)) d.epd_refresh.NoteInput();
 
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWBuzzer);
     d.buzzer.Update();  // advances the non-blocking frequency sweep (AT+WINGLET_TEST=SIREN)
 
     // Terrain: load the map tiles around the ownship (cheap no-op unless it or the range changed; at most one tile per
     // call, off the render path).
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWTerrain);
     d.terrain.Update(rp2040.rx_position_available, AWBToDeg(rp2040.rx_position.latitude_awb),
                      AWBToDeg(rp2040.rx_position.longitude_awb), (float)d.screens.range_nm());
 
@@ -226,7 +237,9 @@ void WingletApp::Update() {
         LogSensorReadout(current_sps_, d);
     }
 
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWGnssDiag);
     UpdateGnssDiag(now);
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWUi);
 
     // UI model: rebuilt from the live sources every 200 ms (alerts, LEDs); a new Warning pushes a frame at once. The UI
     // never drives the buzzer.
@@ -253,6 +266,7 @@ void WingletApp::Update() {
 
     // Status LEDs: port LEDs from the same derived rows as the status words; the four key backlights green / orange /
     // red flashing (500 ms phase).
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWLeds);
     {
         const winglet_ui::LedState L = d.screens.Leds(((now_ms / 500) % 2) == 0);
         WingletLeds::Shade ports[5], keys[4];
@@ -267,11 +281,14 @@ void WingletApp::Update() {
     // (DisplayFastRebase()) on the first frame, on a screen change and every kPartialsPerFull partials (never while a
     // Warning is up). After every pushed frame the unchanged canvas is re-pushed kSettlePasses times back to back
     // (settle passes: each partial refresh of the same image shrinks the ghosting), then a static screen goes quiet.
+    Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
     if (d.epd_ok && d.screens.IsInitialized() && !d.epd.IsBusy()) {
         if (!d.epd_refresh.WantsFrame(d.screens.current_screen(), now_ms)) {
             if (d.epd_refresh.TakeSettlePass()) d.epd.DisplayFast();  // settle pass: same framebuffer, non-blocking
         } else {
+            Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdDraw);
             d.screens.Draw(d.epd.canvas());
+            Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
             switch (d.epd_refresh.Decide(
                 winglet_ui::RefreshPolicy::HashFrame(d.epd.canvas().data(), d.epd.canvas().byte_size()),
                 d.screens.current_screen(), now_ms, d.screens.warning_up())) {
