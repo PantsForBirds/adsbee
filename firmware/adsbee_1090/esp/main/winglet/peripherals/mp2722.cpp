@@ -179,11 +179,11 @@ bool Mp2722::KickWatchdog() {
 
 esp_err_t Mp2722::WriteReg(uint8_t reg, uint8_t value) {
   uint8_t buf[2] = {reg, value};
-  return WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
+  return WingletI2c::Transmit(i2c_handle_, buf, sizeof(buf));
 }
 
 esp_err_t Mp2722::ReadReg(uint8_t reg, uint8_t* value) {
-  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &reg, 1, value, 1, WingletI2c::kXferTimeoutMs));
+  return WingletI2c::TransmitReceive(i2c_handle_, &reg, 1, value, 1);
 }
 
 esp_err_t Mp2722::ModifyReg(uint8_t reg, uint8_t mask, uint8_t value) {

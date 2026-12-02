@@ -249,13 +249,13 @@ esp_err_t Bq27427::WriteSubCmd(uint16_t subcmd) {
     static_cast<uint8_t>(subcmd & 0xFF),
     static_cast<uint8_t>(subcmd >> 8),
   };
-  return WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
+  return WingletI2c::Transmit(i2c_handle_, buf, sizeof(buf));
 }
 
 esp_err_t Bq27427::ReadWord(uint8_t cmd, uint16_t* out) {
   uint8_t buf[2] = {};
-  esp_err_t ret = WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &cmd, 1,
-                                               buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
+  esp_err_t ret = WingletI2c::TransmitReceive(i2c_handle_, &cmd, 1,
+                                               buf, sizeof(buf));
   if (ret != ESP_OK) return ret;
   *out = static_cast<uint16_t>(buf[0]) | (static_cast<uint16_t>(buf[1]) << 8);
   return ESP_OK;
@@ -272,11 +272,11 @@ esp_err_t Bq27427::ReadWordSigned(uint8_t cmd, int16_t* out) {
 
 esp_err_t Bq27427::WriteByte(uint8_t cmd, uint8_t value) {
   uint8_t buf[2] = {cmd, value};
-  return WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
+  return WingletI2c::Transmit(i2c_handle_, buf, sizeof(buf));
 }
 
 esp_err_t Bq27427::ReadByte(uint8_t cmd, uint8_t* out) {
-  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &cmd, 1, out, 1, WingletI2c::kXferTimeoutMs));
+  return WingletI2c::TransmitReceive(i2c_handle_, &cmd, 1, out, 1);
 }
 
 esp_err_t Bq27427::WaitFlag(uint16_t mask, bool set, uint32_t timeout_ms) {

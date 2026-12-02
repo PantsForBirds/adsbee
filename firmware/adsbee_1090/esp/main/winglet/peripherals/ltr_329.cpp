@@ -317,15 +317,15 @@ float Ltr329::ComputeLux(uint16_t ch0, uint16_t ch1) {
 
 esp_err_t Ltr329::WriteRegister(Register reg, uint8_t value) {
   uint8_t buf[2] = {static_cast<uint8_t>(reg), value};
-  return WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
+  return WingletI2c::Transmit(i2c_handle_, buf, sizeof(buf));
 }
 
 esp_err_t Ltr329::ReadRegister(Register reg, uint8_t* value) {
   uint8_t reg_addr = static_cast<uint8_t>(reg);
-  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &reg_addr, 1, value, 1, WingletI2c::kXferTimeoutMs));
+  return WingletI2c::TransmitReceive(i2c_handle_, &reg_addr, 1, value, 1);
 }
 
 esp_err_t Ltr329::ReadRegisters(Register start_reg, uint8_t* buf, size_t len) {
   uint8_t reg_addr = static_cast<uint8_t>(start_reg);
-  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &reg_addr, 1, buf, len, WingletI2c::kXferTimeoutMs));
+  return WingletI2c::TransmitReceive(i2c_handle_, &reg_addr, 1, buf, len);
 }

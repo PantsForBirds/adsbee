@@ -377,7 +377,7 @@ bool Fxl6408::ReadPin(fxl6408_pin_t pin, bool* level) {
 
 esp_err_t Fxl6408::WriteReg(uint8_t reg, uint8_t value) {
   uint8_t buf[2] = {reg, value};
-  esp_err_t ret = WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
+  esp_err_t ret = WingletI2c::Transmit(i2c_handle_, buf, sizeof(buf));
   if (ret != ESP_OK) {
     ESP_LOGE(kTag, "WriteReg 0x%02X failed: %s", reg, esp_err_to_name(ret));
   }
@@ -385,7 +385,7 @@ esp_err_t Fxl6408::WriteReg(uint8_t reg, uint8_t value) {
 }
 
 esp_err_t Fxl6408::ReadReg(uint8_t reg, uint8_t* value) {
-  esp_err_t ret = WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &reg, 1, value, 1, WingletI2c::kXferTimeoutMs));
+  esp_err_t ret = WingletI2c::TransmitReceive(i2c_handle_, &reg, 1, value, 1);
   if (ret != ESP_OK) {
     ESP_LOGE(kTag, "ReadReg 0x%02X failed: %s", reg, esp_err_to_name(ret));
   }

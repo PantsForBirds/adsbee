@@ -322,7 +322,7 @@ esp_err_t Mmc5603::WriteReg(uint8_t reg, uint8_t value) {
     return config_.sensor_hub->ShubWriteRegister(kI2cAddress, reg, value) ? ESP_OK : ESP_FAIL;
   }
   uint8_t buf[2] = {reg, value};
-  return WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
+  return WingletI2c::Transmit(i2c_handle_, buf, sizeof(buf));
 }
 
 esp_err_t Mmc5603::ReadRegs(uint8_t start_reg, uint8_t* buf, size_t len) {
@@ -341,7 +341,7 @@ esp_err_t Mmc5603::ReadRegs(uint8_t start_reg, uint8_t* buf, size_t len) {
     }
     return ESP_OK;
   }
-  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &start_reg, 1, buf, len, WingletI2c::kXferTimeoutMs));
+  return WingletI2c::TransmitReceive(i2c_handle_, &start_reg, 1, buf, len);
 }
 
 esp_err_t Mmc5603::PerformSet() {

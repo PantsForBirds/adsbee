@@ -123,7 +123,7 @@ bool Aht20::Deinit() {
 
 bool Aht20::SoftReset() {
   uint8_t cmd = kCmdSoftReset;
-  esp_err_t ret = WingletI2c::Check(i2c_master_transmit(i2c_handle_, &cmd, 1, WingletI2c::kXferTimeoutMs));
+  esp_err_t ret = WingletI2c::Transmit(i2c_handle_, &cmd, 1);
   if (ret != ESP_OK) {
     ESP_LOGE(kTag, "Soft reset command failed: %s", esp_err_to_name(ret));
     return false;
@@ -135,7 +135,7 @@ bool Aht20::SoftReset() {
 
 bool Aht20::TriggerMeasurement() {
   uint8_t cmd[3] = {kCmdTriggerMeasure, kMeasureParam1, kMeasureParam2};
-  esp_err_t ret = WingletI2c::Check(i2c_master_transmit(i2c_handle_, cmd, sizeof(cmd), WingletI2c::kXferTimeoutMs));
+  esp_err_t ret = WingletI2c::Transmit(i2c_handle_, cmd, sizeof(cmd));
   if (ret != ESP_OK) {
     ESP_LOGE(kTag, "Trigger measurement failed: %s", esp_err_to_name(ret));
     return false;
@@ -154,7 +154,7 @@ bool Aht20::IsBusy(bool* busy) {
 bool Aht20::ReadMeasurement() {
   // Read 6 bytes: 1 status byte + 5 data bytes.
   uint8_t buf[6] = {};
-  esp_err_t ret = WingletI2c::Check(i2c_master_receive(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
+  esp_err_t ret = WingletI2c::Receive(i2c_handle_, buf, sizeof(buf));
   if (ret != ESP_OK) {
     ESP_LOGE(kTag, "Read measurement failed: %s", esp_err_to_name(ret));
     return false;
@@ -221,7 +221,7 @@ bool Aht20::EnsureCalibrated() {
 
   // Send initialisation command to trigger internal calibration.
   uint8_t cmd[3] = {kCmdInitialize, kInitParam1, kInitParam2};
-  ret = WingletI2c::Check(i2c_master_transmit(i2c_handle_, cmd, sizeof(cmd), WingletI2c::kXferTimeoutMs));
+  ret = WingletI2c::Transmit(i2c_handle_, cmd, sizeof(cmd));
   if (ret != ESP_OK) {
     ESP_LOGE(kTag, "Initialise command failed: %s", esp_err_to_name(ret));
     return false;
@@ -242,5 +242,5 @@ bool Aht20::EnsureCalibrated() {
 
 esp_err_t Aht20::ReadStatus(uint8_t* status) {
   uint8_t cmd = kCmdGetStatus;
-  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &cmd, 1, status, 1, WingletI2c::kXferTimeoutMs));
+  return WingletI2c::TransmitReceive(i2c_handle_, &cmd, 1, status, 1);
 }
