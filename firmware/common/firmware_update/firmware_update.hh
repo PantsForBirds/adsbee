@@ -114,7 +114,26 @@ class FirmwareUpdateManager {
                 return;  // Not OK to boot these.
         }
 
-        // Mark own partition as stale.
+#ifndef ON_PICO_BOOTLOADER
+        // The application never jumps: it makes the target the partition the bootloader prefers (VALID before STALE)
+        // and resets, so the target starts with both cores, the peripherals and USB from reset. The running
+        // partition stays VALID until the target is VALID, so a power cut in between always leaves one to boot.
+        if (status == kFlashPartitionStatusStale) {  // Rollback, or forward again to a stale image.
+            if (!VerifyFlashPartition(partition) || !RewriteHeaderAsValid(partition)) {
+                CONSOLE_ERROR("FirmwareUpdateManager::BootPartition", "Can't mark partition %u valid.", partition);
+                return;
+            }
+        }
+        if (!WriteHeaderStatusWord(GetOwnFlashPartition(), kFlashPartitionStatusStale)) {
+            CONSOLE_ERROR("FirmwareUpdateManager::BootPartition",
+                          "Failed to mark own partition as stale before booting.");
+            return;
+        }
+        watchdog_reboot(0, 0, 0);
+        while (true) {
+        }
+#endif
+        // Bootloader: it runs from neither partition, so nothing is marked below. Jump to the partition.
         bool ret = true;
         if (AmWithinFlashPartition(0)) {
             ret &= WriteHeaderStatusWord(0, kFlashPartitionStatusStale);
@@ -127,15 +146,6 @@ class FirmwareUpdateManager {
             return;
         }
 
-#ifndef ON_PICO_BOOTLOADER
-        // From the application, reset instead: the bootloader boots the valid partition with both cores, the
-        // peripherals and USB in their reset state. Only a stale partition (a rollback) still needs the jump.
-        if (status == kFlashPartitionStatusValid) {
-            watchdog_reboot(0, 0, 0);
-            while (true) {
-            }
-        }
-#endif
         DisableInterruptsForJump();
         ResetPeripherals();
         JumpToVTOR(kFlashAppStartAddrs[partition]);
@@ -541,6 +551,19 @@ class FirmwareUpdateManager {
         FlashPartitionHeader header = *(flash_partition_headers[partition]);  // Copy the existing header.
         header.status = status;
         return PartialWriteFlashPartition(partition, 0, sizeof(FlashPartitionHeader), (uint8_t *)&header);
+    }
+
+    /**
+     * Rewrites a partition's header with status VALID: erases the header sector and writes the header back. The
+     * application data is not touched. A power cut in between leaves the header blank (not bootable).
+     * @param[in] partition Index of the partition.
+     * @retval True if write successful, false if error.
+     */
+    static inline bool RewriteHeaderAsValid(uint16_t partition) {
+        FlashPartitionHeader header = *(flash_partition_headers[partition]);  // Copy before the erase.
+        header.status = kFlashPartitionStatusValid;
+        return EraseFlashParition(partition, 0, kFlashHeaderLenBytes) &&
+               PartialWriteFlashPartition(partition, 0, sizeof(FlashPartitionHeader), (uint8_t *)&header);
     }
 
     static uint32_t stored_interrupts_;
