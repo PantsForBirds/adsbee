@@ -18,7 +18,7 @@ namespace {
 
 constexpr const char* kTag = "ESP32_TEST";
 constexpr uint32_t kTaskStackBytes = 4096;
-constexpr UBaseType_t kTaskPriority = 1;  // Below everything that matters; idle-level work.
+constexpr UBaseType_t kTaskPriority = tskIDLE_PRIORITY;  // Only when nothing else wants the CPU: never slows the main loop.
 constexpr uint32_t kDefaultCycles = 20;
 constexpr uint32_t kMaxCycles = 500;  // Each cycle is one small NVS entry: 500 is about 4 NVS pages of wear.
 constexpr uint32_t kDefaultPsramKb = 256;
