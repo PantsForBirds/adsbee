@@ -4,7 +4,8 @@
 
 #include "winglet_bsp.hh"
 #include "driver/gpio.h"
-#include "led_strip.h"
+#include "driver/rmt_encoder.h"
+#include "driver/rmt_tx.h"
 
 // WS2812 status-LED strip driver for the ADSBee Winglet.
 //
@@ -23,6 +24,13 @@
 // max_brightness]. Colors are normalized by perceived luma before scaling so a
 // white LED (all three channels) and a single-channel color land at the same
 // apparent brightness for a given brightness level (see Render()).
+//
+// Transmit (t-0532): the RMT channel and the WS2812 encoder are created here
+// with the settings and waveform of espressif/led_strip 3.0.3 (which this
+// replaced), so that the end of each transfer is waited for with a timeout:
+// led_strip_refresh() waits forever, and a transfer that never completed would
+// freeze the main task. A timeout is counted (ESP32Health kSiteLedRmt) and the
+// channel is reset.
 //
 // This layout, palette, and count are winglet-specific, which is why they live
 // here in the driver Config rather than in the shared BSP.
@@ -53,6 +61,8 @@ class WingletLeds {
         uint32_t rmt_resolution_hz = 10 * 1000 * 1000;  // 10 MHz
         uint32_t rmt_mem_block_symbols = 64;
         bool     rmt_with_dma = true;
+        // 9 LEDs x 24 bits at 1.2 us + 280 us reset = ~0.55 ms per frame.
+        int      rmt_done_timeout_ms = 50;
     };
 
     WingletLeds() : WingletLeds(Config{}) {}
@@ -65,7 +75,7 @@ class WingletLeds {
     // Creates the RMT-backed LED strip device. Returns true on success.
     bool Init();
 
-    bool IsInitialized() const { return led_strip_ != nullptr; }
+    bool IsInitialized() const { return chan_ != nullptr; }
 
     enum class Shade : uint8_t { kOff, kGreen, kOrange, kRed };
 
@@ -81,6 +91,15 @@ class WingletLeds {
     // normalization, then writes it to LED index i.
     void SetPixelScaled(int i, const Color& color, float brightness);
 
+    void SetPixel(int i, uint32_t r, uint32_t g, uint32_t b);
+    // Sends the pixel buffer and waits for the end of the transfer, at most rmt_done_timeout_ms.
+    void Refresh();
+
     const Config config_;
-    led_strip_handle_t led_strip_ = nullptr;
+    rmt_channel_handle_t chan_ = nullptr;
+    rmt_encoder_handle_t bytes_enc_ = nullptr;  // WS2812 bits
+    rmt_encoder_handle_t copy_enc_ = nullptr;   // the reset (latch) symbol
+    rmt_encoder_handle_t enc_ = nullptr;        // bytes, then reset
+    uint8_t* pixels_ = nullptr;                 // GRB, internal RAM (the encoder runs in the RMT ISR)
+    int num_leds_ = 0;
 };
