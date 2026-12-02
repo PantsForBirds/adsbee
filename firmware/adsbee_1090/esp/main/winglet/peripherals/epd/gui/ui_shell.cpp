@@ -212,23 +212,90 @@ bool Shell::HasLongMeaning(Key k) {
     return false;
 }
 
-bool Shell::OnKeys(ButtonDebouncer& keys, bool press_edge, KeyFires* out) {
+bool Shell::CanPreempt(Key k) {
+    // Every short action of a key that has a long meaning is navigation or view state (checked per screen, t-0572):
+    // Back = Shell::Back() (Gcard also resets its list selection; Gresult skips the options page), Diag Back / OK = the
+    // GNSS detail flag, OK on a home = Status (traffic) / the list (ground) / the info page (feeder). A future screen
+    // whose short action saves a setting or calls a device action must return false here.
+    if (!HasLongMeaning(k)) return false;
+    return k == Key::kBack || k == Key::kOk;
+}
+
+void Shell::SaveNav(NavState& n) const {
+    memcpy(n.stack, st_.stack, sizeof n.stack);
+    n.depth = st_.depth;
+    n.screen = st_.screen;
+    n.range_i = st_.range_i;
+    n.list_sel = st_.list_sel;
+    n.list_top = st_.list_top;
+    memcpy(n.card_hex, st_.card_hex, sizeof n.card_hex);
+    n.menu_sel = st_.menu_sel;
+    n.menu_top = st_.menu_top;
+    n.set_sel = st_.set_sel;
+    n.opt_sel = st_.opt_sel;
+    n.diag_page = st_.diag_page;
+    n.gnss_opt_sel = st_.gnss_opt_sel;
+    n.gnss_detail = st_.gnss_detail;
+    n.is_home = st_.is_home;
+    n.saved_note = st_.saved_note;
+}
+
+void Shell::RestoreNav(const NavState& n) {
+    memcpy(st_.stack, n.stack, sizeof n.stack);
+    st_.depth = n.depth;
+    st_.screen = n.screen;
+    st_.range_i = n.range_i;
+    st_.list_sel = n.list_sel;
+    st_.list_top = n.list_top;
+    memcpy(st_.card_hex, n.card_hex, sizeof n.card_hex);
+    st_.menu_sel = n.menu_sel;
+    st_.menu_top = n.menu_top;
+    st_.set_sel = n.set_sel;
+    st_.opt_sel = n.opt_sel;
+    st_.diag_page = n.diag_page;
+    st_.gnss_opt_sel = n.gnss_opt_sel;
+    st_.gnss_detail = n.gnss_detail;
+    st_.is_home = n.is_home;
+    st_.saved_note = n.saved_note;
+    st_.full = true;
+    st_.dirty = true;
+}
+
+bool Shell::OnKeys(ButtonDebouncer& keys, bool press_edge, KeyFires* out, bool preempt) {
     static const Key kKeyOfBit[4] = {Key::kBack, Key::kDown, Key::kOk, Key::kUp};
     KeyFires f;
     bool any = false;
+    // a pre-empted key that was released before its long press: nothing left to replace
+    if (preempt_bit_ >= 0 && (keys.stable() & (1u << preempt_bit_))) preempt_bit_ = -1;
     for (int b = 0; b < 4; b++) {
         const uint8_t m = (uint8_t)(1u << b);
         const Key k = kKeyOfBit[b];
         if (keys.press_events() & m) {
+            if (preempt_bit_ == b) preempt_bit_ = -1;
             OnKey(k, KeyEv::kPress);
             any = true;
             if (press_edge && !HasLongMeaning(k)) {
                 keys.Consume(m);  // no short / long event for the rest of this hold
                 OnKey(k, KeyEv::kShort);
                 f.press_edge |= m;
+            } else if (press_edge && preempt && st_.swallow != b && CanPreempt(k)) {
+                // t-0572: act now; a completed long press restores this state and replaces the result
+                SaveNav(preempt_nav_);
+                preempt_bit_ = b;
+                keys.SuppressShort(m);
+                OnKey(k, KeyEv::kShort);
+                f.press_edge |= m;
             }
         }
-        if (keys.long_press_events() & m) { OnKey(k, KeyEv::kLong); any = true; f.longp |= m; }
+        if (keys.long_press_events() & m) {
+            if (preempt_bit_ == b) {
+                RestoreNav(preempt_nav_);
+                preempt_bit_ = -1;
+            }
+            OnKey(k, KeyEv::kLong);
+            any = true;
+            f.longp |= m;
+        }
         if (keys.short_events() & m) { OnKey(k, KeyEv::kShort); any = true; f.release |= m; }
     }
     if (out) *out = f;

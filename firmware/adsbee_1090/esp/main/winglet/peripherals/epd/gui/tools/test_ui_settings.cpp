@@ -330,7 +330,124 @@ static void TestPressEdge() {
     delete sh;
 }
 
+// ---- pre-empted long-meaning keys (t-0572) ------------------------------------------------------------------------
+// Shell::OnKeys(preempt): Back / OK with a long meaning act on the press edge; a completed hold restores the state of
+// before the press and runs the long action, so every key sequence ends in the same screen and pixels as without
+// pre-emption (the t-0560 release grammar), only sooner.
+struct KeyRig {
+    UiWork work;
+    FakeKv kv;
+    FakeWifi wifi;
+    UiSettingsStore* store = nullptr;
+    Shell* sh = nullptr;
+    UiFrame fr;
+    Canvas c{176, 264, kRotate270, kWhite};
+    ButtonDebouncer keys;
+    uint32_t t = 0;
+    bool preempt;
+    KeyRig(const char* mode, bool pre) : preempt(pre) {
+        if (mode) kv.committed["ui_mode"] = mode;
+        store = new UiSettingsStore(&kv, &wifi);
+        sh = new Shell(work, mode ? store : nullptr);
+        fr.seq = 1;
+        sh->Render(c, fr);
+        keys.Update(0x0F, t);
+    }
+    ~KeyRig() { delete sh; delete store; }
+    // hold bit for hold_ms; returns the screen 60 ms into the hold (just after the debounced press edge)
+    ScreenId Hold(int bit, uint32_t hold_ms) {
+        const uint8_t down = (uint8_t)(0x0F & ~(1u << bit));
+        ScreenId early = ScreenId::kNone;
+        for (uint32_t e = 0; e < hold_ms; e += 5, t += 5) {
+            keys.Update(down, t);
+            if (sh->OnKeys(keys, true, nullptr, preempt)) sh->Render(c, fr);
+            if (e == 60) early = sh->Current();
+        }
+        for (int i = 0; i < 20; i++, t += 5) {
+            keys.Update(0x0F, t);
+            if (sh->OnKeys(keys, true, nullptr, preempt)) sh->Render(c, fr);
+        }
+        return early;
+    }
+};
+static void TestPreempt() {
+    enum { B = 0, D = 1, O = 2, U = 3 };
+    struct Step { int bit; uint32_t ms; };
+    // short and long Back / OK on homes and pages, both UI modes (cockpit: traffic home; ground: gsum home)
+    const std::vector<std::vector<Step>> seqs = {
+        {{O, 120}, {B, 120}},                         // traffic -> status -> traffic (the reported map->status)
+        {{O, 1000}, {B, 120}},                        // hold OK on traffic: Options, back
+        {{B, 120}, {B, 120}},                         // Back on home: Menu; Back on Menu: home
+        {{B, 1000}, {D, 100}, {O, 100}, {B, 120}},    // hold Back on home: Menu, Down, OK = a menu entry, Back
+        {{O, 120}, {B, 1000}, {B, 120}, {B, 120}},    // status, hold Back: Menu over status; Back x2
+        {{O, 120}, {O, 120}, {B, 120}},               // status, OK on status (no long meaning), Back
+        {{O, 900}, {U, 100}, {O, 100}, {B, 900}},     // Options via hold, Up, OK (a setting), hold Back
+        {{B, 790}, {B, 120}},                         // just under the long-press time: a short
+        {{B, 810}, {B, 120}},                         // just over
+    };
+    for (const char* mode : {(const char*)nullptr, "GROUND", "FEEDER"}) {
+        for (size_t si = 0; si < seqs.size(); si++) {
+            KeyRig a(mode, true), r(mode, false);
+            for (const Step& st : seqs[si]) {
+                const ScreenId before = a.sh->Current();
+                const ScreenId early = a.Hold(st.bit, st.ms);
+                r.Hold(st.bit, st.ms);
+                // the short action shows at the press edge already (Back / OK on a screen where they change screens)
+                if ((st.bit == B || st.bit == O) && a.sh->HasLongMeaning(st.bit == B ? Key::kBack : Key::kOk) == false &&
+                    st.ms < 800 && a.sh->Current() != before)
+                    CHECK(early == a.sh->Current());
+                CHECK(a.sh->Current() == r.sh->Current());
+                if (a.sh->Current() != r.sh->Current() || !SameCanvas(a.c, r.c)) {
+                    printf("  preempt mismatch: mode %s seq %zu step bit %d %u ms: %s vs %s\n", mode ? mode : "cockpit", si,
+                           st.bit, (unsigned)st.ms, ScreenName(a.sh->Current()), ScreenName(r.sh->Current()));
+                }
+                CHECK(SameCanvas(a.c, r.c));
+            }
+        }
+    }
+    // the reported case, timed: OK on the traffic home changes screen at the press edge with PREEMPT, at the release
+    // without it
+    {
+        KeyRig a(nullptr, true), r(nullptr, false);
+        CHECK(a.sh->Current() == ScreenId::kTraffic && a.sh->HasLongMeaning(Key::kOk));
+        CHECK(a.Hold(O, 150) == ScreenId::kStatus && a.sh->Current() == ScreenId::kStatus);
+        CHECK(r.Hold(O, 150) == ScreenId::kTraffic && r.sh->Current() == ScreenId::kStatus);
+        // Back on status: also at the press edge (Back has a long meaning on every screen but Menu)
+        CHECK(a.Hold(B, 150) == ScreenId::kTraffic);
+        CHECK(r.Hold(B, 150) == ScreenId::kStatus && r.sh->Current() == ScreenId::kTraffic);
+        // hold OK: Status at the press edge, then Options over the traffic home (not over Status)
+        CHECK(a.Hold(O, 1000) == ScreenId::kStatus && a.sh->Current() == ScreenId::kOptions);
+        a.Hold(B, 120);
+        CHECK(a.sh->Current() == ScreenId::kTraffic);
+        // hold Back on Status: Traffic at the press edge, then Menu; Back from Menu returns to Status (the stack of
+        // before the press), as without pre-emption
+        a.Hold(O, 120);
+        CHECK(a.Hold(B, 1000) == ScreenId::kTraffic && a.sh->Current() == ScreenId::kMenu);
+        a.Hold(B, 120);
+        CHECK(a.sh->Current() == ScreenId::kStatus);
+        // KeyFires: a pre-empted key reports press_edge, never a release; its long press reports longp
+        a.Hold(B, 120);
+        CHECK(a.sh->Current() == ScreenId::kTraffic);
+        Shell::KeyFires f;
+        uint8_t edge = 0, rel = 0, lng = 0;
+        for (uint32_t e = 0; e < 1000; e += 5, a.t += 5) {
+            a.keys.Update(0x0F & ~(1u << O), a.t);
+            f = Shell::KeyFires();
+            a.sh->OnKeys(a.keys, true, &f, true);
+            edge |= f.press_edge; rel |= f.release; lng |= f.longp;
+        }
+        for (int i = 0; i < 20; i++, a.t += 5) {
+            a.keys.Update(0x0F, a.t);
+            f = Shell::KeyFires();
+            a.sh->OnKeys(a.keys, true, &f, true);
+            edge |= f.press_edge; rel |= f.release; lng |= f.longp;
+        }
+        CHECK(edge == 4 && rel == 0 && lng == 4);
+    }
+}
+
 int main() {
+    TestPreempt();
     TestPressEdge();
     TestKeys();
     TestRoundTrip();

@@ -100,6 +100,13 @@ class WingletApp {
     winglet_ui::KeyLatency keylat_;
     bool epd_running_key_ = false;     // the update running now (or last) was a key / urgent frame
     bool epd_key_outstanding_ = false; // a key frame was pushed and its BUSY end is not seen yet
+    // Live attitude page (t-0572)
+    winglet_ui::LiveAttitude live_att_;
+    bool epd_running_live_ = false;    // the update running now is a live attitude partial (a key may abort it)
+    uint32_t fusion_ms_ = 0;           // when d.fusion.Update() last ran (the attitude sample's time)
+    bool att_lut_on_ = false;          // ATT,LUT applied to the driver while the page is shown
+    int att_saved_lut_ = -1;
+    uint8_t att_saved_lut_frames_ = 0;
     bool epd_ahead_abort_tried_ = false;  // EXPERIMENTAL abort already tried for the frame drawn ahead
     struct KeyInjector {
         uint8_t mask = 0;          // debouncer bits held down now (active-high here)

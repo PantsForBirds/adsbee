@@ -61,11 +61,11 @@ bool ScreenManager::Init(SettingsStore* store, DeviceActions* actions) {
     return true;
 }
 
-bool ScreenManager::HandleKeys(ButtonDebouncer& keys, bool press_edge, Shell::KeyFires* fires) {
+bool ScreenManager::HandleKeys(ButtonDebouncer& keys, bool press_edge, Shell::KeyFires* fires, bool preempt) {
     if (fires) *fires = Shell::KeyFires{};
     if (!shell_ || !have_frame_) return false;
     // Expander B bits: bit3 Up, bit2 OK, bit1 Down, bit0 Back (active low).
-    return shell_->OnKeys(keys, press_edge, fires);
+    return shell_->OnKeys(keys, press_edge, fires, preempt);
 }
 
 static void CopyCallsign(char* dst, size_t n, const char* cs) {
@@ -168,12 +168,7 @@ void ScreenManager::BuildFrame(const UiSources& src) {
     f.traffic_metrics.valid_uat_adsb_frames = m.valid_uat_adsb_frames;
     f.traffic_metrics.valid_uat_uplink_frames = m.valid_uat_uplink_frames;
     // AHRS
-    f.ahrs.valid = src.fusion.IsAttitudeValid();
-    f.ahrs.pitch_deg = src.fusion.GetPitchDeg();
-    f.ahrs.roll_deg = src.fusion.GetRollDeg();
-    f.ahrs.heading_deg = src.fusion.GetHeadingDeg();
-    f.ahrs.turn_rate_dps = std::isnan(src.fusion.GetTurnRateDps()) ? kNull : src.fusion.GetTurnRateDps();
-    f.ahrs.g_load = std::isnan(src.fusion.GetGLoad()) ? 1 : src.fusion.GetGLoad();
+    FillAhrs(src.fusion);
     // power
     f.charger.power_good = src.mp.IsPowerGood();
     const auto cs = src.mp.GetChargeStatus();
@@ -217,6 +212,20 @@ void ScreenManager::BuildFrame(const UiSources& src) {
     snprintf(f.system.board_rev, sizeof f.system.board_rev, "%c", src.board_rev_letter);
     f.system.uptime_s = src.now_ms / 1000;
     f.system.rx_last_msg_age_s = rx_age_.AgeS(rx_now_ms);  // null until a message was ever heard
+}
+
+void ScreenManager::FillAhrs(const SensorFusion& fusion) {
+    UiFrame& f = frame_;
+    f.ahrs.valid = fusion.IsAttitudeValid();
+    f.ahrs.pitch_deg = fusion.GetPitchDeg();
+    f.ahrs.roll_deg = fusion.GetRollDeg();
+    f.ahrs.heading_deg = fusion.GetHeadingDeg();
+    f.ahrs.turn_rate_dps = std::isnan(fusion.GetTurnRateDps()) ? kNull : fusion.GetTurnRateDps();
+    f.ahrs.g_load = std::isnan(fusion.GetGLoad()) ? 1 : fusion.GetGLoad();
+}
+
+void ScreenManager::RefreshAhrs(const SensorFusion& fusion) {
+    if (have_frame_) FillAhrs(fusion);
 }
 
 bool ScreenManager::Update(const UiSources& src) {

@@ -29,6 +29,69 @@ static bool g_verbose = false;
         }                                                               \
     } while (0)
 
+// ---- t-0572: per-transition split, draw time per screen, live attitude rate -----------------------------------
+static const char* Nm(int s) { static const char* n[] = {"traffic", "status", "att", "menu"}; return s < 4 ? n[s] : "x"; }
+static void TestTransitionsAndLive() {
+    KeyLatency k;
+    k.set_screen_name(Nm);
+    // traffic -> status by OK: release (t-0560: 160 ms) then press edge (t-0572: 40 ms)
+    k.OnEvent(2, KeyFire::kRelease, 1000, 1130, PanelState::kIdle, 0);
+    k.OnPush(1160, false, 1);
+    k.OnIdle(1530);
+    k.OnEvent(2, KeyFire::kPressEdge, 2000, 2030, PanelState::kIdle, 0);
+    k.OnPush(2040, false, 1);
+    k.OnIdle(2400);
+    k.OnEvent(2, KeyFire::kPressEdge, 3000, 3030, PanelState::kIdle, 0);
+    k.OnPush(3060, false, 1);
+    k.OnIdle(3420);
+    // status -> traffic by Back press edge
+    k.OnEvent(0, KeyFire::kPressEdge, 4000, 4030, PanelState::kContent, 1);
+    k.OnPush(4300, false, 0);
+    k.OnIdle(4700);
+    CHECK(k.num_trans() == 3);
+    CHECK(k.trans(0).from == 0 && k.trans(0).to == 1 && k.trans(0).fire == KeyFire::kRelease && k.trans(0).n == 1 &&
+          k.trans(0).max == 160);
+    CHECK(k.trans(1).fire == KeyFire::kPressEdge && k.trans(1).n == 2 && k.trans(1).sum == 100 && k.trans(1).max == 60);
+    CHECK(k.trans(2).from == 1 && k.trans(2).to == 0 && k.trans(2).key == 0 && k.trans(2).max == 300);
+    bool saw = false;
+    k.Print([&](const char* l) {
+        if (strstr(l, "traffic->status OK press 2/50/60;") && strstr(l, "status->traffic BACK press 1/300/300;")) saw = true;
+        if (g_verbose) printf("  %s\n", l);
+    });
+    CHECK(saw);
+    // draw time per screen
+    k.OnDrawTime(2, 30000);
+    k.OnDrawTime(2, 34000);
+    k.OnDrawTime(-1, 1);
+    k.OnDrawTime(KeyLatency::kScreens, 1);
+    // live attitude: pushes every 400 ms (1 steady), sample ages 10..40 ms; a 5 s gap starts a new run
+    k.OnLivePush(10000, 9990, false);
+    k.OnLivePush(10400, 10380, false);
+    k.OnLivePush(10800, 10760, true);
+    k.OnLivePush(16000, 15990, false);  // after a gap: not a period
+    k.OnLivePush(16380, 16370, false);
+    const KeyLatency::LiveStat& l = k.live();
+    CHECK(l.n == 5 && l.steady == 1 && l.periods == 3 && l.period_min == 380 && l.period_max == 400);
+    CHECK(l.age_max == 40 && l.age_sum == 10 + 20 + 40 + 10 + 10);
+    CHECK(l.fps_x100() == 254);  // 3 periods in 1180 ms
+    bool saw_draw = false, saw_live = false;
+    k.PrintScreens([&](const char* x) {
+        if (strstr(x, "att 2/32.0/34.0")) saw_draw = true;
+        if (strstr(x, "frames=5 (steady 1 Hz 1) fps=2.54 period ms min/mean/max=380/393/400 sample->push ms mean/max=18/40"))
+            saw_live = true;
+        if (g_verbose) printf("  %s\n", x);
+    });
+    CHECK(saw_draw && saw_live);
+    k.Reset();
+    CHECK(k.num_trans() == 0 && k.live().n == 0);
+    bool named = false;
+    k.OnEvent(1, KeyFire::kLong, 0, 800, PanelState::kIdle, 3);
+    k.OnPush(820, false, 0);
+    k.OnIdle(1200);
+    k.Print([&](const char* x) { if (strstr(x, "menu->traffic DOWN long")) named = true; });
+    CHECK(named);  // Reset keeps the screen names
+}
+
 // ---- 1. debouncer + policy units ---------------------------------------------------------------------------------
 static void TestDebouncerAdditions() {
     ButtonDebouncer d;
@@ -161,7 +224,7 @@ static void TestInstrument() {
         if (strstr(l, "hist") && strstr(l, " 50-100:1 100-150:1 150-200:1 200-300:0 300-400:1")) saw_hist = true;
         if (g_verbose) printf("  %s\n", l);
     });
-    CHECK(saw_hist && lines == 5 + 4);
+    CHECK(saw_hist && lines == 5 + 1 + 4);  // + one "by transition" line (t-0572; screens unknown here)
     // more than kMaxOpen events before a push: the oldest are dropped (counted), the newest kept
     KeyLatency c;
     for (int i = 0; i < 6; i++) c.OnEvent(3, KeyFire::kPressEdge, 100 * i, 100 * i + 30, PanelState::kFull);
@@ -410,6 +473,7 @@ static void TestSimulation() {
 
 int main(int argc, char** argv) {
     g_verbose = argc > 1 && !strcmp(argv[1], "-v");
+    TestTransitionsAndLive();
     TestDebouncerAdditions();
     TestPolicyKnobs();
     TestInstrument();

@@ -802,13 +802,17 @@ bool DisplayEpdW21::PollBusyLow(int max_ms) {
   return false;
 }
 
-bool DisplayEpdW21::AbortForKey() {
+bool DisplayEpdW21::AbortForKey(bool live) {
   // EXPERIMENTAL (t-0560). SSD1680 datasheet (Rev 0.14): BUSY pin "When Busy is High, the operation of the chip should
   // not be interrupted, and command should not be sent" (p.8); 0x20 "User should not interrupt this operation to
   // avoid corruption of panel images" (p.24); 0x12 resets commands and parameters, "RAM are unaffected" (p.23). The
   // datasheet gives no abort command and says nothing of what a reset mid-waveform does to the booster, VCOM or the
   // pixels: that is what this path measures (AbortStats) and what the owner judges by eye.
-  if (tuning_.abort_mode == Tuning::AbortMode::kOff || !refresh_pending_ || reinit_pending_ || !plan_.staged() ||
+  const Tuning::AbortMode mode = (tuning_.abort_mode == Tuning::AbortMode::kOff && live && tuning_.att_key_abort &&
+                                  pending_class_ == RefreshClass::kPartial)
+                                     ? Tuning::AbortMode::kRst
+                                     : tuning_.abort_mode;
+  if (mode == Tuning::AbortMode::kOff || !refresh_pending_ || reinit_pending_ || !plan_.staged() ||
       tuning_.lut >= 0 || tuning_.style != epd::Style::kFix || needs_recovery_) {
     return false;
   }
@@ -828,7 +832,7 @@ bool DisplayEpdW21::AbortForKey() {
   const RefreshClass cls = pending_class_;
   const uint32_t elapsed_us = (uint32_t)(t0 - activation_us_);
   bool stopped = false;
-  if (tuning_.abort_mode == Tuning::AbortMode::kRst) {
+  if (mode == Tuning::AbortMode::kRst) {
     // Hardware reset: registers to POR (analog + clock off, LUT cleared), RAM kept (FIX rewrites both banks anyway).
     reuse_ok_ = false;
     tuned_lut_ready_ = false;
@@ -850,7 +854,7 @@ bool DisplayEpdW21::AbortForKey() {
   if (!stopped) {
     abort_stats_.not_stopped++;
     ESP_LOGW("DisplayEpdW21", "abort (%s) did not stop the update in %lu us",
-             tuning_.abort_mode == Tuning::AbortMode::kRst ? "RST" : "SWRST", (unsigned long)stop_us);
+             mode == Tuning::AbortMode::kRst ? "RST" : "SWRST", (unsigned long)stop_us);
     return false;  // the update runs on; the caller waits for it as before (BUSY-stuck recovery still applies)
   }
   abort_stats_.stopped++;
@@ -948,6 +952,7 @@ void DisplayEpdW21::SetTuning(const Tuning& t) {
   if (!ValidCtrl(n.settle_ctrl)) n.settle_ctrl = 0xFC;
   if (n.lut > (int)PartialLut::kFast5Hz) n.lut = -1;
   if (n.lut < -1) n.lut = -1;
+  if (n.att_lut > (int)PartialLut::kFast5Hz || n.att_lut < -1) n.att_lut = -1;
   if (n.settle_passes > 12) n.settle_passes = 12;
   if ((int)n.style > (int)epd::Style::kOld) n.style = epd::Style::kFix;
   if ((int)n.settle_kind > (int)epd::SettleKind::kHold) n.settle_kind = epd::SettleKind::kRedrive;

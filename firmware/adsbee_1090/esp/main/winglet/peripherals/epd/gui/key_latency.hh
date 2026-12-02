@@ -13,6 +13,9 @@
 // it), done = the panel idle again after that push (the change complete). cause = what the panel was doing when the
 // event fired: why the push had to wait. AT+WINGLET_TEST=KEYLAT prints a histogram of contact -> push, percentiles,
 // a split by cause and the worst cases.
+// t-0572: each record also carries its screen transition (from = the screen when the key fired, to = the screen pushed),
+// split per transition + key + fire (e.g. "traffic->status OK press"); the draw time per screen; and the live attitude
+// page's rate (frames pushed, frame period = fps, sample-to-push age, how many were steady 1 Hz frames).
 namespace winglet_ui {
 
 enum class PanelState : uint8_t { kIdle, kContent, kSettle, kKey, kClean, kFull, kOther, kCount };
@@ -42,6 +45,7 @@ class KeyLatency {
         KeyFire fire = KeyFire::kPressEdge;
         PanelState cause = PanelState::kIdle;
         bool aborted = false;  // the key frame stomped on the running update (EXPERIMENTAL ABORT)
+        uint8_t from = 0xFF, to = 0xFF;  // screen ids (t-0572), 0xFF unknown
         uint32_t total() const { return push - contact; }
     };
 
@@ -52,7 +56,7 @@ class KeyLatency {
     }
 
     // A key event the UI acted on; panel = what the panel is doing right now.
-    void OnEvent(int key, KeyFire fire, uint32_t contact_ms, uint32_t now_ms, PanelState panel) {
+    void OnEvent(int key, KeyFire fire, uint32_t contact_ms, uint32_t now_ms, PanelState panel, int from_screen = -1) {
         if (n_open_ == kMaxOpen) {  // more events than one frame can carry before it is pushed: keep the newest
             memmove(open_, open_ + 1, sizeof(Rec) * (kMaxOpen - 1));
             n_open_--;
@@ -65,6 +69,7 @@ class KeyLatency {
         r.contact = (now_ms - contact_ms < 60000) ? contact_ms : now_ms;  // a long press: contact is the hold start
         r.event = now_ms;
         r.cause = panel;
+        r.from = from_screen < 0 ? 0xFF : (uint8_t)from_screen;
     }
     bool open() const { return n_open_ > 0; }
     // The key frame was drawn (again: draw-ahead redraws on later events).
@@ -72,7 +77,7 @@ class KeyLatency {
         for (int i = 0; i < n_open_; i++) r(i).draw = now_ms;
     }
     // The key frame was pushed (aborted: after stomping on a running update).
-    void OnPush(uint32_t now_ms, bool aborted) {
+    void OnPush(uint32_t now_ms, bool aborted, int to_screen = -1) {
         if (n_open_ == 0) return;
         FinishBatch(kNoDone);
         for (int i = 0; i < n_open_; i++) {
@@ -80,6 +85,7 @@ class KeyLatency {
             if (x.draw == 0) x.draw = now_ms;
             x.push = now_ms;
             x.aborted = aborted;
+            x.to = to_screen < 0 ? 0xFF : (uint8_t)to_screen;
             batch_[i] = x;
         }
         n_batch_ = n_open_;
@@ -91,10 +97,58 @@ class KeyLatency {
     void Reset() {
         auto sink = sink_;
         void* ctx = sink_ctx_;
+        auto name = screen_name_;
         *this = KeyLatency();
         sink_ = sink;
         sink_ctx_ = ctx;
+        screen_name_ = name;
     }
+    // Draw time of one frame of screen (us), t-0572.
+    void OnDrawTime(int screen, uint32_t us) {
+        if (screen < 0 || screen >= kScreens) return;
+        DrawStat& d = draw_[screen];
+        d.n++;
+        d.sum_us += us;
+        if (us > d.max_us) d.max_us = us;
+    }
+    // Live attitude page (t-0572): a live frame was pushed at now_ms showing the sample taken at sample_ms; steady =
+    // it was the 1 Hz fallback (the attitude had not moved). A gap over kLiveGapMs starts a new run (not a period).
+    void OnLivePush(uint32_t now_ms, uint32_t sample_ms, bool steady) {
+        LiveStat& l = live_;
+        if (l.n && now_ms - l.last_ms <= kLiveGapMs) {
+            const uint32_t p = now_ms - l.last_ms;
+            l.periods++;
+            l.period_sum += p;
+            if (p > l.period_max) l.period_max = p;
+            if (!l.period_min || p < l.period_min) l.period_min = p;
+        }
+        const uint32_t age = now_ms - sample_ms;
+        l.n++;
+        l.age_sum += age;
+        if (age > l.age_max) l.age_max = age;
+        if (steady) l.steady++;
+        l.last_ms = now_ms;
+    }
+    struct LiveStat {
+        uint32_t n = 0, steady = 0, periods = 0, period_sum = 0, period_min = 0, period_max = 0, age_sum = 0, age_max = 0,
+                 last_ms = 0;
+        // frames per second x 100 over the measured periods (0: none)
+        uint32_t fps_x100() const { return periods ? (uint32_t)(100000ull * periods / period_sum) : 0; }
+    };
+    const LiveStat& live() const { return live_; }
+    static constexpr uint32_t kLiveGapMs = 3000;
+    static constexpr int kScreens = 16;
+    static constexpr int kTrans = 24;
+    struct Trans {
+        uint8_t from = 0xFF, to = 0xFF, key = 0;
+        KeyFire fire = KeyFire::kPressEdge;
+        uint32_t n = 0, sum = 0, max = 0;
+    };
+    int num_trans() const { return n_trans_; }
+    const Trans& trans(int i) const { return trans_[i]; }
+    // Screen names for Print (t-0572); null: numbers.
+    void set_screen_name(const char* (*name)(int)) { screen_name_ = name; }
+
     // Optional: called with every finished record (host simulator; unused on the device).
     void set_sink(void (*sink)(void*, const Rec&), void* ctx) { sink_ = sink; sink_ctx_ = ctx; }
 
@@ -132,16 +186,54 @@ class KeyLatency {
                           (unsigned long)(fire_sum_[f] / n_fire_[f]), (unsigned long)fire_max_[f]);
         }
         print(b);
+        // t-0572: per transition (from->to key fire: n/mean/max ms contact -> push), up to 3 per line
+        for (int i = 0; i < n_trans_; i += 3) {
+            o = snprintf(b, sizeof b, "KEYLAT: by transition:");
+            for (int j = i; j < n_trans_ && j < i + 3; j++) {
+                const Trans& x = trans_[j];
+                o += snprintf(b + o, sizeof b - o, " %s->%s %s %s %lu/%lu/%lu;", Name(x.from), Name(x.to), KeyBitName(x.key),
+                              KeyFireName(x.fire), (unsigned long)x.n, (unsigned long)(x.sum / x.n), (unsigned long)x.max);
+            }
+            print(b);
+        }
         for (int i = 0; i < n_worst_; i++) {
             const Rec& x = worst_[i];
             snprintf(b, sizeof b,
-                     "KEYLAT: worst %d: t=%lu.%03lu s %s %s hold=%lu wait=%lu (draw at +%lu) total=%lu done=%lu cause=%s%s", i + 1,
+                     "KEYLAT: worst %d: t=%lu.%03lu s %s %s %s->%s hold=%lu wait=%lu (draw at +%lu) total=%lu done=%lu cause=%s%s", i + 1,
                      (unsigned long)(x.contact / 1000), (unsigned long)(x.contact % 1000), KeyBitName(x.key),
-                     KeyFireName(x.fire), (unsigned long)(x.event - x.contact), (unsigned long)(x.push - x.event),
+                     KeyFireName(x.fire), Name(x.from), Name(x.to), (unsigned long)(x.event - x.contact), (unsigned long)(x.push - x.event),
                      (unsigned long)(x.draw - x.event), (unsigned long)x.total(),
                      (unsigned long)(x.done ? x.done - x.contact : 0), PanelStateName(x.cause), x.aborted ? " (aborted it)" : "");
             print(b);
         }
+    }
+    // Draw time per screen and the live attitude rate (t-0572); printed even with no key records.
+    template <typename F>
+    void PrintScreens(F print) const {
+        char b[200];
+        int o = snprintf(b, sizeof b, "KEYLAT: draw ms per screen (n/mean/max):");
+        int k = 0;
+        for (int s = 0; s < kScreens; s++) {
+            if (!draw_[s].n) continue;
+            if (k && k % 5 == 0) {
+                print(b);
+                o = snprintf(b, sizeof b, "KEYLAT: draw ms per screen (cont):");
+            }
+            k++;
+            o += snprintf(b + o, sizeof b - o, " %s %lu/%lu.%lu/%lu.%lu", Name((uint8_t)s), (unsigned long)draw_[s].n,
+                          (unsigned long)(draw_[s].sum_us / draw_[s].n / 1000), (unsigned long)(draw_[s].sum_us / draw_[s].n / 100 % 10),
+                          (unsigned long)(draw_[s].max_us / 1000), (unsigned long)(draw_[s].max_us / 100 % 10));
+        }
+        print(b);
+        const LiveStat& l = live_;
+        const uint32_t f = l.fps_x100();
+        snprintf(b, sizeof b,
+                 "KEYLAT: attitude live frames=%lu (steady 1 Hz %lu) fps=%lu.%02lu period ms min/mean/max=%lu/%lu/%lu "
+                 "sample->push ms mean/max=%lu/%lu",
+                 (unsigned long)l.n, (unsigned long)l.steady, (unsigned long)(f / 100), (unsigned long)(f % 100),
+                 (unsigned long)l.period_min, (unsigned long)(l.periods ? l.period_sum / l.periods : 0),
+                 (unsigned long)l.period_max, (unsigned long)(l.n ? l.age_sum / l.n : 0), (unsigned long)l.age_max);
+        print(b);
     }
 
     uint32_t count() const { return n_; }
@@ -164,6 +256,34 @@ class KeyLatency {
 
    private:
     static constexpr uint32_t kNoDone = 0;
+    struct DrawStat { uint32_t n = 0, max_us = 0; uint64_t sum_us = 0; };
+    const char* Name(uint8_t s) const {
+        if (s == 0xFF) return "?";
+        if (screen_name_) return screen_name_(s);
+        static char buf[4][4];
+        static int i = 0;
+        char* p = buf[i++ & 3];
+        snprintf(p, 4, "%u", (unsigned)s);
+        return p;
+    }
+    void AddTrans(const Rec& x, uint32_t t) {
+        int i = 0;
+        while (i < n_trans_ && !(trans_[i].from == x.from && trans_[i].to == x.to && trans_[i].key == x.key &&
+                                 trans_[i].fire == x.fire))
+            i++;
+        if (i == n_trans_) {
+            if (n_trans_ == kTrans) return;  // table full: counted in the totals only
+            Trans& n = trans_[n_trans_++];
+            n.from = x.from;
+            n.to = x.to;
+            n.key = x.key;
+            n.fire = x.fire;
+        }
+        Trans& r = trans_[i];
+        r.n++;
+        r.sum += t;
+        if (t > r.max) r.max = t;
+    }
     Rec& r(int i) { return open_[i]; }
     int RingCount() const { return n_ < (uint32_t)kRing ? (int)n_ : kRing; }
 
@@ -191,6 +311,7 @@ class KeyLatency {
         fire_sum_[f] += t;
         if (t > fire_max_[f]) fire_max_[f] = t;
         if (x.aborted) n_aborted_++;
+        AddTrans(x, t);
         // worst list, longest first
         int pos = n_worst_;
         while (pos > 0 && worst_[pos - 1].total() < t) pos--;
@@ -216,6 +337,11 @@ class KeyLatency {
     int n_worst_ = 0;
     void (*sink_)(void*, const Rec&) = nullptr;
     void* sink_ctx_ = nullptr;
+    Trans trans_[kTrans];
+    int n_trans_ = 0;
+    DrawStat draw_[kScreens];
+    LiveStat live_;
+    const char* (*screen_name_)(int) = nullptr;
 };
 
 }  // namespace winglet_ui

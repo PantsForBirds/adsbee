@@ -164,6 +164,18 @@ class DisplayEpdW21 {
     bool abort_key = false;       // ABORTKEY ON: also stomp the previous key frame (fast key bursts)
     int  abort_gap_ms = 2000;     // ABORTGAP: at most one abort per this many ms
     int  abort_rst_low_ms = 2;    // ABORTRST: reset pulse low time (Waveshare 2.7 V2: 2 ms)
+    // Key grammar (t-0572), read by WingletApp. PREEMPT ON: a key WITH a long-press meaning (Back = Menu, OK = Options
+    // on a home, GNSS options on the GNSS page) also acts on its press edge; a completed hold replaces the result.
+    // OFF = t-0560 (those keys act on their release). Needs PRESSEDGE ON.
+    bool key_preempt = true;
+    // Live backup-attitude page (t-0572; AT+WINGLET_TEST=EPD,ATT,<key>,<value>), read by WingletApp.
+    bool att_live = true;            // ATT,LIVE ON|OFF: back-to-back partials while the page is shown (OFF: ~1 Hz content)
+    int  att_threshold_cdeg = 50;    // ATT,STEADY: push when pitch/roll moved >= this (0.01 deg; heading 2x), else 1 Hz; 0 = always
+    bool att_force = false;          // ATT,FORCE ON: push even identical frames (bench timing with static AHRS data)
+    bool att_key_abort = true;       // ATT,KEYABORT: a key stomps a running attitude partial (RST), even with ABORT OFF
+    int  att_partials_per_full = 150;  // ATT,PERFULL: live partials between ghost-clearing fulls (0 = none while live)
+    int  att_lut = -1;               // ATT,LUT OTP|PLAIN|REINF|FAST5[,frames]: register LUT on the attitude page only
+    uint8_t att_lut_frames = 0;
   };
   // Abort statistics (t-0560): AT+WINGLET_TEST=KEYLAT prints them.
   struct AbortStats {
@@ -187,7 +199,9 @@ class DisplayEpdW21 {
   // EXPERIMENTAL (t-0560): abort the running update for a key frame (Tuning::abort_mode). true: the controller
   // stopped and is re-initialised; the next DisplayFast() writes the abort base. false: nothing done (off, not
   // running, a full without ABORTFULL, rate limit) or the controller did not stop (the update runs on; counted).
-  bool AbortForKey();
+  // live (t-0572): the running update is a disposable live-attitude partial; with Tuning::att_key_abort it is aborted
+  // with RST even when abort_mode is OFF.
+  bool AbortForKey(bool live = false);
   // t-0550 defaults (board 2 BUSY: OTP full 1.61 s + 0.14 s power-off at any forced 25..80 C or sensed room
   // temperature, 1.69 s at 100..127 C, 2.09 s at 90 C, 3.73 s at 0..10 C; inverse clean 2 x 0.365 s): the periodic
   // full is the inverse clean, with the OTP full every 4th time (every 100 content partials).

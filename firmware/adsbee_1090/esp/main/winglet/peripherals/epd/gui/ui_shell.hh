@@ -104,8 +104,15 @@ class Shell {
     // current screen acts on its debounced press edge (as a short press) and is consumed for the rest of the hold;
     // others keep the short press on release. out (optional): bit k = key k fired on its press edge / its release /
     // its long press. Returns true if any key event was handled. Debouncer bit k: 0 Back, 1 Down, 2 OK, 3 Up.
+    // preempt (t-0572, needs press_edge): a key WITH a long-press meaning also acts on its press edge; its release then
+    // does nothing, and if the hold reaches the long-press time the long press REPLACES the result: the navigation /
+    // view state from before the press is restored (NavState), then the long action runs. Only safe because every
+    // short action of a key with a long meaning is navigation or view state (Back; OK on a home = Status; OK on the
+    // GNSS page = detail on/off); a settings change or a device action is never pre-empted (CanPreempt()).
     struct KeyFires { uint8_t press_edge = 0, release = 0, longp = 0; };
-    bool OnKeys(ButtonDebouncer& keys, bool press_edge, KeyFires* out = nullptr);
+    bool OnKeys(ButtonDebouncer& keys, bool press_edge, KeyFires* out = nullptr, bool preempt = false);
+    // The short action of k on the current screen only changes navigation / view state (so it may be pre-empted).
+    bool CanPreempt(Key k);
     // Derives the frame and draws the current screen into c (always draws).
     void Render(Canvas& c, const UiFrame& fr);
     // Derives only (no drawing): keeps the alert layer, LEDs and urgent detection current between frames.
@@ -135,6 +142,20 @@ class Shell {
     void SettingChanged(SettingId id);
 
    private:
+    // t-0572: what a pre-empted short press may change, restored when its long press completes.
+    struct NavState {
+        ScreenId stack[8];
+        int depth;
+        ScreenId screen;
+        int range_i, list_sel, list_top;
+        char card_hex[8];
+        int menu_sel, menu_top, set_sel, opt_sel, diag_page, gnss_opt_sel;
+        bool gnss_detail, is_home, saved_note;
+    };
+    void SaveNav(NavState& n) const;
+    void RestoreNav(const NavState& n);
+    NavState preempt_nav_{};
+    int preempt_bit_ = -1;  // debouncer bit of the key whose short action was pre-empted (-1 none)
     void DeriveFrame(const UiFrame& fr);
     UiWork& work_;
     SettingsStore* store_;

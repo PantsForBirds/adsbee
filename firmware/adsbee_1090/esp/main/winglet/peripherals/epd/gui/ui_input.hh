@@ -32,6 +32,8 @@ namespace winglet_ui {
 // Press-edge keys (t-0560): a key with no long-press meaning on the current screen may act on its press edge; the caller
 // then Consume()s it, so neither a short nor a long event follows that hold. contact_ms(k) is the time of the first raw
 // sample of the current (or last) press, before debouncing, for the key-latency instrument; raw_down() the raw keys.
+// Pre-empted keys (t-0572): a key WITH a long-press meaning may also act on its press edge; the caller then
+// SuppressShort()s it: no short event at its release, but its long press still fires (and replaces the result).
 class ButtonDebouncer {
    public:
     static constexpr uint32_t kDebounceMs = 25;
@@ -59,7 +61,8 @@ class ButtonDebouncer {
                     if (raw_down) {
                         down_ms_[k] = now_ms;
                         long_fired_ &= (uint8_t)~m;
-                    } else if (!(long_fired_ & m)) {
+                        no_short_ &= (uint8_t)~m;
+                    } else if (!(long_fired_ & m) && !(no_short_ & m)) {
                         short_events_ |= m;  // released before the long-press time
                     }
                 }
@@ -78,6 +81,8 @@ class ButtonDebouncer {
 
     // The keys in mask are handled for this hold (press-edge action): no short or long event follows until released.
     void Consume(uint8_t mask) { long_fired_ |= (uint8_t)(mask & 0x0F); }
+    // The keys in mask acted on their press edge but keep their long press (t-0572): no short event at the release.
+    void SuppressShort(uint8_t mask) { no_short_ |= (uint8_t)(mask & 0x0F); }
     // Raw keys down at the last Update() (bit k = key k), before debouncing.
     uint8_t raw_down() const { return raw_down_; }
     // First raw sample of key k's current / last press (ms, the Update() clock).
@@ -95,6 +100,7 @@ class ButtonDebouncer {
     uint8_t stable_ = 0xFF;  // all released (active-low)
     uint8_t pending_ = 0;
     uint8_t long_fired_ = 0;
+    uint8_t no_short_ = 0;
     uint8_t long_press_events_ = 0;
     uint8_t short_events_ = 0;
     uint8_t press_events_ = 0;
@@ -144,6 +150,14 @@ enum class RefreshKind { kNone, kPartial, kFull, kSettle };
 //   clean_idle_ms:   a ghost-clearing full (inverse clean / OTP full) starts only when no key was touched for this long.
 // NoteAbort(): a key frame stomped on a running update (EXPERIMENTAL ABORT): one cleanup (the periodic full) is owed
 // and runs once the keys have been idle for clean_idle_ms.
+//
+// Live page (t-0572, the backup attitude page): set_live(screen) names a screen whose content is pushed as fast as the
+// panel allows. While it is shown (and was the last pushed screen), a frame is wanted whenever the caller says new
+// content is due (set_live_due(): the attitude moved, or the steady-attitude interval passed): no ~1 Hz content cap,
+// no quiet window, no settle passes. A frame identical to the last pushed one is not pushed (unless the caller forces
+// it, for timing on a static bench). The ghost-clearing full comes every live_partials_per_full live partials (not
+// every kPartialsPerFull: at ~2.7 Hz that would flash every 9 s); live partials still count toward the next cleanup,
+// so leaving the page after a long stay owes the periodic full as usual.
 class RefreshPolicy {
    public:
     static constexpr uint32_t kNoTime = 0xFFFFFFFFu;
@@ -172,6 +186,7 @@ class RefreshPolicy {
 
     bool WantsFrame(int screen, uint32_t now_ms) const {
         if (!have_last_ || input_pending_ || screen != last_screen_) return true;
+        if (IsLive(screen)) return live_due_;
         if (Quiet(now_ms)) return false;  // a data-driven frame waits for the keys to go quiet
         return now_ms - last_draw_ms_ >= kMinRefreshIntervalMs;
     }
@@ -217,15 +232,34 @@ class RefreshPolicy {
     void set_settle_after_full(bool on) { settle_after_full_ = on; }
     // Content partials per ghost-clearing full (<= 0: never; the original loop had none).
     void set_partials_per_full(int n) { partials_per_full_ = n; }
+    // Live page (t-0572): screen = the live screen id (-1: none); due = new live content is worth a push now.
+    void set_live(int screen) { live_screen_ = screen; }
+    void set_live_due(bool due) { live_due_ = due; }
+    void set_live_force(bool on) { live_force_ = on; }  // push live frames even when identical (bench timing)
+    void set_live_partials_per_full(int n) { live_partials_per_full_ = n; }
+    bool IsLive(int screen) const { return live_screen_ >= 0 && screen == live_screen_; }
+    // The last Decide() pushed a live frame (not a key / urgent frame, not a full).
+    bool last_was_live() const { return last_live_; }
 
     RefreshKind Decide(uint32_t frame_hash, int screen, uint32_t now_ms, bool warning_up = false) {
         last_draw_ms_ = now_ms;
         canvas_is_last_ = have_last_ && frame_hash == last_hash_;
         RefreshKind kind;
+        last_live_ = false;
         if (!have_last_ || (screen != last_screen_ && full_on_screen_change_)) {
             kind = RefreshKind::kFull;
         } else if (input_pending_ || screen != last_screen_) {
             kind = RefreshKind::kPartial;
+        } else if (IsLive(screen)) {
+            // live page: no cap, no settle passes; a periodic full every live_partials_per_full live partials
+            if (!live_due_) return RefreshKind::kNone;
+            if (frame_hash == last_hash_ && !live_force_) return RefreshKind::kNone;
+            if (live_partials_per_full_ > 0 && live_since_full_ >= live_partials_per_full_ && !warning_up) {
+                kind = RefreshKind::kFull;
+            } else {
+                kind = RefreshKind::kPartial;
+                last_live_ = true;
+            }
         } else if (now_ms - last_refresh_ms_ < kMinRefreshIntervalMs) {
             return TakeSettlePass(now_ms) ? RefreshKind::kSettle : RefreshKind::kNone;
         } else if ((owe_cleanup_ || (partials_per_full_ > 0 && partials_since_full_ >= partials_per_full_)) &&
@@ -243,10 +277,11 @@ class RefreshPolicy {
         }
         input_pending_ = false;
         partials_since_full_ = (kind == RefreshKind::kFull) ? 0 : partials_since_full_ + 1;
+        live_since_full_ = (kind == RefreshKind::kFull) ? 0 : live_since_full_ + (last_live_ ? 1 : 0);
         if (kind == RefreshKind::kFull) owe_cleanup_ = false;
         have_last_ = true;
         canvas_is_last_ = true;
-        settle_left_ = (kind == RefreshKind::kFull && !settle_after_full_) ? 0 : settle_passes_;
+        settle_left_ = ((kind == RefreshKind::kFull && !settle_after_full_) || IsLive(screen)) ? 0 : settle_passes_;
         last_hash_ = frame_hash;
         last_screen_ = screen;
         last_refresh_ms_ = now_ms;
@@ -271,6 +306,43 @@ class RefreshPolicy {
     uint32_t quiet_ms_ = 0, settle_delay_ms_ = 0, clean_idle_ms_ = 0;
     uint32_t last_key_ms_ = 0;
     bool have_key_ = false, keys_down_ = false, owe_cleanup_ = false;
+    // t-0572 live page
+    int live_screen_ = -1;
+    bool live_due_ = false, live_force_ = false, last_live_ = false;
+    int live_partials_per_full_ = 0, live_since_full_ = 0;
+};
+
+// Live attitude page (t-0572): when is a new attitude frame worth a push? moved = the attitude changed by at least the
+// threshold since the last pushed sample; else the page falls back to steady_ms (~1 Hz) so a steady aircraft does not
+// keep the panel refreshing. threshold_cdeg 0 = every frame (as fast as the panel allows).
+struct LiveAttitude {
+    static constexpr int kDefaultThresholdCdeg = 50;  // 0.5 deg pitch or roll, 1 deg heading
+    static constexpr uint32_t kDefaultSteadyMs = 1000;
+    int threshold_cdeg = kDefaultThresholdCdeg;
+    uint32_t steady_ms = kDefaultSteadyMs;
+    bool have = false;
+    double pitch = 0, roll = 0, hdg = 0;
+    uint32_t pushed_ms = 0;
+    bool Due(double p, double r, double h, bool valid, uint32_t now_ms) const {
+        return Moved(p, r, h, valid) || now_ms - pushed_ms >= steady_ms;
+    }
+    // The attitude moved past the threshold since the last pushed sample (or there is none, or no threshold).
+    bool Moved(double p, double r, double h, bool valid) const {
+        if (!have || threshold_cdeg <= 0) return true;
+        if (!valid) return false;
+        const double t = threshold_cdeg / 100.0;
+        double dh = h - hdg;
+        while (dh > 180) dh -= 360;
+        while (dh < -180) dh += 360;
+        return (p - pitch >= t || pitch - p >= t || r - roll >= t || roll - r >= t || dh >= 2 * t || -dh >= 2 * t);
+    }
+    void Pushed(double p, double r, double h, uint32_t now_ms) {
+        have = true;
+        pitch = p;
+        roll = r;
+        hdg = h;
+        pushed_ms = now_ms;
+    }
 };
 
 }  // namespace winglet_ui

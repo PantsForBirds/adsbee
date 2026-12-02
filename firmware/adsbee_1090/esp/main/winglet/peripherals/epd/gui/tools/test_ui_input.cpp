@@ -634,7 +634,125 @@ static void TestFixDefaults() {
     }
 }
 
+// ---- t-0572: live attitude page ----------------------------------------------------------------------------------
+// A loop model of WingletApp on the attitude page: 5 ms passes; when the panel is idle: the newest sample (att(t)),
+// LiveAttitude::Due, WantsFrame, draw (30 ms), Decide, push; partial / settle BUSY 365 ms, full 1758 ms (board 2).
+struct LivePush { uint32_t t; RefreshKind kind; bool settle, live; uint32_t sample_t; };
+struct LiveSim {
+    RefreshPolicy p;
+    LiveAttitude la;
+    bool live = true;
+    std::vector<LivePush> v;
+    uint32_t busy_until = 0;
+    void Run(uint32_t t0, uint32_t t1, double (*att)(uint32_t), int screen = 11) {
+        for (uint32_t t = t0; t < t1; t += 5) {
+            if (t < busy_until) continue;
+            p.set_live(live ? 11 : -1);
+            const double a = att(t);
+            p.set_live_due(la.Due(a, 0, 0, true, t));
+            if (!p.WantsFrame(screen, t)) {
+                if (p.TakeSettlePass(t)) { v.push_back({t, RefreshKind::kSettle, true, false, t}); busy_until = t + 365; }
+                continue;
+            }
+            const uint32_t hash = 1000u + (uint32_t)(a * 10);  // the page shows 0.1 deg
+            const uint32_t pt = t + 30;  // draw
+            const RefreshKind k = p.Decide(hash, screen, pt);
+            if (k == RefreshKind::kNone) continue;
+            v.push_back({pt, k, k == RefreshKind::kSettle, p.last_was_live(), t});
+            la.Pushed(a, 0, 0, pt);
+            busy_until = pt + (k == RefreshKind::kFull ? 1758 : 365);
+            t = pt;
+        }
+    }
+};
+static double Swing(uint32_t t) { return 20.0 * ((t / 7) % 1000) / 1000.0; }  // pitch sweeping ~2.9 deg/s .. fast
+static double Steady(uint32_t) { return 3.0; }
+static void TestLiveAttitude() {
+    using K = RefreshKind;
+    {   // moving attitude: back-to-back partials, no settle passes, ~2.5 frames/s, sample age at push = draw time
+        LiveSim s;
+        s.p.set_live_partials_per_full(150);
+        s.Run(0, 60000, Swing);
+        int live = 0, settle = 0, fulls = 0;
+        uint32_t pmax = 0;
+        for (size_t i = 1; i < s.v.size(); i++) {
+            live += s.v[i].live;
+            settle += s.v[i].settle;
+            fulls += s.v[i].kind == K::kFull;
+            if (s.v[i].live && s.v[i - 1].live) pmax = std::max(pmax, s.v[i].t - s.v[i - 1].t);
+            CHECK(s.v[i].t - s.v[i].sample_t <= 30);
+        }
+        CHECK(settle == 0);
+        CHECK(live >= 140 && fulls == 0);  // 60 s at ~2.5 Hz: <150 live partials -> no full yet
+        CHECK(pmax <= 405);                // period = BUSY 365 + draw 30 + one pass
+        // every 150 live partials a ghost-clearing full, then the count starts again
+        s.Run(60000, 130000, Swing);
+        fulls = 0;
+        int run = 0;
+        for (size_t i = 1; i < s.v.size(); i++) {
+            if (s.v[i].kind == K::kFull) { CHECK(run == 150); run = 0; fulls++; }
+            else if (s.v[i].live) run++;
+        }
+        CHECK(fulls == 2);  // ~320 live partials in 130 s
+    }
+    {   // steady attitude: the 1 Hz fallback (identical frames are not pushed at all unless FORCE)
+        LiveSim s;
+        s.Run(0, 20000, Steady);
+        CHECK(s.v.size() == 1u);  // the first full only: nothing new to show
+        LiveSim f;
+        f.p.set_live_force(true);
+        f.Run(0, 20000, Steady);
+        int n = 0;
+        for (size_t i = 1; i < f.v.size(); i++) {
+            n++;
+            if (i >= 2) CHECK(f.v[i].t - f.v[i - 1].t >= 1000 && f.v[i].t - f.v[i - 1].t <= 1400);  // 1 Hz (0.5 deg)
+        }
+        CHECK(n >= 15 && n <= 20);
+        LiveSim g;  // FORCE + no threshold = as fast as the panel goes (bench cadence)
+        g.p.set_live_force(true);
+        g.la.threshold_cdeg = 0;
+        g.Run(0, 20000, Steady);
+        CHECK(g.v.size() >= 45u);
+    }
+    {   // LIVE OFF (t-0560 page): at most ~1 Hz content partials plus their settle passes
+        LiveSim s;
+        s.live = false;
+        s.Run(0, 30000, Swing);
+        int content = 0, settle = 0;
+        for (size_t i = 1; i < s.v.size(); i++) { content += !s.v[i].settle; settle += s.v[i].settle; CHECK(!s.v[i].live); }
+        CHECK(content <= 30 && settle >= 1);
+    }
+    {   // a key frame on the live page: partial at once, no settle pass; leaving after many live partials owes the
+        // periodic full (counted like any partial) when the keys are idle
+        LiveSim s;
+        s.p.set_live_partials_per_full(150);
+        s.Run(0, 30000, Swing);
+        s.p.NoteInput();
+        CHECK(s.p.WantsFrame(11, 30100));
+        CHECK(s.p.Decide(4242, 11, 30100) == K::kPartial && !s.p.last_was_live() && s.p.settle_passes_left() == 0);
+        s.p.NoteInput();  // Back: another screen
+        CHECK(s.p.Decide(77, 1, 31000) == K::kPartial && s.p.settle_passes_left() == RefreshPolicy::kSettlePasses);
+        s.p.set_live(-1);
+        CHECK(s.p.Decide(78, 1, 33000) == K::kFull);  // > kPartialsPerFull partials since the last full
+    }
+    {   // LiveAttitude: thresholds on pitch / roll (0.5 deg) and heading (1 deg, wrapping), invalid, the 1 Hz fallback
+        LiveAttitude a;
+        CHECK(a.Due(0, 0, 0, true, 0));  // nothing pushed yet
+        a.Pushed(10, -5, 359.5, 1000);
+        CHECK(!a.Due(10.4, -5.4, 359.9, true, 1500) && !a.Moved(9.6, -4.6, 0.4, true));
+        CHECK(a.Due(10.5, -5, 359.5, true, 1500) && a.Due(10, -5.5, 359.5, true, 1500));
+        CHECK(a.Moved(10, -5, 0.5, true) && a.Moved(10, -5, 358.5, true) && !a.Moved(10, -5, 0.4, true));
+        CHECK(!a.Moved(30, 30, 0, false) && !a.Due(30, 30, 0, false, 1999) && a.Due(10, -5, 359.5, true, 2000));
+        LiveAttitude w;  // wrap the other way: pushed at 0.4 deg, now 359.9 (0.5 deg turn) and 358.9 (1.5 deg)
+        w.Pushed(0, 0, 0.4, 0);
+        CHECK(!w.Moved(0, 0, 359.9, true) && w.Moved(0, 0, 358.9, true));
+        a.threshold_cdeg = 0;
+        CHECK(a.Due(10, -5, 359.5, true, 1001));
+    }
+}
+
 int main() {
+    TestLiveAttitude();
     TestShortLong();
     TestWarningRefresh();
     TestDebounce();

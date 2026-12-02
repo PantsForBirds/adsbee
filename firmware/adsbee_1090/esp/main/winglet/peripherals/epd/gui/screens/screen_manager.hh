@@ -55,7 +55,16 @@ class ScreenManager {
     // Key events from the debouncer (call after ButtonDebouncer::Update each loop). Returns true if a key was
     // handled (the next frame is pushed at once: RefreshPolicy::NoteInput()).
     // press_edge (t-0560): keys without a long-press meaning on the current screen act on the press edge (Shell::OnKeys).
-    bool HandleKeys(ButtonDebouncer& keys, bool press_edge = false, Shell::KeyFires* fires = nullptr);
+    bool HandleKeys(ButtonDebouncer& keys, bool press_edge = false, Shell::KeyFires* fires = nullptr,
+                    bool preempt = false);
+    // Live attitude page (t-0572): copy the newest fused attitude into the frame right before a draw (the frame is
+    // otherwise rebuilt only every kUpdateMs), so the pushed picture is the sample of this loop pass.
+    void RefreshAhrs(const SensorFusion& fusion);
+    // The attitude in the frame (for the live page's steady check).
+    double ahrs_pitch() const { return frame_.ahrs.pitch_deg; }
+    double ahrs_roll() const { return frame_.ahrs.roll_deg; }
+    double ahrs_heading() const { return frame_.ahrs.heading_deg; }
+    bool ahrs_valid() const { return frame_.ahrs.valid; }
 
     // Rebuilds the UiFrame from the sources and re-derives (alerts, LEDs) at most every kUpdateMs; returns true if a
     // new Warning appeared or the buzzer state changed (push at once: RefreshPolicy::NoteUrgent()).
@@ -77,6 +86,7 @@ class ScreenManager {
 
    private:
     void BuildFrame(const UiSources& src);
+    void FillAhrs(const SensorFusion& fusion);
     Shell* shell_ = nullptr;
     UiWork* work_ = nullptr;
     UiTraffic* traffic_ = nullptr;

@@ -239,6 +239,7 @@ void WingletApp::Update() {
     d.fusion.SetGnss(rp2040.gnss_fix_valid, static_cast<float>(rp2040.gnss_speed_kts) * kKnotsToMetersPerSecond,
                      rp2040.gnss_heading_deg);
     d.fusion.Update();  // drives mmc.Update() internally, then fuses IMU + mag
+    fusion_ms_ = (uint32_t)(esp_timer_get_time() / 1000);
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWPower);
     d.mp.Update();
     d.bq.Update();
@@ -254,7 +255,10 @@ void WingletApp::Update() {
         const uint32_t key_ms = (uint32_t)(esp_timer_get_time() / 1000);
         d.nav_keys.Update(button_bits, key_ms);
         winglet_ui::Shell::KeyFires fires;
-        const bool key_event = d.screens.HandleKeys(d.nav_keys, d.epd.tuning().key_press_edge, &fires);
+        // t-0572 (EPD,PREEMPT): a key with a long meaning also acts on its press edge; a completed hold replaces it.
+        const int from_screen = d.screens.current_screen();
+        const bool key_event = d.screens.HandleKeys(d.nav_keys, d.epd.tuning().key_press_edge, &fires,
+                                                    d.epd.tuning().key_preempt);
         if (key_event) d.epd_refresh.NoteInput();
         d.epd_refresh.NoteKeys(d.nav_keys.raw_down(), key_event, key_ms);
         if (fires.press_edge | fires.release | fires.longp) {
@@ -265,7 +269,7 @@ void WingletApp::Update() {
                                               : (fires.release & m) ? winglet_ui::KeyFire::kRelease
                                                                     : winglet_ui::KeyFire::kLong;
                 if ((fires.press_edge | fires.release | fires.longp) & m)
-                    keylat_.OnEvent(k, f, d.nav_keys.contact_ms(k), key_ms, panel);
+                    keylat_.OnEvent(k, f, d.nav_keys.contact_ms(k), key_ms, panel, from_screen);
             }
         }
     }
@@ -395,6 +399,42 @@ void WingletApp::Update() {
             keylat_.OnIdle(now_ms);  // the key frame is complete
             epd_key_outstanding_ = false;
         }
+        // Live attitude page (t-0572, EPD,ATT,...): back-to-back partials of the newest attitude sample while the page
+        // is shown (no ~1 Hz cap, no settle passes), 1 Hz while the attitude is steady, a ghost-clearing full every
+        // att_partials_per_full live partials. LIVE OFF = the t-0560 page (~1 Hz, 200 ms old data, settle passes).
+        const bool on_att = d.screens.current_screen() == (int)winglet_ui::ScreenId::kAtt;
+        const bool att_live = tune.att_live && on_att && tune.style == epd::Style::kFix;
+        d.epd_refresh.set_live(att_live ? (int)winglet_ui::ScreenId::kAtt : -1);
+        d.epd_refresh.set_live_force(tune.att_force);
+        d.epd_refresh.set_live_partials_per_full(tune.att_partials_per_full);
+        live_att_.threshold_cdeg = tune.att_force ? 0 : tune.att_threshold_cdeg;
+        {
+            // EXPERIMENTAL ATT,LUT: a register LUT on this page only (the driver re-stages with a full on each switch)
+            const bool want = att_live && tune.att_lut >= 0;
+            if (want != att_lut_on_) {
+                DisplayEpdW21::Tuning t = tune;
+                if (want) {
+                    att_saved_lut_ = t.lut;
+                    att_saved_lut_frames_ = t.lut_frames;
+                    t.lut = t.att_lut;
+                    t.lut_frames = t.att_lut_frames;
+                } else {
+                    t.lut = att_saved_lut_;
+                    t.lut_frames = att_saved_lut_frames_;
+                }
+                att_lut_on_ = want;
+                d.epd.SetTuning(t);  // tune (a reference to the driver's tuning) now holds t
+                epd_restage_seq_ = d.epd.restage_seq();
+                d.epd_refresh.NoteUrgent();
+            }
+        }
+        if (att_live && !epd_busy) {
+            // the newest fused sample (fusion ran earlier in this loop pass), not the one of the last 200 ms frame
+            d.screens.RefreshAhrs(d.fusion);
+            d.epd_refresh.set_live_due(live_att_.Due(d.screens.ahrs_pitch(), d.screens.ahrs_roll(),
+                                                     d.screens.ahrs_heading(), d.screens.ahrs_valid(), now_ms));
+        }
+        if (!epd_busy) epd_running_live_ = false;
         if (tune.style == epd::Style::kOld) {
             // The original jason/winglet loop: whenever the panel is idle, draw and push a partial (no dirty check,
             // no rate cap, no full refresh after the first frame), so the screen refreshes back to back.
@@ -418,16 +458,30 @@ void WingletApp::Update() {
             d.screens.Draw(d.epd.canvas());
             const uint32_t hash =
                 winglet_ui::RefreshPolicy::HashFrame(d.epd.canvas().data(), d.epd.canvas().byte_size());
-            d.epd.RecordDraw((uint32_t)(esp_timer_get_time() - t0));
+            const uint32_t draw_us = (uint32_t)(esp_timer_get_time() - t0);
+            d.epd.RecordDraw(draw_us);
+            keylat_.OnDrawTime(d.screens.current_screen(), draw_us);
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
             return d.epd_refresh.Decide(hash, d.screens.current_screen(), now_ms, d.screens.warning_up());
         };
         const auto push = [&](winglet_ui::RefreshKind kind, bool key_frame, bool aborted = false) {
             if (kind == winglet_ui::RefreshKind::kNone) return;
             epd_running_key_ = key_frame;
+            epd_running_live_ = false;
+            const uint32_t push_ms = (uint32_t)(esp_timer_get_time() / 1000);
             if (key_frame) {
-                keylat_.OnPush((uint32_t)(esp_timer_get_time() / 1000), aborted);
+                keylat_.OnPush(push_ms, aborted, d.screens.current_screen());
                 epd_key_outstanding_ = true;
+            }
+            if (on_att) {
+                // the attitude on the glass from now (live or not: also a key / urgent frame of the page)
+                const bool steady = !live_att_.Moved(d.screens.ahrs_pitch(), d.screens.ahrs_roll(),
+                                                     d.screens.ahrs_heading(), d.screens.ahrs_valid());
+                live_att_.Pushed(d.screens.ahrs_pitch(), d.screens.ahrs_roll(), d.screens.ahrs_heading(), push_ms);
+                if (d.epd_refresh.last_was_live() && !key_frame) {
+                    epd_running_live_ = kind == winglet_ui::RefreshKind::kPartial;
+                    keylat_.OnLivePush(push_ms, att_live ? fusion_ms_ : push_ms, steady);
+                }
             }
             if (kind == winglet_ui::RefreshKind::kFull) {
                 d.epd.DisplayFastRebase();  // full OTP refresh + new partial base, non-blocking
@@ -465,11 +519,13 @@ void WingletApp::Update() {
                 }
             }
             // EXPERIMENTAL abort-on-key (t-0560, EPD,ABORT): stomp a running non-key update with the key frame.
-            if (epd_ahead_ == winglet_ui::RefreshKind::kPartial && (!epd_running_key_ || tune.abort_key) &&
-                !epd_ahead_abort_tried_ &&
-                tune.abort_mode != DisplayEpdW21::Tuning::AbortMode::kOff) {
+            // t-0572 (EPD,ATT,KEYABORT, default ON): a running live attitude partial is always stomped (RST).
+            const bool live_abort = epd_running_live_ && tune.att_key_abort;
+            if (epd_ahead_ == winglet_ui::RefreshKind::kPartial && !epd_ahead_abort_tried_ &&
+                (live_abort || ((!epd_running_key_ || tune.abort_key) &&
+                                tune.abort_mode != DisplayEpdW21::Tuning::AbortMode::kOff))) {
                 epd_ahead_abort_tried_ = true;
-                if (d.epd.AbortForKey()) {
+                if (d.epd.AbortForKey(live_abort)) {
                     d.epd_refresh.NoteAbort();  // one cleanup once the keys are idle
                     push(epd_ahead_, true, /*aborted=*/true);
                     epd_ahead_ = winglet_ui::RefreshKind::kNone;
@@ -519,7 +575,9 @@ bool WingletApp::HandleKeyTest(const char* command) {
             KEYLAT_PRINTF("KEYLAT: reset\r\n");
             return true;
         }
+        keylat_.set_screen_name([](int s) { return winglet_ui::ScreenName((winglet_ui::ScreenId)s); });
         keylat_.Print([](const char* line) { KEYLAT_PRINTF("%s\r\n", line); });
+        keylat_.PrintScreens([](const char* line) { KEYLAT_PRINTF("%s\r\n", line); });
         const DisplayEpdW21::AbortStats& a = d.epd.abort_stats();
         KEYLAT_PRINTF("KEYLAT: abort tried=%lu stopped=%lu not_stopped=%lu skipped(gap)=%lu skipped(full)=%lu "
                        "busy_low_in_reset=%lu; aborted content=%lu settle=%lu clean/full=%lu\r\n",
@@ -542,9 +600,11 @@ bool WingletApp::HandleKeyTest(const char* command) {
         KEYLAT_PRINTF("KEYLAT: e-paper recoveries (BUSY stuck / timed out) since reset: %lu\r\n",
                       (unsigned long)a.recoveries);
         const DisplayEpdW21::Tuning& t = d.epd.tuning();
-        KEYLAT_PRINTF("KEYLAT: settings PRESSEDGE=%s QUIET=%d SETTLEDLY=%d CLEANIDLE=%d ABORT=%d; injector %lu presses done, "
-                       "%lu left\r\n",
-                       t.key_press_edge ? "ON" : "OFF", t.quiet_ms, t.settle_delay_ms, t.clean_idle_ms, (int)t.abort_mode,
+        KEYLAT_PRINTF("KEYLAT: settings PRESSEDGE=%s PREEMPT=%s QUIET=%d SETTLEDLY=%d CLEANIDLE=%d ABORT=%d ATT LIVE=%s "
+                       "STEADY=%d FORCE=%s KEYABORT=%s PERFULL=%d LUT=%d; injector %lu presses done, %lu left\r\n",
+                       t.key_press_edge ? "ON" : "OFF", t.key_preempt ? "ON" : "OFF", t.quiet_ms, t.settle_delay_ms,
+                       t.clean_idle_ms, (int)t.abort_mode, t.att_live ? "ON" : "OFF", t.att_threshold_cdeg,
+                       t.att_force ? "ON" : "OFF", t.att_key_abort ? "ON" : "OFF", t.att_partials_per_full, t.att_lut,
                        (unsigned long)inject_.done, (unsigned long)inject_.left);
         return true;
 #undef KEYLAT_PRINTF
