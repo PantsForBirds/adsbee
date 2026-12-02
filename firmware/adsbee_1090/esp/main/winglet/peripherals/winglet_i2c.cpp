@@ -6,6 +6,7 @@
 #include "esp32_health_monitor.hh"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "winglet_bsp.hh"
@@ -20,6 +21,8 @@ struct State {
     uint8_t tx_bounce[kMaxXferBytes];
     uint8_t rx_bounce[kMaxXferBytes];
     SemaphoreHandle_t mutex;
+    int64_t start_us;  // of the transaction in progress
+    uint32_t transactions, slow, longest_us;
 };
 State* state = nullptr;
 std::atomic<bool> disabled{false};
@@ -37,10 +40,18 @@ bool Lock() {
         }
         state = s;
     }
-    return xSemaphoreTake(state->mutex, portMAX_DELAY) == pdTRUE;
+    if (xSemaphoreTake(state->mutex, portMAX_DELAY) != pdTRUE) return false;
+    state->start_us = esp_timer_get_time();
+    return true;
 }
 
-void Unlock() { xSemaphoreGive(state->mutex); }
+void Unlock() {
+    const uint32_t us = static_cast<uint32_t>(esp_timer_get_time() - state->start_us);
+    state->transactions++;
+    if (us > 50000) state->slow++;
+    if (us > state->longest_us) state->longest_us = us;
+    xSemaphoreGive(state->mutex);
+}
 
 esp_err_t Finish(esp_err_t ret) {
     if (ret == ESP_ERR_TIMEOUT) {
@@ -61,6 +72,15 @@ esp_err_t Finish(esp_err_t ret) {
 }  // namespace
 
 bool Disabled() { return disabled; }
+
+bool Stats(uint32_t* transactions, uint32_t* slow, uint32_t* longest_ms) {
+    const State* s = state;
+    if (s == nullptr) return false;
+    *transactions = s->transactions;
+    *slow = s->slow;
+    *longest_ms = s->longest_us / 1000;
+    return true;
+}
 
 esp_err_t Transmit(i2c_master_dev_handle_t dev, const uint8_t* tx, size_t tx_len) {
     if (tx_len == 0 || tx_len > kMaxXferBytes) return ESP_ERR_INVALID_SIZE;

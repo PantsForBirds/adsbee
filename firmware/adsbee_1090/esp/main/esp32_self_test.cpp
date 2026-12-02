@@ -13,6 +13,7 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "object_dictionary.hh"
+#include "winglet/peripherals/winglet_i2c.hh"
 
 namespace {
 
@@ -78,6 +79,24 @@ void ReportFirstBad(const Region& r) {
                   printable >= 12 ? " (looks like TEXT: flash content in RAM)" : "");
 }
 
+// ADSBee Winglet: I2C keeps running during the test (sensors on the main task); its transactions are held off while
+// the flash cache is off. Printed so a run shows the bus was busy and how long it waited.
+struct I2cSnap {
+    bool valid;
+    uint32_t n, slow, longest_ms;
+};
+I2cSnap TakeI2c() {
+    I2cSnap s = {};
+    s.valid = WingletI2c::Stats(&s.n, &s.slow, &s.longest_ms);
+    return s;
+}
+void ReportI2c(const I2cSnap& a, const I2cSnap& b) {
+    if (!a.valid || !b.valid) return;
+    CONSOLE_WARNING(kTag, "Winglet I2C during the test: %lu transactions, %lu over 50 ms; longest since boot %lu ms; %s.",
+                    static_cast<unsigned long>(b.n - a.n), static_cast<unsigned long>(b.slow - a.slow),
+                    static_cast<unsigned long>(b.longest_ms), WingletI2c::Disabled() ? "I2C OFF (timed out)" : "no timeout");
+}
+
 void RunFlashRam(uint32_t cycles, uint32_t psram_kb) {
     if (cycles == 0) cycles = kDefaultCycles;
     if (cycles > kMaxCycles) cycles = kMaxCycles;
@@ -105,6 +124,7 @@ void RunFlashRam(uint32_t cycles, uint32_t psram_kb) {
                     psram_free ? "" : " (no PSRAM)", static_cast<unsigned>(kInternalKb));
 
     const int64_t t0 = esp_timer_get_time();
+    const I2cSnap i2c_before = TakeI2c();
     Fill(ps);
     Fill(in);
     const bool heap_ok_before = heap_caps_check_integrity_all(true);
@@ -166,6 +186,7 @@ void RunFlashRam(uint32_t cycles, uint32_t psram_kb) {
                           static_cast<unsigned long>(failed_cycle), static_cast<unsigned long>(failed_commit_us / 1000));
         }
     }
+    ReportI2c(i2c_before, TakeI2c());
     heap_caps_free(ps.buf);
     heap_caps_free(in.buf);
 }

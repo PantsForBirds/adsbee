@@ -33,4 +33,8 @@ esp_err_t TransmitReceive(i2c_master_dev_handle_t dev, const uint8_t* tx, size_t
 // True once a transaction has timed out: the bus is out of use until restart.
 bool Disabled();
 
+// Since boot: transactions, those over 50 ms (held off, e.g. by a flash operation) and the longest. False if the bus
+// was never used (no Winglet).
+bool Stats(uint32_t* transactions, uint32_t* slow, uint32_t* longest_ms);
+
 }  // namespace WingletI2c
