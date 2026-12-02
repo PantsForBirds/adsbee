@@ -66,6 +66,13 @@ FLARMNMEAReporter::Target Jet() {
     return t;
 }
 
+GNSSFix GeoidFix(int32_t geoid_separation_cm) {
+    GNSSFix fix;
+    fix.geoid_separation_valid = true;
+    fix.geoid_separation_cm = geoid_separation_cm;
+    return fix;
+}
+
 }  // namespace
 
 TEST(FLARMNMEA, PFLAUHeartbeatWithoutAlarm) {
@@ -180,7 +187,7 @@ TEST(FLARMNMEA, GNSSOwnshipWithGeoidSeparationGetsPFLAA) {
     char buf[100];
     EXPECT_EQ(FLARMNMEAReporter::WritePFLAA(buf, sizeof(buf), own, t), 0);
     // With it: ownship HAE 893 ft, the target 3000 ft above = 914 m.
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, true, -3250));
+    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, GeoidFix(-3250)));
     ASSERT_TRUE(FLARMNMEAReporter::Relative(own, t, r));
     EXPECT_EQ(r.vertical_m, 914);
     EXPECT_GT(FLARMNMEAReporter::WritePFLAA(buf, sizeof(buf), own, t), 0);
@@ -271,6 +278,14 @@ TEST(FLARMNMEA, GPRMCAndGPGGA) {
     len = FLARMNMEAReporter::WriteGPGGA(buf, sizeof(buf), own, utc);
     EXPECT_EQ(Body(buf, len), "$GPGGA,120304.00,3724.0000,N,12206.0000,W,1,,,304.8,M,47.0,M,,");
     own.geoid_separation_valid = false;
+    // Satellites in use, two digits.
+    own.num_satellites = 7;
+    len = FLARMNMEAReporter::WriteGPGGA(buf, sizeof(buf), own, utc);
+    EXPECT_EQ(Body(buf, len), "$GPGGA,120304.00,3724.0000,N,12206.0000,W,1,07,,304.8,M,,M,,");
+    own.num_satellites = 12;
+    len = FLARMNMEAReporter::WriteGPGGA(buf, sizeof(buf), own, utc);
+    EXPECT_EQ(Body(buf, len), "$GPGGA,120304.00,3724.0000,N,12206.0000,W,1,12,,304.8,M,,M,,");
+    own.num_satellites = 0;
 
     // Rounding carries into the degrees; southern / eastern hemispheres.
     own.lat_awb = DegToAWB(-33.99999999);
@@ -285,6 +300,77 @@ TEST(FLARMNMEA, GPRMCAndGPGGA) {
     own.lon_awb = DegToAWB(-180.0);
     len = FLARMNMEAReporter::WriteGPGGA(buf, sizeof(buf), own, utc);
     EXPECT_EQ(Body(buf, len), "$GPGGA,120304.00,3724.0001,N,18000.0000,W,1,,,,M,,M,,");
+}
+
+// Fields after the sentence type, split on commas (empty fields included).
+size_t NumFields(const std::string& body) {
+    size_t n = 0;
+    for (char c : body) n += c == ',';
+    return n;
+}
+
+TEST(FLARMNMEA, GPGSA) {
+    char buf[100];
+    FLARMNMEAReporter::Ownship own = Own();
+    // GNSS ownship with an MSL altitude: 3D fix. Satellite IDs and DOPs unknown: empty.
+    own.msl_altitude_valid = true;
+    uint16_t len = FLARMNMEAReporter::WriteGPGSA(buf, sizeof(buf), own);
+    std::string body = Body(buf, len);
+    EXPECT_EQ(body, "$GPGSA,A,3,,,,,,,,,,,,,,,");
+    EXPECT_EQ(NumFields(body), 17u);  // Mode, fix mode, 12 satellite IDs, PDOP, HDOP, VDOP.
+    EXPECT_EQ(std::string(buf, len), "$GPGSA,A,3,,,,,,,,,,,,,,,*1C\r\n");
+    // No altitude (ownship from our own ADS-B): 2D.
+    own.msl_altitude_valid = false;
+    len = FLARMNMEAReporter::WriteGPGSA(buf, sizeof(buf), own);
+    body = Body(buf, len);
+    EXPECT_EQ(body, "$GPGSA,A,2,,,,,,,,,,,,,,,");
+    EXPECT_EQ(NumFields(body), 17u);
+    char small[20];
+    EXPECT_EQ(FLARMNMEAReporter::WriteGPGSA(small, sizeof(small), own), 0);
+}
+
+TEST(FLARMNMEA, GPRMCDateFromUnixSeconds) {
+    char buf[100];
+    FLARMNMEAReporter::UTCTime utc;
+    // 2026-12-02 12:03:04 UTC.
+    constexpr uint64_t kNoon = 1796212984;
+    FLARMNMEAReporter::SetDateFromUnixSeconds(utc, kNoon);
+    EXPECT_TRUE(utc.date_valid);
+    EXPECT_EQ(utc.year, 2026);
+    EXPECT_EQ(utc.month, 12);
+    EXPECT_EQ(utc.day, 2);
+    utc.time_valid = true;
+    utc.hour = 12;
+    utc.minute = 3;
+    utc.second = 5;
+    const uint16_t len = FLARMNMEAReporter::WriteGPRMC(buf, sizeof(buf), Own(), utc);
+    EXPECT_EQ(Body(buf, len), "$GPRMC,120305.00,A,3724.0000,N,12206.0000,W,95.0,272.0,021226,,,A");
+
+    // The edge at 23:59:59, the time of day already past midnight: the next day.
+    utc = {};
+    utc.time_valid = true;
+    utc.hour = 0;
+    utc.minute = 0;
+    utc.second = 1;
+    FLARMNMEAReporter::SetDateFromUnixSeconds(utc, 1796255999);  // 2026-12-02 23:59:59.
+    EXPECT_EQ(utc.day, 3);
+    EXPECT_EQ(utc.month, 12);
+    // The edge just after midnight, the time of day still before it: the day before.
+    utc.hour = 23;
+    utc.minute = 59;
+    utc.second = 59;
+    FLARMNMEAReporter::SetDateFromUnixSeconds(utc, 1796256001);  // 2026-12-03 00:00:01.
+    EXPECT_EQ(utc.day, 2);
+    // Across a year and a leap day.
+    utc = {};
+    FLARMNMEAReporter::SetDateFromUnixSeconds(utc, 1830297599);  // 2027-12-31 23:59:59.
+    EXPECT_EQ(utc.year, 2027);
+    EXPECT_EQ(utc.month, 12);
+    EXPECT_EQ(utc.day, 31);
+    FLARMNMEAReporter::SetDateFromUnixSeconds(utc, 1835395200);  // 2028-02-29 00:00:00.
+    EXPECT_EQ(utc.year, 2028);
+    EXPECT_EQ(utc.month, 2);
+    EXPECT_EQ(utc.day, 29);
 }
 
 TEST(FLARMNMEA, PGRMZOnlyWithBaro) {
@@ -328,8 +414,13 @@ TEST(FLARMNMEA, OwnshipFromRxPosition) {
     EXPECT_FALSE(own.geoid_separation_valid);
     EXPECT_FALSE(own.baro_altitude_valid);
     EXPECT_TRUE(own.airborne);
+    EXPECT_EQ(own.num_satellites, 0);
+    GNSSFix sats_fix;
+    sats_fix.num_satellites = 9;
+    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, sats_fix));
+    EXPECT_EQ(own.num_satellites, 9);
     // GNSS with a geoid separation: HAE = MSL + separation, as GDL90's ID 11 (-32.5 m = -106.6 ft).
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, true, -3250));
+    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, GeoidFix(-3250)));
     EXPECT_TRUE(own.msl_altitude_valid);
     EXPECT_EQ(own.msl_altitude_ft, 1000);
     EXPECT_TRUE(own.geometric_altitude_valid);
@@ -338,14 +429,17 @@ TEST(FLARMNMEA, OwnshipFromRxPosition) {
     EXPECT_EQ(own.geoid_separation_cm, -3250);
     EXPECT_FALSE(own.baro_altitude_valid);
     // A bad separation (beyond 1 km) gives none.
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, true, 200000));
+    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, GeoidFix(200000)));
     EXPECT_FALSE(own.geometric_altitude_valid);
     EXPECT_FALSE(own.geoid_separation_valid);
     // Tracked aircraft: RxPosition's altitudes have no validity flags, so none until the aircraft's own are set.
     rx.source = SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO;
     rx.speed_kts = 10;
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, true, -3250));  // Separation ignored.
+    GNSSFix ignored_fix = GeoidFix(-3250);
+    ignored_fix.num_satellites = 9;
+    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, ignored_fix));  // GNSS values ignored.
     EXPECT_FALSE(own.geoid_separation_valid);
+    EXPECT_EQ(own.num_satellites, 0);
     EXPECT_FALSE(own.msl_altitude_valid);
     EXPECT_FALSE(own.geometric_altitude_valid);
     EXPECT_FALSE(own.baro_altitude_valid);

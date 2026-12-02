@@ -24,10 +24,6 @@ class GNSSReceiver {
     // Reads the UART RX FIFO into the receiver's ring. Called by CommsManager's UART interrupt handler.
     static void RxIRQHandler();
 
-    using GNSSFix = NMEAParser::GNSSFix;
-
-    // A fix is considered current only if it was updated within this window.
-    static constexpr uint32_t kFixStaleTimeoutMs = 5000;
     static constexpr uint32_t kVendorPowerOnDelayMs = 1000;
     static constexpr uint32_t kGenericPrePowerDelayMs = 100;
     static constexpr uint32_t kFixNotifyMinIntervalMs = 1000;
@@ -97,22 +93,21 @@ class GNSSReceiver {
     void SetEnable(bool enabled);
 
     /**
-     * @retval The most recently merged GNSS fix.
+     * @retval The most recently merged GNSS fix, without freshness checks (see Snapshot()).
      */
-    const GNSSFix& fix() const { return parser_.fix(); }
+    const NMEAParser::GNSSFix& fix() const { return parser_.fix(); }
+
+    /**
+     * @retval The fix as of now_ms with every freshness check applied (NMEAParser::Snapshot). Nothing is valid while
+     *         the receiver is inactive.
+     */
+    GNSSFix Snapshot(uint32_t now_ms) const;
 
     /**
      * @retval True if the module is healthy AND has a valid, non-stale fix. This is the single
      *         signal the application uses to decide whether GNSS position is usable.
      */
     bool HasValidFix() const;
-
-    /**
-     * Altitude error estimate from the receiver's GST sentence, if one arrived recently with a valid fix.
-     * @param[out] std_dev_cm Standard deviation (1 sigma) of the altitude error, in centimeters.
-     * @retval True if std_dev_cm was written.
-     */
-    bool GetAltitudeStdDevCm(int32_t& std_dev_cm) const;
 
     /**
      * @retval True if the module responded during Init() (i.e. it is present and configured).

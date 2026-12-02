@@ -325,3 +325,31 @@ NMEAParser::SentenceType NMEAParser::ParseGST(const char* const* fields, uint8_t
     }
     return kSentenceGST;
 }
+
+::GNSSFix NMEAParser::Snapshot(uint32_t now_ms) const {
+    static constexpr uint32_t kMsPerDay = 86400000;
+    auto fresh = [now_ms](uint32_t timestamp_ms) { return now_ms - timestamp_ms < ::GNSSFix::kStaleTimeoutMs; };
+    ::GNSSFix out;
+    out.position_valid = fix_.valid && fresh(fix_.last_update_timestamp_ms);
+    out.latitude_awb = fix_.latitude_awb;
+    out.longitude_awb = fix_.longitude_awb;
+    out.altitude_msl_ft = fix_.altitude_ft;
+    out.heading_deg = fix_.heading_deg;
+    out.speed_kts = fix_.speed_kts;
+    out.num_satellites = fix_.num_satellites;
+    // HDOP and the geoid separation come with the GGA position, so they are as fresh as it is.
+    out.hdop_valid = out.position_valid && fix_.hdop_valid;
+    out.hdop_hundredths = static_cast<uint16_t>(Clamp(fix_.hdop_hundredths, 0, UINT16_MAX));
+    out.geoid_separation_valid = out.position_valid && fix_.geoid_separation_valid;
+    out.geoid_separation_cm = fix_.geoid_separation_cm;
+    out.altitude_std_dev_valid =
+        out.position_valid && fix_.altitude_std_dev_valid && fresh(fix_.altitude_std_dev_timestamp_ms);
+    out.altitude_std_dev_cm = fix_.altitude_std_dev_cm;
+    out.utc_valid = fix_.utc_time_valid && fresh(fix_.utc_timestamp_ms);
+    if (out.utc_valid) {
+        uint32_t ms_of_day =
+            ((fix_.utc_hour * 60u + fix_.utc_minute) * 60u + fix_.utc_second) * 1000u + fix_.utc_millisecond;
+        out.utc_ms_of_day = (ms_of_day + (now_ms - fix_.utc_timestamp_ms)) % kMsPerDay;
+    }
+    return out;
+}

@@ -195,8 +195,8 @@ void WingletApp::Update() {
     d.spl.Update();
     // GNSS ground speed and track for the AHRS turn (centripetal) compensation and the 0x4C heading.
     const ObjectDictionary::RP2040DeviceStatus& rp2040 = object_dictionary.composite_device_status.rp2040;
-    d.fusion.SetGnss(rp2040.gnss_fix_valid, static_cast<float>(rp2040.gnss_speed_kts) * kKnotsToMetersPerSecond,
-                     rp2040.gnss_heading_deg);
+    d.fusion.SetGnss(rp2040.gnss.position_valid, static_cast<float>(rp2040.gnss.speed_kts) * kKnotsToMetersPerSecond,
+                     rp2040.gnss.heading_deg);
     d.fusion.Update();  // drives mmc.Update() internally, then fuses IMU + mag
     d.mp.Update();
     d.bq.Update();

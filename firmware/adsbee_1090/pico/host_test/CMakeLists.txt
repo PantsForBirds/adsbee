@@ -101,6 +101,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_reporting_mavlink.cc
         test_reporting_raw.cc
         test_remote_id_guard.cc
+        test_remote_id_tx_altitude.cc
         test_settings.cc
         test_settings_hash.cc
         test_settings_release_blobs.cc
@@ -136,7 +137,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         ${ADSBEE_MODULES_DIR}/cppAT/settings # use default settings for testing
         ${ADSBEE_MODULES_DIR}/cppAT/src
         ${CMAKE_SOURCE_DIR}/application/peripherals/gnss
-        ${CMAKE_SOURCE_DIR}/../esp/main/remote_id # ble_adv_watchdog.hh, ble_scan_watchdog.hh
+        ${CMAKE_SOURCE_DIR}/../esp/main/remote_id # ble_adv_watchdog.hh, ble_scan_watchdog.hh, remote_id_tx.hh
         ${CMAKE_SOURCE_DIR}/../esp/main/mlat_sync # esp32_clock_math.hh
         ${CMAKE_SOURCE_DIR}/application/peripherals # sync_pulse_service.hh
         ${CMAKE_SOURCE_DIR}/../esp/main/ble # gdl90_ble_stream.hh, ble_output_buffers.hh
