@@ -648,9 +648,10 @@ bool WingletApp::HandleKeyTest(const char* command) {
         else if (strcasecmp(tok[1], "BACK") == 0) m = 0x01;
         uint32_t hold = std::min<uint32_t>(arg(2, 120), 3000);
         if (m == 0x04) {
-            // OK only on a home screen and short (a long OK opens Options): never a settings change.
-            if (scr != (int)d.screens.home_screen()) {
-                CONSOLE_PRINTF("KEY: OK refused: only on a home screen\r\n");
+            // OK only on a home screen or the Menu (opens a page; t-0572, to reach the attitude page) and short (a long
+            // OK opens Options): never a settings change.
+            if (scr != (int)d.screens.home_screen() && scr != (int)ScreenId::kMenu) {
+                CONSOLE_PRINTF("KEY: OK refused: only on a home screen or the Menu\r\n");
                 return true;
             }
             hold = std::min<uint32_t>(hold, 600);
