@@ -41,6 +41,9 @@ class CommsManager {
     static constexpr uint32_t kUARTTxStallTimeoutMs = 50;
 
     static constexpr uint32_t kOTAWriteTimeoutMs = 5000;  // ms until OTA write command exits if all bytes not received.
+    // Largest AT+OTA=WRITE payload: one flash sector. The payload buffer is static, since core 0's stack is only 4 kB.
+    static constexpr uint32_t kOTAWriteMaxLenBytes = 4096;
+    static_assert(kOTAWriteMaxLenBytes % 256 == 0, "Payload buffer must hold whole flash pages.");
     static constexpr uint16_t kMaxForceFlushIterations = 3;
 
     struct CommsManagerConfig {
@@ -335,6 +338,7 @@ class CommsManager {
     ATConsoleGuard at_console_guard_;
     ATLineAssembler<kATCommandBufMaxLen> stdio_at_line_ = ATLineAssembler<kATCommandBufMaxLen>(at_console_guard_);
     ATLineAssembler<kATCommandBufMaxLen> network_at_line_ = ATLineAssembler<kATCommandBufMaxLen>(at_console_guard_);
+    alignas(4) uint8_t ota_write_buf_[kOTAWriteMaxLenBytes];  // AT+OTA=WRITE payload.
 
     // Queues for incoming / outgoing network console characters.
     char esp32_console_rx_queue_buffer_[kNetworkConsoleBufMaxLen];
