@@ -759,6 +759,46 @@ TEST(GDL90Utils, UATTORTicksAre80Nanoseconds) {
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks((96ull << 24) * 1000 + 96), 25u);
 }
 
+// Values marked invalid are sent as not available, not as their last value (issue #470).
+template <typename T>
+static void ExpectInvalidFieldsNotAvailable() {
+    T ac;
+    ac.latitude_awb = DegToAWB(37.5f);
+    ac.longitude_awb = DegToAWB(-122.3f);
+    ac.navigation_integrity_category = static_cast<ADSBTypes::NICRadiusOfContainment>(8);
+    ac.baro_altitude_ft = 5000;
+    ac.baro_vertical_rate_fpm = 640;
+    ac.gnss_vertical_rate_fpm = -640;
+    uint8_t frame[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    uint8_t msg[32];
+
+    auto encode = [&]() {
+        uint16_t frame_len = gdl90.WriteGDL90TargetReportMessage(frame, sizeof(frame), ac, /*ownship=*/false);
+        ASSERT_GE(DecodeGDL90Frame(frame, frame_len, msg, sizeof(msg)), 18u);
+    };
+    auto vertical_rate = [&]() { return ((msg[15] & 0x0F) << 8) | msg[16]; };
+
+    encode();
+    for (int i = 5; i <= 10; i++) EXPECT_EQ(msg[i], 0) << "latitude / longitude byte " << i;
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), 0xFFF);  // Altitude.
+    EXPECT_EQ(msg[13] >> 4, 0);                         // NIC.
+    EXPECT_EQ(vertical_rate(), 0x800);
+
+    ac.WriteBitFlag(T::kBitFlagPositionValid, true);
+    ac.WriteBitFlag(T::kBitFlagBaroAltitudeValid, true);
+    ac.WriteBitFlag(T::kBitFlagGNSSVerticalRateValid, true);
+    encode();
+    EXPECT_NE(msg[5], 0);
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), (5000 + 1000) / 25);
+    EXPECT_EQ(msg[13] >> 4, 8);
+    EXPECT_EQ(vertical_rate(), 0x1000 - 10);
+    ac.WriteBitFlag(T::kBitFlagBaroVerticalRateValid, true);
+    encode();
+    EXPECT_EQ(vertical_rate(), 10);  // Barometric rate preferred.
+}
+
+TEST(GDL90Utils, ModeSInvalidFieldsNotAvailable) { ExpectInvalidFieldsNotAvailable<ModeSAircraft>(); }
+TEST(GDL90Utils, UATInvalidFieldsNotAvailable) { ExpectInvalidFieldsNotAvailable<UATAircraft>(); }
 // Encodes a Mode S or UAT aircraft as a GDL90 traffic report and returns the de-escaped message buffer.
 template <typename AircraftType>
 static uint16_t EncodeTrafficReport(const AircraftType& aircraft, uint8_t* msg, uint16_t msg_len) {
@@ -912,4 +952,44 @@ TEST(GDL90Utils, HeartbeatTimestampWrapsAtOneDay) {
     ASSERT_EQ(DecodeGDL90Frame(buf, len, msg, sizeof(msg)), 7u);
     EXPECT_EQ(msg[2] & 0x81, 0x80);  // Timestamp bit 16 set, UTC OK clear.
     EXPECT_EQ(msg[3] | (msg[4] << 8), 0x1234);
+}
+
+// #470 and #489 together: after a TC 0 report without position or altitude, a tracked target keeps its misc nibble
+// (airborne, updated, true track) and sends position, NIC and altitude as not available. Frames are from bench address
+// 0xBEE001 (see the ValidityFlags tests).
+TEST(GDL90Utils, ModeSTrafficAfterNoPositionReport) {
+    AircraftDictionary dictionary;
+    auto ingest = [&](const char* hex) {
+        DecodedModeSPacket packet(hex);
+        ASSERT_TRUE(packet.is_valid);
+        dictionary.IngestDecodedModeSPacket(packet);
+    };
+    ingest("8DBEE00199086519302C005D7BEE");  // Airborne velocity with a baro rate of +640 fpm.
+    ModeSAircraft* ac =
+        dictionary.GetAircraftPtr<ModeSAircraft>(Aircraft::ICAOToUID(0xBEE001, Aircraft::kAircraftTypeModeS), false);
+    ASSERT_NE(ac, nullptr);
+    ac->SetAirGroundFromADSB(true, get_time_since_boot_ms());
+    ac->latitude_awb = DegToAWB(37.5f);
+    ac->longitude_awb = DegToAWB(-122.3f);
+    ac->navigation_integrity_category = static_cast<ADSBTypes::NICRadiusOfContainment>(8);
+    ac->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    ingest("8DBEE001001F00000000007564DC");  // TC 0 with altitude 5000 ft.
+    ac->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(*ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[12] & 0xF, 0x9);  // Airborne, updated, true track.
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), (5000 + 1000) / 25);
+    EXPECT_EQ(msg[13] >> 4, 8);
+    EXPECT_EQ(((msg[15] & 0xF) << 8) | msg[16], 10);  // +640 fpm.
+
+    ingest("8DBEE0010000000000000045AB65");  // TC 0 without altitude.
+    ingest("8DBEE001990865193000002B65E7");  // Velocity without a vertical rate.
+    ASSERT_FALSE(ac->HasBitFlag(ModeSAircraft::kBitFlagPositionValid));
+    ASSERT_EQ(EncodeTrafficReport(*ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[12] & 0xF, 0x9);  // Still airborne, updated, true track.
+    for (int i = 5; i <= 10; i++) EXPECT_EQ(msg[i], 0) << "latitude / longitude byte " << i;
+    EXPECT_EQ(msg[13] >> 4, 0);                          // NIC.
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), 0xFFF);   // Altitude.
+    EXPECT_EQ(((msg[15] & 0xF) << 8) | msg[16], 0x800);  // Vertical rate.
+    EXPECT_NE((msg[14] << 4) | (msg[15] >> 4), 0xFFF);   // Speed is still valid.
 }
