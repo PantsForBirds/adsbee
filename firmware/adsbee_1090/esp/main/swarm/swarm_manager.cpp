@@ -185,11 +185,7 @@ bool SwarmManager::Online() { return comms_manager.HasIP(); }
 
 bool SwarmManager::GetIdentity(AutoUpdatePlatform::Identity& identity) {
     if (auto_update_manager.Busy()) return false;  // It uses the same RP2040 request.
-    bool ok = auto_update_manager.GetIdentity(identity);
-    // Keep the OTA keys only as long as the report needs them (the updater keeps its own copy).
-    object_dictionary.device_identity_valid = false;
-    memset(&object_dictionary.device_identity, 0, sizeof(object_dictionary.device_identity));
-    return ok;
+    return auto_update_manager.GetIdentity(identity);
 }
 
 bool SwarmManager::Http(const AutoUpdatePlatform::HttpRequest& request, AutoUpdatePlatform::HttpResult& result,

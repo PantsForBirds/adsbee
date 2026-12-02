@@ -2,15 +2,14 @@
 // winglet_self_test.cpp in the ESP32 application). Rejected on any other board.
 #include <cstring>
 
+#include "bsp.hh"
 #include "comms.hh"
 #include "object_dictionary.hh"
 #include "settings.hh"
 #include "spi_coprocessor.hh"
 
 CPP_AT_CALLBACK(CommsManager::ATWingletTestCallback) {
-    SettingsManager::DeviceInfo device_info;
-    if (!SettingsManager::GetDeviceInfo(device_info) ||
-        device_info.GetPartNumber() != SettingsManager::DeviceInfo::kPNADSBeeWinglet) {
+    if (!bsp.IsWinglet()) {
         CPP_AT_ERROR("Not an ADSBee Winglet.");
     }
     if (op != '=' && op != '\0') {

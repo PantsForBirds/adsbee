@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "board_identity.hh"
 #include "comms.hh"
 #include "driver/i2c_master.h"
 #include "esp_heap_caps.h"
@@ -115,7 +116,7 @@ void WingletSelfTest::Help() {
 
 void WingletSelfTest::Rev() {
     const WingletBoardConfig& b = p_.board;
-    CONSOLE_PRINTF("REV: part code '%s' -> %s%s\r\n", object_dictionary.device_identity.part_code,
+    CONSOLE_PRINTF("REV: part code '%s' -> %s%s\r\n", BoardIdentity::PartCode(),
                    WingletRevName(b.rev), b.rev_from_part_code ? "" : " (unknown revision letter, using Rev A)");
     CONSOLE_PRINTF("REV: buzzer=%s front_light=%s@%dHz sd_cd=%s mag_bus=%s battery=%umAh co_sensor=%d aht20=%d\r\n",
                    b.buzzer_drive == WingletBoardConfig::BuzzerDrive::kI2sAmplifier ? "NS4168 I2S" : "LEDC PWM",

@@ -322,8 +322,9 @@ bool SPICoprocessor::ExecuteSCCommandRequest(const ObjectDictionary::SCCommandRe
                 case ObjectDictionary::Address::kAddrDeviceIdentity: {
                     SettingsManager::DeviceIdentity identity;
                     SettingsManager::GetDeviceIdentity(identity);  // Without device info the ID is still sent.
-                    if (request.offset != 0 || request.len != sizeof(identity) ||
-                        !Write(request.addr, identity, write_requires_ack)) {
+                    // A key-free request gets only the first kDeviceIdentityNoKeysLen bytes.
+                    if (request.offset != 0 || !SettingsManager::DeviceIdentityLenIsValid(request.len) ||
+                        !Write(request.addr, identity, write_requires_ack, request.len)) {
                         CONSOLE_ERROR("SPICoprocessor::ExecuteSCCommandRequest",
                                       "Unable to write device identity to coprocessor.");
                         return false;

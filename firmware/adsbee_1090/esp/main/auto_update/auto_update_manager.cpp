@@ -3,6 +3,7 @@
 #include <cstring>
 #include <new>
 
+#include "board_identity.hh"
 #include "comms.hh"
 #include "device_info.hh"
 #include "esp_random.h"
@@ -48,10 +49,7 @@ void AutoUpdateManager::Update() {
             xSemaphoreTake(updater_mutex_, portMAX_DELAY);
             delete updater_;
             updater_ = nullptr;
-            xSemaphoreGive(updater_mutex_);
-            // The OTA keys are only kept while the feature is on.
-            object_dictionary.device_identity_valid = false;
-            memset(&object_dictionary.device_identity, 0, sizeof(object_dictionary.device_identity));
+            xSemaphoreGive(updater_mutex_);  // Its copy of the OTA keys went with it.
             low_memory_ = false;
         }
         return;
@@ -214,23 +212,9 @@ bool AutoUpdateManager::Enabled() { return settings_manager.settings.auto_update
 bool AutoUpdateManager::Online() { return comms_manager.HasIP(); }
 
 bool AutoUpdateManager::GetIdentity(Identity& identity) {
-    object_dictionary.device_identity_valid = false;
-    if (!object_dictionary.RequestSCCommand(ObjectDictionary::SCCommandRequest{
-            .command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
-            .addr = ObjectDictionary::Address::kAddrDeviceIdentity,
-            .offset = 0,
-            .len = sizeof(SettingsManager::DeviceIdentity)})) {
-        return false;
-    }
-    uint32_t start_ms = NowMs();
-    while (!object_dictionary.device_identity_valid) {
-        if (NowMs() - start_ms > kIdentityTimeoutMs) {
-            CONSOLE_ERROR("AutoUpdateManager::GetIdentity", "No device identity from the RP2040.");
-            return false;
-        }
-        vTaskDelay(pdMS_TO_TICKS(50));
-    }
-    const SettingsManager::DeviceIdentity& id = object_dictionary.device_identity;
+    // The only request with the OTA keys.
+    SettingsManager::DeviceIdentity id;
+    if (!BoardIdentity::Request(id, /*with_keys=*/true)) return false;
     snprintf(identity.unique_id, sizeof(identity.unique_id), "%02X%02X%02X%02X%02X%02X%02X%02X", id.unique_id[0],
              id.unique_id[1], id.unique_id[2], id.unique_id[3], id.unique_id[4], id.unique_id[5], id.unique_id[6],
              id.unique_id[7]);
@@ -242,6 +226,7 @@ bool AutoUpdateManager::GetIdentity(Identity& identity) {
     for (uint16_t i = 0; i < SettingsManager::DeviceInfo::kNumOTAKeys; i++) {
         strncpy(identity.ota_keys[i], id.ota_keys[i], sizeof(identity.ota_keys[i]) - 1);
     }
+    memset(&id, 0, sizeof(id));
     return true;
 }
 

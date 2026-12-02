@@ -41,7 +41,9 @@ class BSP {
         // Board-specific value overrides based on part number stored in flash or EEPROM.
         SettingsManager::DeviceInfo device_info;
         if (settings_manager.GetDeviceInfo(device_info)) {
-            switch (device_info.GetPartNumber()) {
+            part_number = device_info.GetPartNumber();
+            part_rev = device_info.GetPartRev();
+            switch (part_number) {
                 case SettingsManager::DeviceInfo::kPNADSBeeWinglet:
                     gnss_module_type = kGNSSModuleUbloxMAXM10;
                     [[fallthrough]];  // Winglet is a 1090 variant with a MAX-M10 populated; shares ESP32 / Sub-GHz
@@ -69,6 +71,11 @@ class BSP {
     }
 
     bool has_eeprom = false;
+
+    // From the device info, read once at boot (0 and '\0' without device info). The RP2040's answer to "which board".
+    uint32_t part_number = 0;
+    char part_rev = '\0';
+    bool IsWinglet() const { return part_number == SettingsManager::DeviceInfo::kPNADSBeeWinglet; }
 
     // GNSS module populated on this board, selected from the part number in the constructor switch above.
     enum GNSSModuleType : uint8_t {
