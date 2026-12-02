@@ -1,3 +1,5 @@
+#include "hardware/structs/vreg_and_chip_reset.h"  // RP2040 reset cause (t-0532)
+#include "hardware/watchdog.h"
 #include <stdio.h>  // for printing
 
 #include <cctype>    // for isalnum
@@ -498,6 +500,19 @@ CPP_AT_CALLBACK(CommsManager::ATBootloader) {
     }
 }
 
+// Why the RP2040 last reset (t-0532). The RP2040 holds the ESP32 in reset (EN) while it boots, so every RP2040 reset
+// is also an ESP32 power-on (ESP32 reset reason 1 POWERON): this tells a brown-out on the power path from a watchdog
+// or the RUN pin. The watchdog reason is checked first: a watchdog reset leaves CHIP_RESET as it was.
+static const char* Rp2040ResetCause() {
+    if (watchdog_enable_caused_reboot()) return "WATCHDOG TIMEOUT (main loop stalled)";
+    if (watchdog_caused_reboot()) return "WATCHDOG (forced: reboot command, fault handler or firmware update)";
+    const uint32_t r = vreg_and_chip_reset_hw->chip_reset;
+    if (r & VREG_AND_CHIP_RESET_CHIP_RESET_HAD_PSM_RESTART_BITS) return "DEBUGGER";
+    if (r & VREG_AND_CHIP_RESET_CHIP_RESET_HAD_RUN_BITS) return "RUN PIN";
+    if (r & VREG_AND_CHIP_RESET_CHIP_RESET_HAD_POR_BITS) return "POWER-ON / BROWN-OUT";
+    return "unknown";
+}
+
 // ESP32 health (t-0532): main loop, main task stack, internal heap low-water marks and bounded waits that timed out.
 // Read on demand; a firmware without it just prints that it is unavailable.
 static void PrintESP32Health() {
@@ -572,6 +587,7 @@ CPP_AT_CALLBACK(CommsManager::ATDeviceInfoCallback) {
                 FaultRecord::Format(HardFault::BootState(), fault_str, sizeof(fault_str));
                 CPP_AT_PRINTF("RP2040 Last Fault: %s\r\n", fault_str);
             }
+            CPP_AT_PRINTF("RP2040 Reset Cause: %s\r\n", Rp2040ResetCause());
             CPP_AT_PRINTF("RP2040 Aircraft Dictionary: %u aircraft max\r\n",
                           (unsigned)AircraftDictionary::kMaxNumAircraft);
             CPP_AT_PRINTF("RP2040 Report frames dropped:");
