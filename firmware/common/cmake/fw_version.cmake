@@ -1,6 +1,7 @@
-# Derives the ADSBee 1421 firmware version from its single source of truth: the
-# kFirmwareVersion{Major,Minor,Patch,ReleaseCandidate} constants in ti/object_dictionary/
-# object_dictionary.cpp. Shared by the ti and programmer builds so
+# Derives a firmware version from its single source of truth: the
+# kFirmwareVersion{Major,Minor,Patch,ReleaseCandidate} constants in the given object_dictionary.cpp
+# (ADSBee 1421: ti/object_dictionary/; ADSBee 1090: common/coprocessor/). Shared by the 1421 ti and
+# programmer builds and the 1090 pico build so
 # the parse logic exists once in CMake. (The same regexes also live in programmer/scripts/
 # hex_to_c.py, which bakes kFirmwareVersionStr into the programmer image, and in
 # .github/workflows/firmware.yml -- keep the three in sync if the format ever changes.)
