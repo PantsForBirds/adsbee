@@ -94,6 +94,17 @@ void WingletSelfTest::Run(const char* command) {
     }
 }
 
+namespace {
+void PrintEpdTuning(const DisplayEpdW21::Tuning& n, const char* suffix) {
+    static const char* const kLuts[] = {"PLAIN", "REINF", "FAST5"};
+    static const char* const kStyles[] = {"FIX", "NEW", "OLD"};
+    CONSOLE_PRINTF("EPD: tuning STYLE=%s SKIND=%s SETTLE=%d PERFULL=%d FULL=%s PCTRL=%02X SCTRL=%02X LUT=%s FRAMES=%u%s\r\n",
+                   kStyles[(int)n.style], n.settle_kind == epd::SettleKind::kHold ? "HOLD" : "REDRIVE",
+                   n.settle_passes, n.partials_per_full, n.fast_full ? "FAST" : "NORMAL", n.partial_ctrl,
+                   n.settle_ctrl, n.lut < 0 ? "OTP" : kLuts[n.lut], n.lut_frames, suffix);
+}
+}  // namespace
+
 void WingletSelfTest::Epd(char* args[], int num_args) {
     DisplayEpdW21& epd = p_.epd;
     if (num_args > 0 && strcasecmp(args[0], "RESET") == 0) {
@@ -120,6 +131,14 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
             t.fast_full = strcasecmp(val, "FAST") == 0 || strcmp(val, "1") == 0;
         } else if (strcasecmp(key, "SETTLE") == 0) {
             t.settle_passes = (int)strtol(val, nullptr, 0);
+        } else if (strcasecmp(key, "STYLE") == 0) {  // t-0543 A/B: FIX (default) | NEW (t-0532) | OLD (jason/winglet)
+            if (strcasecmp(val, "NEW") == 0) t.style = epd::Style::kNew;
+            else if (strcasecmp(val, "OLD") == 0) t.style = epd::Style::kOld;
+            else t.style = epd::Style::kFix;
+        } else if (strcasecmp(key, "SKIND") == 0) {  // FIX settle pass: REDRIVE (default) | HOLD
+            t.settle_kind = strcasecmp(val, "HOLD") == 0 ? epd::SettleKind::kHold : epd::SettleKind::kRedrive;
+        } else if (strcasecmp(key, "PERFULL") == 0) {  // content partials per full (-1 default 25, 0 never)
+            t.partials_per_full = (int)strtol(val, nullptr, 0);
         } else if (strcasecmp(key, "LUT") == 0) {
             if (strcasecmp(val, "PLAIN") == 0) t.lut = (int)DisplayEpdW21::PartialLut::kPlain;
             else if (strcasecmp(val, "REINF") == 0) t.lut = (int)DisplayEpdW21::PartialLut::kReinforce;
@@ -127,16 +146,12 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
             else t.lut = -1;
             t.lut_frames = (uint8_t)ArgOr(args, num_args, 2, 0);
         } else {
-            CONSOLE_PRINTF("EPD: unknown '%s' (RESET DEFAULTS PCTRL SCTRL FULL SETTLE LUT)\r\n", key);
+            CONSOLE_PRINTF("EPD: unknown '%s' (RESET DEFAULTS STYLE SKIND PERFULL PCTRL SCTRL FULL SETTLE LUT)\r\n", key);
             return;
         }
         epd.SetTuning(t);
         epd.ResetTiming();
-        const DisplayEpdW21::Tuning& n = epd.tuning();
-        static const char* const kLuts[] = {"PLAIN", "REINF", "FAST5"};
-        CONSOLE_PRINTF("EPD: tuning PCTRL=%02X SCTRL=%02X FULL=%s SETTLE=%d LUT=%s FRAMES=%u (timing reset)\r\n",
-                       n.partial_ctrl, n.settle_ctrl, n.fast_full ? "FAST" : "NORMAL", n.settle_passes,
-                       n.lut < 0 ? "OTP" : kLuts[n.lut], n.lut_frames);
+        PrintEpdTuning(epd.tuning(), " (timing reset)");
         return;
     }
     using S = DisplayEpdW21::TimingStat;
@@ -158,13 +173,7 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
     }
     line("draw", t.draw);
     line("poll gap", t.poll_gap);
-    {
-        const DisplayEpdW21::Tuning& n = epd.tuning();
-        static const char* const kLuts[] = {"PLAIN", "REINF", "FAST5"};
-        CONSOLE_PRINTF("EPD: tuning PCTRL=%02X SCTRL=%02X FULL=%s SETTLE=%d LUT=%s FRAMES=%u\r\n", n.partial_ctrl,
-                       n.settle_ctrl, n.fast_full ? "FAST" : "NORMAL", n.settle_passes,
-                       n.lut < 0 ? "OTP" : kLuts[n.lut], n.lut_frames);
-    }
+    PrintEpdTuning(epd.tuning(), "");
     CONSOLE_PRINTF("EPD: busy = activation to first idle read (upper bound by the poll gap)\r\n");
 }
 
@@ -184,8 +193,9 @@ void WingletSelfTest::Help() {
         "  LIGHT[,pct[,s]]          hold the front light at pct (default 100%, 10 s)",
         "  BUTTONS[,s]              print button changes for s seconds (default 15)",
         "  EPD[,RESET]              e-paper refresh timing: BUSY time per refresh kind, push, draw, poll gap",
-        "  EPD,<key>,<val>          EXPERIMENTAL refresh tuning, RAM only: PCTRL/SCTRL FC|CC|0C, FULL NORMAL|FAST,",
-        "                           SETTLE n (-1 default), LUT OTP|PLAIN|REINF|FAST5[,frames], DEFAULTS",
+        "  EPD,<key>,<val>          refresh A/B + tuning, RAM only: STYLE FIX|NEW|OLD, SKIND REDRIVE|HOLD,",
+        "                           SETTLE n, PERFULL n (-1 = default), FULL NORMAL|FAST, PCTRL/SCTRL FC|CC|0C,",
+        "                           LUT OTP|PLAIN|REINF|FAST5[,frames], DEFAULTS",
         "  ALL                      REV, I2C, BATT, MAG, IMU, SD (256 KB), BUZZER",
     };
     for (const char* line : kLines) {

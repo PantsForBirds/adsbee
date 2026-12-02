@@ -126,6 +126,19 @@ bool DisplayEpdW21::Init(bool init_spi_bus) {
     ESP_LOGE(kTag, "Canvas framebuffer allocation failed");
     return false;
   }
+  // Frame history for the partial old image (t-0543): the last pushed frame and the one before it, in PSRAM.
+  if (!plan_.has_history()) {
+    const size_t len = canvas_->byte_size();
+    uint8_t* a = static_cast<uint8_t*>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    uint8_t* b = static_cast<uint8_t*>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (a == nullptr || b == nullptr) {
+      ESP_LOGE(kTag, "Frame history allocation failed: partials write the new image only (no explicit old image)");
+      heap_caps_free(a);
+      heap_caps_free(b);
+      a = b = nullptr;
+    }
+    plan_.Attach(a, b, len);
+  }
 
   if (init_spi_bus) {
     spi_bus_config_t bus_cfg = {};
@@ -299,7 +312,7 @@ void DisplayEpdW21::Display(uint8_t* image) {
   // refresh disturbs the partial baseline, so the next DisplayFast() must
   // re-stage its base image and ping-pong reference.
   ReleaseBus();
-  partial_ready_   = false;
+  plan_.Invalidate();
   faster_ready_    = false;
   reuse_ok_        = false;
   tuned_lut_ready_ = false;
@@ -328,7 +341,7 @@ void DisplayEpdW21::WhiteScreen() {
   }
   TriggerUpdate();  // full refresh for a clean white baseline.
   ReleaseBus();
-  partial_ready_   = false;
+  plan_.Invalidate();
   faster_ready_    = false;
   reuse_ok_        = false;
   tuned_lut_ready_ = false;
@@ -393,7 +406,8 @@ void DisplayEpdW21::Recover() {
   // Forget the staged waveform / partial base: the next push re-stages them
   // with a full refresh. InitFast() pulses RST (clearing a wedged controller)
   // and reloads the fast LUT; its waits are bounded.
-  fast_ready_ = partial_ready_ = faster_ready_ = false;
+  fast_ready_ = faster_ready_ = false;
+  plan_.Invalidate();
   needs_recovery_ = false;
   InitFast();
 }
@@ -644,78 +658,74 @@ bool DisplayEpdW21::InitFast() {
   return true;
 }
 
-bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
-  // 0x37 Display Option (see SSD1680_LUT_FORMAT.md §4): byte F bit6 enables RAM
-  // ping-pong for Display Mode 2, so each differential update auto-promotes the
-  // new frame to the "old" reference (no manual 0x26 re-stage). All other bytes
-  // left at default. DisplayFaster() sets conflicting state, so invalidate it here.
+void DisplayEpdW21::Execute(const epd::Step& step, RefreshClass cls, int64_t start_us) {
+  // One push, exactly as epd::RamPlan planned it and epd::EmitStep() orders it (t-0543). Bus held throughout.
+  if (!step.push) return;
+  struct Sink {
+    DisplayEpdW21* d;
+    void Cmd(uint8_t c) { d->WriteCommand(c); }
+    void Data(uint8_t v) { d->WriteData(v); }
+    void Ram(uint8_t bank, const uint8_t* img) { d->WriteRamFull(bank, img); }
+  } sink{this};
+  AcquireBus();
+  epd::EmitStep(step, sink);
+  NoteActivation(cls, start_us);
+  ReleaseBus();
+  reuse_ok_ = !step.full;  // after a partial its Display Mode 2 LUT is loaded and clock + analog are on
+}
+
+void DisplayEpdW21::PrepareOtpPath() {
+  // A style change, or a register-LUT path, may have left 0x37 overwritten: a hardware reset restores the POR /
+  // OTP state before the next OTP refresh (InitFast(): RST, SWRESET, temperature + LUT load; bounded waits).
+  if (reinit_pending_ || !fast_ready_) {
+    reinit_pending_ = false;
+    InitFast();
+  }
   faster_ready_    = false;
   tuned_lut_ready_ = false;
-  reuse_ok_        = false;  // the full refresh loads the Display Mode 1 (full) LUT
+}
+
+bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
+  // Full (OTP) refresh of `base` that also stages it as the partial base: 0x24 = 0x26 = base (vendor
+  // EPD_SetRAMValue_BaseMap), Display Mode 1. 0x37 only in the legacy styles (epd_ram_plan.hh).
+  PrepareOtpPath();
   const int64_t start = esp_timer_get_time();
-  AcquireBus();
-  WriteCommand(0x37);
-  WriteData(0x00);  // A
-  WriteData(0x00);  // B
-  WriteData(0x00);  // C
-  WriteData(0x00);  // D
-  WriteData(0x00);  // E
-  WriteData(0x40);  // F: bit6 = RAM ping-pong enable
-  WriteData(0x00);  // G
-  WriteData(0x00);  // H
-  WriteData(0x00);  // I
-  WriteData(0x00);  // J
-
-  // Lock the border so it does not flash during partial updates (vendor 0x3C=0x80).
-  WriteCommand(0x3C);
-  WriteData(0x80);
-
-  // Stage the base image into both RAM banks (0x24 = new, 0x26 = old reference)
-  // so the first differential update has something to diff against, then do one
-  // clean full refresh to display it. (Vendor EPD_SetRAMValue_BaseMap.)
-  WriteRamFull(0x24, base);
-  WriteRamFull(0x26, base);
-  const uint8_t full_ctrl = FullCtrl();  // 0xF4 = TriggerUpdate() unless Tuning::fast_full
-  WriteCommand(0x22);
-  WriteData(full_ctrl);
-  WriteCommand(0x20);  // full (OTP) refresh — the baseline
-  NoteActivation(RefreshClass::kFull, start);
-  ReleaseBus();
+  Execute(plan_.Rebase(base, FullCtrlByte()), RefreshClass::kFull, start);
   if (wait) WaitBusy();
-
-  partial_ready_ = true;
   return true;
 }
 
 void DisplayEpdW21::DisplayFast(uint8_t* image, RefreshClass cls) {
-  // True partial (differential, Display Mode 2) refresh: no full-screen flash,
-  // sub-second. The first call stages `image` as the base (blocking); subsequent
-  // calls are non-blocking differential updates against the previous frame.
+  // Partial (Display Mode 2) refresh, no flash, ~0.45 s, non-blocking. STYLE FIX (default): 0x26 = the frame now on
+  // the panel, 0x24 = `image`, so exactly the changed pixels get the transition waveforms. The first call (and the
+  // first after Display(), Recover() or a style change) is a non-blocking full refresh that stages the base instead.
   if (tuning_.lut >= 0) {
     DisplayTunedLut(image, cls);  // EXPERIMENTAL register-LUT path (t-0531 tuning)
     return;
   }
-  if (!partial_ready_) {
-    const bool wait = !restage_nonblocking_;  // after SetTuning(): the caller polls IsBusy()
-    restage_nonblocking_ = false;
-    InitPartial(image, wait);
-    return;  // base image is now shown; next call begins differential updates.
+  if (reinit_pending_ || !plan_.staged()) {
+    InitPartial(image, /*wait=*/false);
+    return;
   }
-
-  // 0x22 = 0xFC (shipped: TriggerPartialUpdate()). EXPERIMENTAL tuning may reuse the loaded LUT (0xCC / 0x0C), but
-  // only right after another partial, when that LUT is the OTP Display Mode 2 LUT and clock + analog are on.
+  // 0x22 = 0xFC: load temperature + the OTP Display Mode 2 LUT, enable clock + analog, display. EXPERIMENTAL tuning
+  // may reuse the loaded LUT (0xCC / 0x0C), but only right after another partial.
   uint8_t ctrl = 0xFC;
   if (reuse_ok_) ctrl = (cls == RefreshClass::kSettle) ? tuning_.settle_ctrl : tuning_.partial_ctrl;
   const int64_t start = esp_timer_get_time();
-  AcquireBus();
-  WriteRamFull(0x24, image);  // new frame into BW RAM
-  WriteCommand(0x22);
-  WriteData(ctrl);
-  WriteCommand(0x20);         // ping-pong promotes the new frame to the reference
-  NoteActivation(cls, start);
-  ReleaseBus();
-  reuse_ok_ = true;
-  // Non-blocking: caller polls IsBusy().
+  Execute(plan_.Partial(image, ctrl), cls, start);
+}
+
+bool DisplayEpdW21::DisplaySettle() {
+  if (tuning_.lut >= 0) {
+    DisplayTunedLut(canvas_->data(), RefreshClass::kSettle);
+    return true;
+  }
+  if (reinit_pending_ || !plan_.staged()) return false;
+  const uint8_t ctrl = reuse_ok_ ? tuning_.settle_ctrl : 0xFC;
+  const epd::Step step = plan_.Settle(canvas_->data(), ctrl, tuning_.settle_kind);
+  if (!step.push) return false;
+  Execute(step, RefreshClass::kSettle, esp_timer_get_time());
+  return true;
 }
 
 void DisplayEpdW21::DisplayFastRebase(uint8_t* image) {
@@ -741,28 +751,30 @@ void DisplayEpdW21::SetTuning(const Tuning& t) {
   if (n.lut > (int)PartialLut::kFast5Hz) n.lut = -1;
   if (n.lut < -1) n.lut = -1;
   if (n.settle_passes > 12) n.settle_passes = 12;
-  const bool path_changed = n.lut != tuning_.lut || (n.lut >= 0 && n.lut_frames != tuning_.lut_frames);
+  if ((int)n.style > (int)epd::Style::kOld) n.style = epd::Style::kFix;
+  if ((int)n.settle_kind > (int)epd::SettleKind::kHold) n.settle_kind = epd::SettleKind::kRedrive;
+  const bool path_changed = n.lut != tuning_.lut || (n.lut >= 0 && n.lut_frames != tuning_.lut_frames) ||
+                            n.style != tuning_.style;
+  const bool leaves_lut = tuning_.lut >= 0 && n.lut < 0;
   tuning_ = n;
+  plan_.set_style(n.style);
   if (path_changed) {  // the next push re-stages with a full refresh, without blocking the caller
-    partial_ready_       = false;
-    tuned_lut_ready_     = false;
-    reuse_ok_            = false;
-    restage_nonblocking_ = true;
+    plan_.Invalidate();
+    tuned_lut_ready_ = false;
+    reuse_ok_        = false;
+    // Back to the OTP path, or to FIX, after 0x37 may have been overwritten: hardware-reset the controller first.
+    if (leaves_lut || n.style == epd::Style::kFix) reinit_pending_ = true;
   }
 }
 
-uint8_t DisplayEpdW21::FullCtrl() {
-  if (!tuning_.fast_full) return 0xF4;  // 0xF7 & ~0x03: sensed temperature, OTP full LUT, display, analog stays on
-  // GxEPD2 GDEY027T91 useFastFullUpdate: force 100 C so the OTP search picks the fast full waveform, then load the
-  // LUT WITHOUT re-sensing the temperature (bit 5 clear). Bus must be held. The next 0xFC partial re-senses it.
-  WriteCommand(0x1A);
-  WriteData(0x64);
-  WriteData(0x00);
-  return 0xD4;  // 0xD7 & ~0x03
+uint8_t DisplayEpdW21::FullCtrlByte() const {
+  // 0xF4 (0xF7 & ~0x03): sensed temperature, OTP full LUT, display, analog stays on. 0xD4: the fast full after
+  // forcing 100 C (Execute() and RebaseTunedLut() write 0x1A first).
+  return tuning_.fast_full ? 0xD4 : 0xF4;
 }
 
 void DisplayEpdW21::RebaseTunedLut(const uint8_t* base) {
-  partial_ready_ = false;
+  plan_.Invalidate();
   faster_ready_  = false;
   reuse_ok_      = false;
   const int64_t start = esp_timer_get_time();
@@ -775,7 +787,12 @@ void DisplayEpdW21::RebaseTunedLut(const uint8_t* base) {
   WriteData(0x80);
   WriteRamFull(0x24, base);
   WriteRamFull(0x26, base);
-  const uint8_t full_ctrl = FullCtrl();
+  const uint8_t full_ctrl = FullCtrlByte();
+  if (full_ctrl == 0xD4) {  // fast full: force 100 C first
+    WriteCommand(0x1A);
+    WriteData(0x64);
+    WriteData(0x00);
+  }
   WriteCommand(0x22);
   WriteData(full_ctrl);  // bit 4: loads the OTP LUT, so the register LUT is uploaded after this refresh
   WriteCommand(0x20);
@@ -845,8 +862,9 @@ void DisplayEpdW21::DisplayTunedLut(uint8_t* image, RefreshClass cls) {
 bool DisplayEpdW21::InitFaster(const uint8_t* base, PartialLut lut) {
   // Stage the vendor custom-LUT partial path (vendor EPD_Part_Update_LUT's
   // register loads, hoisted out of the per-frame path). DisplayFast() sets a
-  // conflicting 0x37/ping-pong state, so invalidate it here.
-  partial_ready_   = false;
+  // conflicting 0x37/ping-pong state, so invalidate it here; the OTP path hardware-resets before its next refresh.
+  plan_.Invalidate();
+  reinit_pending_  = true;
   reuse_ok_        = false;
   tuned_lut_ready_ = false;
 

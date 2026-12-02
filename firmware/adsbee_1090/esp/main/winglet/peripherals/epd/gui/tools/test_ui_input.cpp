@@ -136,6 +136,18 @@ static void TestPressEvents() {
 }
 
 // Key-driven redraws bypass the 1 Hz cap and the dirty check; data-driven ones do not.
+// The t-0465..t-0532 refresh policy (AT+WINGLET_TEST=EPD,STYLE,NEW): full on every screen change, 6 settle passes
+// after every pushed frame including a full. The settle-pass mechanism tests below run on it; the t-0543 defaults
+// have their own tests (TestFixDefaults).
+static constexpr int kLegacySettle = 6;
+static RefreshPolicy Legacy() {
+    RefreshPolicy p;
+    p.set_settle_passes(kLegacySettle);
+    p.set_full_on_screen_change(true);
+    p.set_settle_after_full(true);
+    return p;
+}
+
 static void TestInputRefresh() {
     using K = RefreshKind;
     {  // a press right after a refresh is pushed at once (well inside the cap)
@@ -160,8 +172,16 @@ static void TestInputRefresh() {
         p.NoteInput();
         CHECK(p.Decide(7, 0, 100) == K::kPartial);
     }
-    {  // a press that changes screen gets the full refresh at once
+    {  // a press that changes screen is pushed at once as a partial (t-0543; the original loop did the same)
         RefreshPolicy p;
+        p.Decide(1, 0, 0);
+        p.NoteInput();
+        CHECK(p.WantsFrame(1, 10));
+        CHECK(p.Decide(2, 1, 10) == K::kPartial);
+        CHECK(p.Decide(3, 1, 20) == K::kNone);  // input consumed
+    }
+    {  // ...and as a full refresh with the t-0532 policy (STYLE NEW)
+        RefreshPolicy p = Legacy();
         p.Decide(1, 0, 0);
         p.NoteInput();
         CHECK(p.WantsFrame(1, 10));
@@ -186,21 +206,40 @@ static void TestInputRefresh() {
         p.NoteInput();
         CHECK(p.Decide(99, 0, 2000) == K::kPartial);  // never a slow full on a key press
         for (int i = 0; i < RefreshPolicy::kSettlePasses; i++)  // frozen data: the owed full waits for settling
-            CHECK(p.Decide(99, 0, 3000 + i) == K::kPartial);
+            CHECK(p.Decide(99, 0, 3000 + i) == K::kSettle);
         CHECK(p.Decide(99, 0, 4000) == K::kFull);  // then the ghost-clearing full once
-        for (int i = 0; i < RefreshPolicy::kSettlePasses; i++) CHECK(p.Decide(99, 0, 4001 + i) == K::kPartial);
+        CHECK(p.Decide(99, 0, 4001) == K::kNone);  // no settle passes after a full (it ends at full contrast)
         CHECK(p.Decide(99, 0, 5000) == K::kNone);
     }
 }
 
 static void TestRefresh() {
     using K = RefreshKind;
-    {  // first frame full; identical frames: kSettlePasses settle partials, then never again (frozen data)
+    {  // first frame full; identical frames: nothing more (no settle after a full), frozen data stays quiet
         RefreshPolicy p;
         CHECK(p.Decide(1, 0, 0) == K::kFull);
         int n = 0;
         for (uint32_t t = 10; t < 40000; t += 33) n += p.Decide(1, 0, t) != K::kNone;
+        CHECK(n == 0);
+    }
+    {  // a partial, then identical frames: kSettlePasses settle passes (kSettle), then never again
+        RefreshPolicy p;
+        CHECK(p.Decide(1, 0, 0) == K::kFull);
+        CHECK(p.Decide(2, 0, 1000) == K::kPartial);
+        int n = 0;
+        for (uint32_t t = 1010; t < 40000; t += 33) {
+            const K k = p.Decide(2, 0, t);
+            CHECK(k == K::kNone || k == K::kSettle);
+            n += k != K::kNone;
+        }
         CHECK(n == RefreshPolicy::kSettlePasses);
+    }
+    {  // t-0532 policy: kLegacySettle settle passes after the first full too
+        RefreshPolicy p = Legacy();
+        CHECK(p.Decide(1, 0, 0) == K::kFull);
+        int n = 0;
+        for (uint32_t t = 10; t < 40000; t += 33) n += p.Decide(1, 0, t) != K::kNone;
+        CHECK(n == kLegacySettle);
     }
     {  // changing every loop (30 Hz) -> partials at <= 1 Hz
         RefreshPolicy p;
@@ -229,8 +268,17 @@ static void TestRefresh() {
         CHECK(max_run == RefreshPolicy::kPartialsPerFull);
         CHECK(fulls == 3);
     }
-    {  // screen change -> full immediately, even inside the rate cap and with the same hash
+    {  // screen change -> pushed immediately as a partial, even inside the rate cap and with the same hash
         RefreshPolicy p;
+        p.Decide(5, 0, 0);
+        CHECK(p.Decide(6, 0, 1000) == K::kPartial);
+        CHECK(p.WantsFrame(1, 1100));
+        CHECK(p.Decide(6, 1, 1100) == K::kPartial);
+        CHECK(!p.WantsFrame(1, 1200));
+        CHECK(p.WantsFrame(1, 2100));
+    }
+    {  // t-0532 policy: screen change -> full immediately
+        RefreshPolicy p = Legacy();
         p.Decide(5, 0, 0);
         CHECK(p.Decide(6, 0, 1000) == K::kPartial);
         CHECK(p.WantsFrame(1, 1100));
@@ -299,7 +347,10 @@ static void TestWarningRefresh() {
     t += 1000;
     CHECK(p.Decide(100, 0, t, false) == RefreshKind::kFull);  // cleared: the owed full refresh comes
     t += 300;
-    CHECK(p.Decide(101, 1, t, true) == RefreshKind::kFull);   // a screen change is still a full refresh
+    CHECK(p.Decide(101, 1, t, true) == RefreshKind::kPartial);  // a screen change is a partial (t-0543)
+    RefreshPolicy q = Legacy();
+    q.Decide(1, 0, 0);
+    CHECK(q.Decide(2, 1, 300, true) == RefreshKind::kFull);  // t-0532 policy: a screen change is still a full refresh
 }
 
 // t-0528 settle passes. Model of the WingletApp::Update() EPD block: every loop (10 ms) the panel is
@@ -327,8 +378,9 @@ static std::vector<Push> RunLoop(RefreshPolicy& p, uint32_t t_end, Content conte
         } else {
             canvas = content(t);
             RefreshKind k = p.Decide(canvas, screen, t);
-            if (k != RefreshKind::kNone) {  // a partial of the frame already shown is a settle pass too
-                const bool same = !out.empty() && out.back().frame == canvas && k == RefreshKind::kPartial;
+            if (k != RefreshKind::kNone) {  // Decide()'s settle pass (kSettle) is recorded as a settle partial
+                const bool same = k == RefreshKind::kSettle;
+                if (same) k = RefreshKind::kPartial;
                 out.push_back({t, k, canvas, same});
                 busy_until = t + (k == RefreshKind::kFull ? 2000 : pass_ms);
             }
@@ -339,11 +391,10 @@ static std::vector<Push> RunLoop(RefreshPolicy& p, uint32_t t_end, Content conte
 
 static void TestSettle() {
     using K = RefreshKind;
-    const int S = RefreshPolicy::kSettlePasses;
-    CHECK(S >= 3 && S <= 12);
+    const int S = kLegacySettle;  // the settle-pass mechanism, on the t-0532 policy (see Legacy())
     auto no_keys = [](uint32_t) { return false; };
     {  // static screen: full, then exactly S back-to-back settle partials of the same frame, then quiet
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         auto v = RunLoop(p, 60000, [](uint32_t) { return 7u; }, no_keys);
         CHECK((int)v.size() == 1 + S);
         CHECK(v[0].kind == K::kFull);
@@ -354,7 +405,7 @@ static void TestSettle() {
         CHECK(p.settle_passes_left() == 0);
     }
     {  // one data change after quiet: one content partial + S settle passes, then quiet again
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         auto v = RunLoop(p, 60000, [](uint32_t t) { return t < 20000 ? 1u : 2u; }, no_keys);
         int content = 0, settle = 0, after = 0;
         for (auto& e : v) {
@@ -366,7 +417,7 @@ static void TestSettle() {
         CHECK(v.back().t < 20000 + 1000 + (uint32_t)S * 310);
     }
     {  // a change during settling restarts the count (S passes after the LAST change)
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         auto v = RunLoop(p, 60000, [](uint32_t t) { return t < 10000 ? 1u : (t < 11000 ? 2u : 3u); }, no_keys);
         int i3 = -1;
         for (int i = 0; i < (int)v.size(); i++) if (!v[i].settle && v[i].frame == 3u) i3 = i;
@@ -377,7 +428,7 @@ static void TestSettle() {
     }
     {  // content changing every 500 ms: panel refreshes continuously, new content at the ~1 Hz cap,
        // settle passes do not count toward kPartialsPerFull (full every kPartialsPerFull content changes)
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         auto v = RunLoop(p, 120000, [](uint32_t t) { return 100u + t / 500; }, no_keys);
         int fulls = 0, content = 0, settle = 0, run = 0;
         uint32_t max_gap = 0;
@@ -396,7 +447,7 @@ static void TestSettle() {
             if (!v[i].settle && !v[i - 1].settle && v[i].kind != K::kFull) CHECK(v[i].t - v[i - 1].t >= 1000);
     }
     {  // key press mid-settle: pushed on the first idle loop (not after the remaining passes), restarts settling
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         uint32_t frame = 1;
         auto v = RunLoop(p, 30000, [&](uint32_t t) { return t >= 5000 ? 9u : frame; },
                          [](uint32_t t) { return t == 5000; });
@@ -407,38 +458,38 @@ static void TestSettle() {
     }
     {  // t-0531 tuning hook: the settle-pass count can be changed at run time (0..12)
         for (int n : {0, 2, 12}) {
-            RefreshPolicy p;
+            RefreshPolicy p = Legacy();
             p.set_settle_passes(n);
             auto v = RunLoop(p, 60000, [](uint32_t) { return 7u; }, no_keys);
             CHECK((int)v.size() == 1 + n);
         }
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         p.set_settle_passes(99);
         CHECK(p.settle_passes() == 12);
         p.set_settle_passes(-3);
         CHECK(p.settle_passes() == 0);
     }
     {  // Decide() directly: within the cap an unchanged frame gives the settle passes, a changed one waits
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         CHECK(p.Decide(1, 0, 0) == K::kFull);
         CHECK(p.Decide(2, 0, 300) == K::kNone);  // new content inside the cap: deferred...
         CHECK(!p.TakeSettlePass());               // ...and the canvas no longer holds frame 1: no re-push
-        CHECK(p.Decide(1, 0, 400) == K::kPartial);  // canvas back to frame 1: settle pass
+        CHECK(p.Decide(1, 0, 400) == K::kSettle);  // canvas back to frame 1: settle pass
         CHECK(p.TakeSettlePass());
         CHECK(p.settle_passes_left() == S - 2);
         CHECK(p.Decide(2, 0, 1000) == K::kPartial);  // the deferred change, restarting the count
         CHECK(p.settle_passes_left() == S);
     }
     {  // an owed full refresh waits until settling ends; settle passes never trigger it
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         p.Decide(0, 0, 0);
         uint32_t t = 0;
         for (int i = 1; i <= RefreshPolicy::kPartialsPerFull; i++) CHECK(p.Decide(i, 0, t += 1000) == K::kPartial);
-        for (int i = 0; i < S; i++) CHECK(p.Decide(RefreshPolicy::kPartialsPerFull, 0, t += 1000) == K::kPartial);
+        for (int i = 0; i < S; i++) CHECK(p.Decide(RefreshPolicy::kPartialsPerFull, 0, t += 1000) == K::kSettle);
         CHECK(p.Decide(RefreshPolicy::kPartialsPerFull, 0, t += 1000) == K::kFull);
     }
     {  // ...but new content when the full is owed gets it at once (as before t-0528); never with a Warning up
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         p.Decide(0, 0, 0);
         uint32_t t = 0;
         for (int i = 1; i <= RefreshPolicy::kPartialsPerFull; i++) p.Decide(i, 0, t += 1000);
@@ -474,14 +525,14 @@ static std::vector<Push> RunLoopAhead(RefreshPolicy& p, uint32_t t_end, Content 
                 canvas = content(t);
                 RefreshKind k = p.Decide(canvas, screen, t);
                 if (k != RefreshKind::kNone) {
-                    const bool same = !out.empty() && out.back().frame == canvas && k == RefreshKind::kPartial;
-                    record(t, k, same);
+                    const bool same = k == RefreshKind::kSettle;
+                    record(t, same ? RefreshKind::kPartial : k, same);
                 }
             }
         } else if (p.input_pending()) {
             canvas = content(t);
             RefreshKind k = p.Decide(canvas, screen, t);
-            if (ahead != RefreshKind::kFull && k != RefreshKind::kNone) ahead = k;
+            if (ahead != RefreshKind::kFull && (k == RefreshKind::kFull || k == RefreshKind::kPartial)) ahead = k;
         }
     }
     return out;
@@ -489,11 +540,11 @@ static std::vector<Push> RunLoopAhead(RefreshPolicy& p, uint32_t t_end, Content 
 
 static void TestDrawAhead() {
     using K = RefreshKind;
-    const int S = RefreshPolicy::kSettlePasses;
+    const int S = kLegacySettle;
     auto no_keys = [](uint32_t) { return false; };
     auto screen0 = [](uint32_t) { return 0; };
     {  // no keys: exactly the same pushes as the t-0528 loop
-        RefreshPolicy a, b;
+        RefreshPolicy a = Legacy(), b = Legacy();
         auto content = [](uint32_t t) { return t < 10000 ? 1u : (t < 11000 ? 2u : 100u + t / 700); };
         auto va = RunLoop(a, 60000, content, no_keys);
         auto vb = RunLoopAhead(b, 60000, content, no_keys, screen0);
@@ -502,7 +553,7 @@ static void TestDrawAhead() {
             CHECK(va[i].t == vb[i].t && va[i].kind == vb[i].kind && va[i].frame == vb[i].frame && va[i].settle == vb[i].settle);
     }
     {  // key press mid-settle (first settle pass runs 2000-2300): drawn at the key, pushed on the first idle loop, then S settle passes of it
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         auto v = RunLoopAhead(p, 30000, [](uint32_t t) { return t >= 2150 ? 9u : 1u; },
                               [](uint32_t t) { return t == 2150; }, screen0);
         int ik = -1, before = -1;
@@ -517,7 +568,7 @@ static void TestDrawAhead() {
         for (int i = ik + 1; i < (int)v.size(); i++) CHECK(v[i].settle && v[i].frame == 9u);
     }
     {  // two presses during one busy period: one push, with the later frame
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         auto v = RunLoopAhead(p, 30000, [](uint32_t t) { return t >= 2200 ? 12u : (t >= 2150 ? 11u : 1u); },
                               [](uint32_t t) { return t == 2150 || t == 2200; }, screen0);
         int n11 = 0, n12 = 0;
@@ -525,7 +576,7 @@ static void TestDrawAhead() {
         CHECK(n11 == 0 && n12 == 1 + S);
     }
     {  // a key that changes screen while busy stays a full refresh even if a second key (same screen) follows
-        RefreshPolicy p;
+        RefreshPolicy p = Legacy();
         auto v = RunLoopAhead(p, 30000, [](uint32_t t) { return t >= 2200 ? 22u : (t >= 2150 ? 21u : 1u); },
                               [](uint32_t t) { return t == 2150 || t == 2200; },
                               [](uint32_t t) { return t >= 2150 ? 1 : 0; });
@@ -533,6 +584,53 @@ static void TestDrawAhead() {
         for (int i = 0; i < (int)v.size(); i++) if (i22 < 0 && v[i].frame == 22u) i22 = i;
         CHECK(i22 > 0 && v[i22].kind == K::kFull);
         for (auto& e : v) CHECK(e.frame != 21u);
+    }
+}
+
+// t-0543 defaults (STYLE FIX): screen changes are partials, kSettlePasses (1) settle pass after a partial and none
+// after a full, a full every kPartialsPerFull content partials (none with set_partials_per_full(0)).
+static void TestFixDefaults() {
+    using K = RefreshKind;
+    const int S = RefreshPolicy::kSettlePasses;
+    CHECK(S == 1);
+    CHECK(!RefreshPolicy::kFullOnScreenChange);
+    auto no_keys = [](uint32_t) { return false; };
+    {  // static screen: the first full only, then quiet (no visible re-pushes of an unchanged screen)
+        RefreshPolicy p;
+        auto v = RunLoop(p, 60000, [](uint32_t) { return 7u; }, no_keys);
+        CHECK(v.size() == 1u && v[0].kind == K::kFull);
+    }
+    {  // one data change: one content partial + S settle passes (re-drives), then quiet
+        RefreshPolicy p;
+        auto v = RunLoop(p, 60000, [](uint32_t t) { return t < 20000 ? 1u : 2u; }, no_keys);
+        CHECK((int)v.size() == 1 + 1 + S);
+        CHECK(v[1].kind == K::kPartial && !v[1].settle && v[1].frame == 2u);
+        for (int i = 2; i < (int)v.size(); i++) CHECK(v[i].settle && v[i].frame == 2u && v[i].t <= v[i - 1].t + 310);
+    }
+    {  // menu step (key + screen change): a partial on the first idle loop, then S settle passes, no full
+        RefreshPolicy p;
+        auto v = RunLoopAhead(p, 30000, [](uint32_t t) { return t >= 5000 ? 9u : 1u; },
+                              [](uint32_t t) { return t == 5000; }, [](uint32_t t) { return t >= 5000 ? 3 : 0; });
+        CHECK((int)v.size() == 1 + 1 + S);
+        CHECK(v[1].kind == K::kPartial && v[1].frame == 9u && v[1].t == 5000);
+        for (auto& e : v) if (&e != &v[0]) CHECK(e.kind != K::kFull);
+    }
+    {  // periodic ghost-clearing full every kPartialsPerFull content partials; settle passes between, none after it
+        RefreshPolicy p;
+        auto v = RunLoop(p, 200000, [](uint32_t t) { return 100u + t / 1000; }, no_keys);
+        int run = 0, fulls = 0;
+        for (size_t i = 1; i < v.size(); i++) {
+            if (v[i].settle) { CHECK(v[i - 1].kind != K::kFull); continue; }
+            if (v[i].kind == K::kFull) { CHECK(run == RefreshPolicy::kPartialsPerFull); run = 0; fulls++; }
+            else run++;
+        }
+        CHECK(fulls >= 6);
+    }
+    {  // PERFULL 0 (the original loop had no fulls): never a full after the first frame
+        RefreshPolicy p;
+        p.set_partials_per_full(0);
+        auto v = RunLoop(p, 200000, [](uint32_t t) { return 100u + t / 1000; }, no_keys);
+        for (size_t i = 1; i < v.size(); i++) CHECK(v[i].kind != K::kFull);
     }
 }
 
@@ -545,6 +643,7 @@ int main() {
     TestInputRefresh();
     TestSettle();
     TestDrawAhead();
+    TestFixDefaults();
     printf(g_fail ? "%d FAILED\n" : "all ui_input tests passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

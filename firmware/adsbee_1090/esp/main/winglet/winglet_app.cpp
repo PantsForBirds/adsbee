@@ -318,9 +318,35 @@ void WingletApp::Update() {
     }
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
     if (d.epd_ok && d.screens.IsInitialized()) {
-        {  // EXPERIMENTAL settle-pass count from AT+WINGLET_TEST=EPD,SETTLE (t-0531; -1 = the shipped default)
-            const int n = d.epd.tuning().settle_passes;
-            d.epd_refresh.set_settle_passes(n < 0 ? winglet_ui::RefreshPolicy::kSettlePasses : n);
+        // A/B hook AT+WINGLET_TEST=EPD,... (RAM only; t-0531, t-0543). STYLE NEW reproduces the t-0465..t-0532
+        // loop (full on screen change, 6 settle passes of the unchanged image, also after a full).
+        const DisplayEpdW21::Tuning& tune = d.epd.tuning();
+        const bool style_new = tune.style == epd::Style::kNew;
+        if (tune.style != epd_style_) {  // the driver re-stages on its next push: make there be one
+            epd_style_ = tune.style;
+            d.epd_refresh.NoteUrgent();
+        }
+        {
+            const int n = tune.settle_passes;
+            d.epd_refresh.set_settle_passes(n >= 0 ? n : (style_new ? 6 : winglet_ui::RefreshPolicy::kSettlePasses));
+            d.epd_refresh.set_full_on_screen_change(style_new || winglet_ui::RefreshPolicy::kFullOnScreenChange);
+            d.epd_refresh.set_settle_after_full(style_new);
+            d.epd_refresh.set_partials_per_full(tune.partials_per_full >= 0 ? tune.partials_per_full
+                                                                            : winglet_ui::RefreshPolicy::kPartialsPerFull);
+        }
+        if (tune.style == epd::Style::kOld) {
+            // The original jason/winglet loop: whenever the panel is idle, draw and push a partial (no dirty check,
+            // no rate cap, no full refresh after the first frame), so the screen refreshes back to back.
+            if (!epd_busy) {
+                Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdDraw);
+                const int64_t t0 = esp_timer_get_time();
+                d.screens.Draw(d.epd.canvas());
+                d.epd.RecordDraw((uint32_t)(esp_timer_get_time() - t0));
+                Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
+                d.epd.DisplayFast();
+            }
+            epd_ahead_ = winglet_ui::RefreshKind::kNone;
+            return;
         }
         const auto draw_and_decide = [&]() {
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdDraw);
@@ -337,6 +363,8 @@ void WingletApp::Update() {
                 d.epd.DisplayFastRebase();  // full OTP refresh + new partial base, non-blocking
             } else if (kind == winglet_ui::RefreshKind::kPartial) {
                 d.epd.DisplayFast();  // OTP partial against the previous frame, non-blocking
+            } else if (kind == winglet_ui::RefreshKind::kSettle) {
+                d.epd.DisplaySettle();  // re-drive the last change, non-blocking
             }
         };
         if (!epd_busy) {
@@ -351,7 +379,10 @@ void WingletApp::Update() {
         } else if (d.epd_refresh.input_pending()) {
             // Draw-ahead. A later key press while still busy redraws it; a full refresh owed by an earlier draw stays.
             const winglet_ui::RefreshKind kind = draw_and_decide();
-            if (epd_ahead_ != winglet_ui::RefreshKind::kFull && kind != winglet_ui::RefreshKind::kNone) epd_ahead_ = kind;
+            if (epd_ahead_ != winglet_ui::RefreshKind::kFull &&
+                (kind == winglet_ui::RefreshKind::kFull || kind == winglet_ui::RefreshKind::kPartial)) {
+                epd_ahead_ = kind;
+            }
         }
     }
 }

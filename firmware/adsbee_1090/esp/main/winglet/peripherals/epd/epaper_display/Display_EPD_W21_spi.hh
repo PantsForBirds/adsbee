@@ -6,6 +6,7 @@
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
 #include "winglet_bsp.hh"
+#include "epd_ram_plan.hh"
 #include "peripherals/epd/gui/canvas.hh"
 #include "peripherals/fxl6408.hh"
 
@@ -119,6 +120,14 @@ class DisplayEpdW21 {
     int lut = -1;
     // Register LUT only: Group0 TP[A] frames (0 = the table's own value).
     uint8_t lut_frames = 0;
+    // t-0543 A/B: which panel command sequence and refresh loop (epd_ram_plan.hh). FIX is the shipped default;
+    // NEW = t-0465..t-0532 (0x37 write, 0x24-only partials, full on screen change, 6 settle passes); OLD = the
+    // original jason/winglet loop (same panel commands as NEW, back-to-back partials, no full after the first).
+    epd::Style style = epd::Style::kFix;
+    // FIX settle passes: re-drive the last change (0x26 = the frame before it) or hold (0x26 = 0x24).
+    epd::SettleKind settle_kind = epd::SettleKind::kRedrive;
+    // Content partials between two ghost-clearing full refreshes (-1: RefreshPolicy::kPartialsPerFull).
+    int partials_per_full = -1;
   };
   const Tuning& tuning() const { return tuning_; }
   // Applies new tuning; a waveform-path change makes the next push a (non-blocking) full re-stage.
@@ -189,8 +198,12 @@ class DisplayEpdW21 {
   void DisplayBlocking() { DisplayBlocking(canvas_->data()); }
   void DisplayFast() { DisplayFast(canvas_->data()); }
   void DisplayFastRebase() { DisplayFastRebase(canvas_->data()); }
-  // A settle pass: DisplayFast() of the unchanged canvas, timed as RefreshClass::kSettle.
-  void DisplaySettle() { DisplayFast(canvas_->data(), RefreshClass::kSettle); }
+  // A settle pass for the last pushed frame, timed as RefreshClass::kSettle. STYLE FIX: re-drives the pixels the
+  // last partial changed (0x26 = the frame before it, 0x24 = the frame; SettleKind::kHold: 0x26 = 0x24). Legacy
+  // styles: the frame into 0x24 again. false: nothing to send (no change to re-drive, or not staged).
+  bool DisplaySettle();
+  // Which image the last push wrote as new / old (host-visible for the A/B readout).
+  const epd::RamPlan& plan() const { return plan_; }
   void DisplayFaster(PartialLut lut) { DisplayFaster(canvas_->data(), lut); }
 
   // Full-screen refresh (fast waveform). This FLASHES/inverts the whole panel
@@ -205,12 +218,11 @@ class DisplayEpdW21 {
   void DisplayBlocking(uint8_t* image);
 
   // True PARTIAL (differential, Display Mode 2) refresh: no full-screen flash,
-  // sub-second, intended for continuous motion. The FIRST call stages `image`
-  // as the base reference (blocking: one clean full refresh); subsequent calls
-  // are non-blocking differential updates that diff against the previous frame
-  // (RAM ping-pong promotes each new frame to the reference). Some ghosting
-  // still accumulates over many frames — intersperse a periodic Display() to
-  // clear it. Must be called only when !IsBusy() (after the first call).
+  // ~0.45 s, non-blocking. STYLE FIX (default, t-0543): writes the frame now on
+  // the panel to 0x26 (old) and `image` to 0x24 (new), so the OTP transition
+  // waveforms drive exactly the changed pixels. The first call (and the first
+  // after Display(), Recover() or a style change) is instead a non-blocking full
+  // refresh that stages `image` as the base. Call only when !IsBusy().
   void DisplayFast(uint8_t* image, RefreshClass cls = RefreshClass::kPartial);
 
   // Full (OTP, flashing) refresh of `image` that also re-stages it as the
@@ -338,11 +350,9 @@ class DisplayEpdW21 {
   // fast_ready_. Blocking but short (LUT load, not a panel refresh).
   bool InitFast();
 
-  // Prepares the panel for partial (Display Mode 2) refresh: enables RAM
-  // ping-pong (0x37 F[6]), locks the border (0x3C=0x80), and stages `base` into
-  // both RAM banks with one clean full refresh so the first differential update
-  // has a reference. Sets partial_ready_. Blocking (the base full refresh waits)
-  // unless `wait` is false (DisplayFastRebase(): the caller polls IsBusy()).
+  // Full (OTP, Display Mode 1) refresh of `base` that stages it as the partial
+  // base (0x24 = 0x26 = base, border 0x3C=0x80; 0x37 only in the legacy styles).
+  // Blocking unless `wait` is false (DisplayFastRebase(): the caller polls IsBusy()).
   bool InitPartial(const uint8_t* base, bool wait = true);
 
   // Prepares the panel for the vendor custom-LUT partial path (DisplayFaster):
@@ -360,7 +370,11 @@ class DisplayEpdW21 {
   // EXPERIMENTAL: register-LUT partial of `image` (Tuning::lut >= 0).
   void DisplayTunedLut(uint8_t* image, RefreshClass cls);
   // The 0x22 byte for a full refresh (0xF4, or 0xD4 after forcing 100 C with Tuning::fast_full).
-  uint8_t FullCtrl();
+  uint8_t FullCtrlByte() const;
+  // Sends one planned push (0x37 if legacy, 0x3C on a full, 0x26, 0x24, 0x1A on a fast full, 0x22, 0x20).
+  void Execute(const epd::Step& step, RefreshClass cls, int64_t start_us);
+  // Hardware reset before an OTP refresh when 0x37 may have been overwritten (style change, register LUT).
+  void PrepareOtpPath();
 
   // Timing: call right after an activation (0x20) with the time the Display*() call started.
   void NoteActivation(RefreshClass cls, int64_t push_start_us);
@@ -387,7 +401,8 @@ class DisplayEpdW21 {
   bool                owned_spi_bus_ = false;
   bool                front_light_ready_ = false;  // LEDC configured.
   bool                fast_ready_        = false;  // Fast (Display Mode 1) waveform LUT loaded.
-  bool                partial_ready_     = false;  // Partial mode staged (ping-pong + base).
+  epd::RamPlan        plan_;                       // partial base + frame history (t-0543)
+  bool                reinit_pending_    = false;  // hardware-reset before the next OTP refresh
   bool                faster_ready_      = false;  // Custom-LUT partial staged (LUT + base).
   PartialLut          active_partial_lut_ = PartialLut::kPlain;  // Which LUT InitFaster uploaded.
 
@@ -395,7 +410,6 @@ class DisplayEpdW21 {
   bool         reuse_ok_         = false;  // last activation was a partial: its LUT is loaded, clock + analog on
   bool         tuned_lut_ready_  = false;  // RebaseTunedLut() staged the base for the register-LUT path
   bool         tuned_lut_pending_ = false; // ...and its LUT still has to be uploaded
-  bool         restage_nonblocking_ = false;  // next DisplayFast() re-stage after SetTuning(): don't block
 
   Timing       timing_;
   RefreshClass pending_class_     = RefreshClass::kOther;
