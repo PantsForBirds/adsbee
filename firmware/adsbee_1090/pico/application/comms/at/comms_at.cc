@@ -2857,7 +2857,7 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .min_args = 0,
      .max_args = 4,
      .help_string = "Run an ESP32 self-test; results follow in the console.\r\n\tAT+ESP32_TEST=<test>[,<args>]\r\n\t"
-                    "FLASH_RAM[,<cycles>[,<psram_kb>]]: checks that NVS (flash) writes leave RAM unchanged. "
+                    "FLASH_RAM[,<cycles>[,<psram_kb>]]: checks that NVS (flash) writes leave RAM unchanged. NVS_STATS: NVS use. "
                     "AT+ESP32_TEST=HELP lists the tests.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATESP32TestCallback, comms_manager)},
     {.command = "ESP32_REBOOT_INFO",

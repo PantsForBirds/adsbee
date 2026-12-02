@@ -11,6 +11,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "nvs_flash.h"
 #include "object_dictionary.hh"
 
 namespace {
@@ -112,7 +113,8 @@ void RunFlashRam(uint32_t cycles, uint32_t psram_kb) {
     nvs_handle_t h;
     esp_err_t err = nvs_open(kNvsNamespace, NVS_READWRITE, &h);
     uint32_t done = 0, failed_cycle = 0, nvs_errors = 0;
-    int64_t commit_max_us = 0, commit_total_us = 0;
+    int64_t commit_max_us = 0, commit_total_us = 0, failed_commit_us = 0;
+    uint32_t slow_commits = 0;  // > 10 ms: a page erase (NVS garbage collection)
     if (err != ESP_OK) {
         CONSOLE_ERROR(kTag, "FLASH_RAM: nvs_open failed: %s", esp_err_to_name(err));
     } else {
@@ -125,9 +127,11 @@ void RunFlashRam(uint32_t cycles, uint32_t psram_kb) {
             const int64_t dt = esp_timer_get_time() - w0;
             commit_total_us += dt;
             if (dt > commit_max_us) commit_max_us = dt;
+            if (dt > 10000) slow_commits++;
             done = c;
             if (Verify(ps) + Verify(in) != 0) {
                 failed_cycle = c;
+                failed_commit_us = dt;
                 break;
             }
         }
@@ -142,26 +146,62 @@ void RunFlashRam(uint32_t cycles, uint32_t psram_kb) {
     ReportFirstBad(in);
     if (pass) {
         CONSOLE_WARNING(kTag,
-                        "FLASH_RAM PASS: %lu NVS writes, RAM unchanged, heap intact. Commit %lu ms avg, %lu ms max; "
-                        "%lld ms total.",
-                        static_cast<unsigned long>(done),
+                        "FLASH_RAM PASS: %lu NVS writes (%lu slow, i.e. page erases), RAM unchanged, heap intact. Commit "
+                        "%lu ms avg, %lu ms max; %lld ms total.",
+                        static_cast<unsigned long>(done), static_cast<unsigned long>(slow_commits),
                         static_cast<unsigned long>(done ? commit_total_us / done / 1000 : 0),
                         static_cast<unsigned long>(commit_max_us / 1000), total_ms);
     } else {
         CONSOLE_ERROR(kTag,
                       "FLASH_RAM FAIL: %s%lu of %lu NVS writes done; PSRAM %u, internal %u changed words; heap %s before, "
-                      "%s after; NVS errors %lu. Commit max %lu ms; %lld ms total.",
+                      "%s after; NVS errors %lu; %lu slow commits (page erases). Commit max %lu ms; %lld ms total.",
                       bad_before ? "pattern wrong before any write; " : "", static_cast<unsigned long>(done),
                       static_cast<unsigned long>(cycles), static_cast<unsigned>(ps.bad), static_cast<unsigned>(in.bad),
                       heap_ok_before ? "intact" : "CORRUPT", heap_ok_after ? "intact" : "CORRUPT",
-                      static_cast<unsigned long>(nvs_errors), static_cast<unsigned long>(commit_max_us / 1000),
+                      static_cast<unsigned long>(nvs_errors), static_cast<unsigned long>(slow_commits),
+                      static_cast<unsigned long>(commit_max_us / 1000),
                       total_ms);
         if (failed_cycle) {
-            CONSOLE_ERROR(kTag, "FLASH_RAM: RAM changed during write %lu.", static_cast<unsigned long>(failed_cycle));
+            CONSOLE_ERROR(kTag, "FLASH_RAM: RAM changed during write %lu (that commit took %lu ms).",
+                          static_cast<unsigned long>(failed_cycle), static_cast<unsigned long>(failed_commit_us / 1000));
         }
     }
     heap_caps_free(ps.buf);
     heap_caps_free(in.buf);
+}
+
+void NvsStats() {
+    nvs_stats_t st = {};
+    const esp_err_t err = nvs_get_stats(nullptr, &st);
+    if (err != ESP_OK) {
+        CONSOLE_ERROR(kTag, "NVS_STATS: nvs_get_stats failed: %s", esp_err_to_name(err));
+        return;
+    }
+    CONSOLE_WARNING(kTag, "NVS_STATS: entries used %u, free %u, available %u, total %u; namespaces %u.",
+                    static_cast<unsigned>(st.used_entries), static_cast<unsigned>(st.free_entries),
+                    static_cast<unsigned>(st.available_entries), static_cast<unsigned>(st.total_entries),
+                    static_cast<unsigned>(st.namespace_count));
+    nvs_iterator_t it = nullptr;
+    esp_err_t r = nvs_entry_find(NVS_DEFAULT_PART_NAME, nullptr, NVS_TYPE_ANY, &it);
+    // Entries per namespace (at most 16 namespaces listed).
+    struct Ns { char name[NVS_NS_NAME_MAX_SIZE]; unsigned n; } ns[16] = {};
+    int num_ns = 0;
+    while (r == ESP_OK) {
+        nvs_entry_info_t info;
+        nvs_entry_info(it, &info);
+        int k = 0;
+        while (k < num_ns && strncmp(ns[k].name, info.namespace_name, sizeof(ns[k].name)) != 0) k++;
+        if (k == num_ns && num_ns < 16) {
+            strncpy(ns[k].name, info.namespace_name, sizeof(ns[k].name) - 1);
+            num_ns++;
+        }
+        if (k < num_ns) ns[k].n++;
+        r = nvs_entry_next(&it);
+    }
+    nvs_release_iterator(it);
+    for (int k = 0; k < num_ns; k++) {
+        CONSOLE_WARNING(kTag, "NVS_STATS: namespace '%s': %u keys", ns[k].name, ns[k].n);
+    }
 }
 
 void Run(char* command) {
@@ -177,9 +217,11 @@ void Run(char* command) {
     if (test == nullptr || strcasecmp(test, "HELP") == 0) {
         CONSOLE_WARNING(kTag,
                         "Tests: FLASH_RAM[,<cycles 1-%u, default %u>[,<psram_kb, default %u>]]: RAM pattern across NVS "
-                        "writes (flash write corrupting RAM).",
+                        "writes (flash write corrupting RAM). NVS_STATS: NVS entries and namespaces.",
                         static_cast<unsigned>(kMaxCycles), static_cast<unsigned>(kDefaultCycles),
                         static_cast<unsigned>(kDefaultPsramKb));
+    } else if (strcasecmp(test, "NVS_STATS") == 0) {
+        NvsStats();
     } else if (strcasecmp(test, "FLASH_RAM") == 0) {
         RunFlashRam(args[0], args[1]);
     } else {
