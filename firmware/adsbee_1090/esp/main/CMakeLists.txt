@@ -142,3 +142,9 @@ if(AUTO_UPDATE_TEST_CA)
 endif()
 
 message("PROJECT_SOURCE_DIR: ${PROJECT_SOURCE_DIR}")
+
+# ESP32-S3 with PSRAM and the ROM flash driver: IDF's page-precise cache flush after flash writes
+# (flash_cache_rom_fix.cpp, t-0532). -u: pull the wrapper from libmain even though nothing in main refers to it.
+if(CONFIG_SPI_FLASH_ROM_IMPL AND CONFIG_IDF_TARGET_ESP32S3)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=memspi_host_flush_cache" "-Wl,-u,__wrap_memspi_host_flush_cache")
+endif()
