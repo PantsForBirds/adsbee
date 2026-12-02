@@ -201,6 +201,24 @@ struct __attribute__((packed)) GnssDiag {
         memset(comms.prot_ids, 0xFF, sizeof(comms.prot_ids));
     }
     bool Has(Msg m) const { return (present >> m) & 1; }
+
+    // A UART rate as the standard rate it stands for (u-blox CFG-UART1-BAUDRATE values), or itself if none is within 2 %.
+    // Firmware before #222 (7db4a960) stored the RP2040's hardware-rounded rate (38400 -> 38399, 115200 -> 115207), and
+    // those settings survive updates; the UART can't tell them apart, so rate thresholds compare nominal rates.
+    static constexpr uint32_t NominalBaud(uint32_t rate) {
+        constexpr uint32_t kStd[] = {4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
+        for (uint32_t s : kStd) {
+            const uint32_t diff = rate > s ? rate - s : s - rate;
+            if (static_cast<uint64_t>(diff) * 50 <= s) return s;
+        }
+        return rate;
+    }
+    // The full diagnostics output (UbloxMAXM10::kDiagOutputs, ~410 B/s) is only turned on at this link rate or faster:
+    // 9600 baud (960 B/s) has no room for it next to the NMEA. The ESP32 says so on the page when full_output is 0.
+    static constexpr uint32_t kFullOutputMinBaud = 38400;
+    static constexpr bool FullOutputFits(uint32_t link_baudrate) {
+        return NominalBaud(link_baudrate) >= kFullOutputMinBaud;
+    }
 };
 
 static_assert(GnssDiag::kNumMsgs <= 16, "GnssDiag::present is 16 bits.");

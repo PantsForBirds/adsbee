@@ -38,7 +38,7 @@ class UbloxMAXM10 : public GNSSReceiver {
     // B (n signals) every 5 epochs and 158 B every 10 epochs: ~410 B/s at 40 signals, ~1.2 kB/s with the output above
     // (31 % of 38400 baud, 1.3 % of the 921600 default). 9600 baud (960 B/s) has no room, so it is only turned on at
     // this rate or faster.
-    static constexpr uint32_t kDiagMinBaudrate = 38400;
+    static constexpr uint32_t kDiagMinBaudrate = GnssDiag::kFullOutputMinBaud;  // Compared as GnssDiag::FullOutputFits().
     // Wait between attempts to turn the full diagnostics output on (VALSET NAK or no ACK).
     static constexpr uint32_t kDiagRetryIntervalMs = 10000;
 
@@ -260,4 +260,5 @@ class UbloxMAXM10 : public GNSSReceiver {
     bool diag_requested_ = false;        // The ESP32 asked for GnssDiag (it shows it).
     bool diag_output_on_ = false;        // kDiagOutputs are enabled on the module.
     uint32_t diag_last_attempt_ms_ = 0;  // Last try to enable them (0 = none since the module was configured).
+    bool diag_baud_warned_ = false;      // Said once that the link is too slow for them.
 };

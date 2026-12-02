@@ -371,3 +371,43 @@ TEST(GnssDiag, LayoutIsVersioned) {
     EXPECT_EQ(d.size, sizeof(GnssDiag));
     for (int m = 0; m < GnssDiag::kNumMsgs; m++) EXPECT_EQ(d.age_s[m], GnssDiag::kAgeNever);
 }
+
+// t-0533: Winglet board 1 stores the GNSS baud setting as 38399 (AT+BAUD_RATE? "38399(GNSS_UART)", saved before #222
+// persisted the requested rate) and its COMMS_UART as 115207. The full diagnostics output was gated on `rate < 38400`, so
+// it never turned on there and the page showed only MON-RF + NAV-SAT values.
+TEST(GnssDiag, NominalBaudTakesTheHardwareRoundedRates) {
+    EXPECT_EQ(GnssDiag::NominalBaud(38399), 38400u);
+    EXPECT_EQ(GnssDiag::NominalBaud(115207), 115200u);
+    EXPECT_EQ(GnssDiag::NominalBaud(9599), 9600u);
+    EXPECT_EQ(GnssDiag::NominalBaud(921600), 921600u);
+    EXPECT_EQ(GnssDiag::NominalBaud(926000), 921600u);  // 0.5 % off
+    EXPECT_EQ(GnssDiag::NominalBaud(30000), 30000u);    // no standard rate within 2 %: itself
+    EXPECT_EQ(GnssDiag::NominalBaud(0), 0u);
+}
+
+TEST(GnssDiag, FullOutputFitsAtTheStoredRateOfBoard1) {
+    EXPECT_TRUE(GnssDiag::FullOutputFits(38399));  // board 1's stored setting (was false: the bug)
+    EXPECT_TRUE(GnssDiag::FullOutputFits(38400));
+    EXPECT_TRUE(GnssDiag::FullOutputFits(115207));
+    EXPECT_TRUE(GnssDiag::FullOutputFits(921600));
+    EXPECT_FALSE(GnssDiag::FullOutputFits(9600));
+    EXPECT_FALSE(GnssDiag::FullOutputFits(9599));
+    EXPECT_FALSE(GnssDiag::FullOutputFits(19200));
+    EXPECT_FALSE(GnssDiag::FullOutputFits(37000));  // 3.6 % below: a different rate, not a rounding
+}
+
+// What board 1 sent the ESP32 while the full output was off: the always-on MON-RF + NAV-SAT from the real captures, and
+// nothing else (the owner's page: Antenna, CW jam, AGC, Noise and the bars; every PVT/DOP/STATUS/CLOCK value "--").
+TEST(GnssDiag, WithoutTheFullOutputOnlyMonRfAndNavSatArrive) {
+    UbxDiagParser parser;
+    Feed(parser, Frame(0x0A, 0x38, kB1Snap2MonRf, sizeof(kB1Snap2MonRf)), 1000);
+    Feed(parser, Frame(0x01, 0x35, kB1Snap2NavSat, sizeof(kB1Snap2NavSat)), 1000);
+    const GnssDiag& d = parser.diag();
+    EXPECT_TRUE(d.Has(GnssDiag::kMsgMonRf));
+    EXPECT_TRUE(d.Has(GnssDiag::kMsgNavSat));
+    EXPECT_GT(d.num_sats, 0);
+    for (GnssDiag::Msg m : {GnssDiag::kMsgNavPvt, GnssDiag::kMsgNavDop, GnssDiag::kMsgNavStatus, GnssDiag::kMsgNavTimeUtc,
+                            GnssDiag::kMsgNavClock, GnssDiag::kMsgMonVer}) {
+        EXPECT_FALSE(d.Has(m)) << "msg " << static_cast<int>(m);
+    }
+}
