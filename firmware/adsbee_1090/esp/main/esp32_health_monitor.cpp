@@ -68,8 +68,22 @@ volatile uint32_t last_timeout_ms = 0;
 volatile uint8_t stall_stage = ESP32Health::kStageBoot;
 uint16_t boot_count = 0;
 
-PanicRecord last_panic = {};  // this boot's reset or the one kept in NVS
+// This boot's reset or the one kept in NVS. Allocated only when there is one (PSRAM if present): a board that never
+// panicked keeps only this pointer in internal RAM (t-0545). Written by the main task, read by the SPI task.
+PanicRecord* volatile last_panic = nullptr;
 bool rtc_panic_pending = false;  // last_panic came from RTC memory and is not in NVS yet
+
+void KeepPanic(const PanicRecord& r) {
+    if (last_panic == nullptr) {
+        void* p = heap_caps_malloc(sizeof(PanicRecord), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (p == nullptr) p = heap_caps_malloc(sizeof(PanicRecord), MALLOC_CAP_8BIT);
+        if (p == nullptr) return;
+        memcpy(p, &r, sizeof(r));
+        last_panic = static_cast<PanicRecord*>(p);
+    } else {
+        memcpy(last_panic, &r, sizeof(r));
+    }
+}
 bool nvs_done = false;
 constexpr int64_t kNvsDelayUs = 60LL * 1000000;  // NVS work this long after boot (not during start-up)
 
@@ -160,9 +174,10 @@ void Init() {
     const bool panic_reset = reason == ESP_RST_PANIC || reason == ESP_RST_INT_WDT || reason == ESP_RST_TASK_WDT ||
                              reason == ESP_RST_WDT;
     if (rtc_panic.magic == kRtcMagic && rtc_panic.sum == Sum(rtc_panic.rec) && panic_reset) {
-        last_panic = rtc_panic.rec;
-        last_panic.this_boot = 1;
-        rtc_panic_pending = true;
+        PanicRecord rec = rtc_panic.rec;
+        rec.this_boot = 1;
+        KeepPanic(rec);
+        rtc_panic_pending = last_panic != nullptr;
     }
     rtc_panic.magic = 0;  // consumed (or stale); a new panic writes a new record
 }
@@ -184,15 +199,15 @@ void PersistToNvs() {
         memset(&stored, 0, sizeof(stored));
     }
     if (rtc_panic_pending) {
-        PanicRecord rec = last_panic;
+        PanicRecord rec = *last_panic;
         rec.count = stored.count < UINT16_MAX ? stored.count + 1 : stored.count;
         rec.this_boot = 0;
         nvs_set_blob(h, "panic", &rec, sizeof(rec));
         rec.this_boot = 1;
-        last_panic = rec;
-    } else {
+        KeepPanic(rec);
+    } else if (stored.valid) {
         stored.this_boot = 0;
-        last_panic = stored;
+        KeepPanic(stored);
     }
     nvs_commit(h);
     nvs_close(h);
@@ -264,6 +279,10 @@ void GetHealth(Health& h) {
     h.boot_count = boot_count;
 }
 
-void GetPanicRecord(PanicRecord& out) { out = last_panic; }
+void GetPanicRecord(PanicRecord& out) {
+    const PanicRecord* p = last_panic;
+    if (p) out = *p;
+    else memset(&out, 0, sizeof(out));
+}
 
 }  // namespace Esp32HealthMonitor
