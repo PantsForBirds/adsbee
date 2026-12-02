@@ -264,6 +264,21 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             }
             break;
         }
+        case kAddrESP32Test: {
+            if (esp32_test_request_queue == nullptr || buf_len != sizeof(ESP32TestRequest) || offset != 0) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "ESP32 test request rejected (%d bytes at offset %d).",
+                              buf_len, offset);
+                return false;
+            }
+            ESP32TestRequest request;
+            memcpy(&request, buf, sizeof(request));
+            request.command[ESP32TestRequest::kCommandMaxLen] = '\0';
+            if (xQueueSend(esp32_test_request_queue, &request, 0) != pdTRUE) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "ESP32 test busy, dropped '%s'.", request.command);
+                return false;
+            }
+            break;
+        }
         case kAddrWingletTest: {
             if (winglet_test_request_queue == nullptr) {
                 CONSOLE_ERROR("ObjectDictionary::SetBytes", "Winglet test request, but this is not a Winglet.");

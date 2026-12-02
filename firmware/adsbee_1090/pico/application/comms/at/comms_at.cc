@@ -772,6 +772,37 @@ CPP_AT_CALLBACK(CommsManager::ATESP32FlashCallback) {
     CPP_AT_SUCCESS();
 }
 
+// AT+ESP32_TEST=<test>[,<args>]: forwarded to the ESP32, which runs the test in its own task and prints the result to the
+// console (esp32_self_test.hh). Any board. t-0532.
+CPP_AT_CALLBACK(CommsManager::ATESP32TestCallback) {
+    if (op != '=' && op != '\0') {
+        CPP_AT_ERROR("Use AT+ESP32_TEST=<test>[,<args>]; AT+ESP32_TEST=HELP lists the tests.");
+    }
+    if (!esp32.IsEnabled()) {
+        CPP_AT_ERROR("ESP32 is not enabled.");
+    }
+    ObjectDictionary::ESP32TestRequest request;
+    size_t len = 0;
+    if (num_args == 0) {
+        memcpy(request.command, "HELP", 5);
+        len = 4;
+    }
+    for (uint16_t i = 0; i < num_args; i++) {
+        if (len + args[i].size() + 1 > ObjectDictionary::ESP32TestRequest::kCommandMaxLen) {
+            CPP_AT_ERROR("Test command too long.");
+        }
+        if (i > 0) request.command[len++] = ',';
+        memcpy(request.command + len, args[i].data(), args[i].size());
+        len += args[i].size();
+    }
+    request.command[len] = '\0';
+    if (!esp32.Write(ObjectDictionary::Address::kAddrESP32Test, request, true)) {
+        CPP_AT_ERROR("Failed to send test to ESP32 (busy, or ESP32 firmware without AT+ESP32_TEST).");
+    }
+    CPP_AT_PRINTF("Sent '%s' to the ESP32; results follow in the console.\r\n", request.command);
+    CPP_AT_SUCCESS();
+}
+
 CPP_AT_CALLBACK(CommsManager::ATESP32RebootInfoCallback) {
     switch (op) {
         case '?': {
@@ -2822,6 +2853,13 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .help_string = "AT+ESP32_FLASH\r\n\tTriggers a firmware update of the ESP32 from the firmware image stored in "
                     "the RP2040's flash memory.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATESP32FlashCallback, comms_manager)},
+    {.command = "ESP32_TEST",
+     .min_args = 0,
+     .max_args = 4,
+     .help_string = "Run an ESP32 self-test; results follow in the console.\r\n\tAT+ESP32_TEST=<test>[,<args>]\r\n\t"
+                    "FLASH_RAM[,<cycles>[,<psram_kb>]]: checks that NVS (flash) writes leave RAM unchanged. "
+                    "AT+ESP32_TEST=HELP lists the tests.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATESP32TestCallback, comms_manager)},
     {.command = "ESP32_REBOOT_INFO",
      .min_args = 0,
      .max_args = 0,

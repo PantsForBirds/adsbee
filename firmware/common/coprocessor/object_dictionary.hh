@@ -83,6 +83,7 @@ class ObjectDictionary {
         kAddrWingletTest = 0x17,  // WingletTestRequest: ADSBee Winglet self-test command for the ESP32 (AT+WINGLET_TEST).
         kAddrGnssDiag = 0x18,     // GnssDiag, RP2040 to ESP32 on request (ADSBee Winglet GNSS diagnostics).
         kAddrESP32Health = 0x19,  // ESP32Health::Health: main loop, stack, heap, timeouts (AT+DEVICE_INFO?).
+        kAddrESP32Test = 0x1A,    // ESP32TestRequest: ESP32 self-test command (AT+ESP32_TEST), any board.
         kNumAddrs
     };
 
@@ -115,6 +116,13 @@ class ObjectDictionary {
 
     // ASCII "<test>[,<arg>...]", null-terminated. Results are printed to the console.
     struct __attribute__((__packed__)) WingletTestRequest {
+        static constexpr uint16_t kCommandMaxLen = 63;
+        char command[kCommandMaxLen + 1] = {0};
+    };
+
+    // ASCII "<test>[,<arg>...]", null-terminated, for the ESP32 self-tests (esp32_self_test.hh). Results are printed to
+    // the console.
+    struct __attribute__((__packed__)) ESP32TestRequest {
         static constexpr uint16_t kCommandMaxLen = 63;
         char command[kCommandMaxLen + 1] = {0};
     };
@@ -508,6 +516,7 @@ class ObjectDictionary {
     // ADSBee Winglet self-test commands from the RP2040, run by WingletApp::Update(). Created by WingletApp::Init(): null
     // on other boards, which reject the request.
     QueueHandle_t winglet_test_request_queue = nullptr;
+    QueueHandle_t esp32_test_request_queue = nullptr;  // AT+ESP32_TEST requests (esp32_self_test.cpp).
     // GNSS diagnostics from the RP2040 (kAddrGnssDiag), asked for by the ADSBee Winglet. Allocated (PSRAM) by
     // WingletApp::Init(): null on other boards, which reject the write. Chunks land in `staging`; a complete block of
     // this firmware's GnssDiag version and size is copied to `latest` under `mutex`.

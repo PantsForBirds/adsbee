@@ -29,6 +29,7 @@
 #include "heap_diagnostics.hh"
 #include "pico.hh"
 #include "esp32_health_monitor.hh"
+#include "esp32_self_test.hh"
 #include "settings.hh"
 #include "spi_coprocessor.hh"
 #include "task_priorities.hh"
@@ -103,6 +104,7 @@ extern "C" void app_main(void) {
                 kDeviceStatusUpdateTaskPriority, NULL);
     esp32_mlat_sync.Init();  // Before the RP2040 starts sending sync pulses.
     adsbee_server.Init();
+    Esp32SelfTest::Init();  // AT+ESP32_TEST (t-0532): its own task, so it also runs with a stuck main loop.
     BoardIdentity::Detect();  // Part number from the RP2040, over the SPI link adsbee_server.Init() started.
     if (BoardIdentity::IsWinglet()) Winglet::Start();  // ADSBee Winglet peripherals and UI (winglet/winglet.hh).
     HeapDiagnostics::Mark("init_done");
