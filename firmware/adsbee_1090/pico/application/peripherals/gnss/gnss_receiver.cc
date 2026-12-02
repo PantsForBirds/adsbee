@@ -191,7 +191,7 @@ bool GNSSReceiver::Update() {
     // AT+LOG_LEVEL=INFO.
     if (now_ms - debug_last_print_timestamp_ms_ >= kDebugPrintIntervalMs) {
         debug_last_print_timestamp_ms_ = now_ms;
-        const GNSSFix& f = parser_.fix();
+        const NMEAParser::GNSSFix& f = parser_.fix();
         char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
         FormatAWBDeg(lat_str, sizeof(lat_str), f.latitude_awb, 5);
         FormatAWBDeg(lon_str, sizeof(lon_str), f.longitude_awb, 5);
@@ -226,7 +226,7 @@ bool GNSSReceiver::Update() {
     // silenced. Programmatic consumers should poll AT+GNSS_FIX? or read the "gnss" block of the ESP32 metrics JSON.
     if (settings_manager.settings.gnss_notify && notify_pending_ &&
         (!notify_has_emitted_ || now_ms - notify_last_timestamp_ms_ >= kFixNotifyMinIntervalMs)) {
-        const GNSSFix& f = parser_.fix();
+        const NMEAParser::GNSSFix& f = parser_.fix();
         char utc_time[9] = "--:--:--";
         if (f.utc_time_valid) {
             snprintf(utc_time, sizeof(utc_time), "%02u:%02u:%02u", f.utc_hour, f.utc_minute, f.utc_second);
@@ -409,19 +409,11 @@ void GNSSReceiver::RxIRQHandler() {
     }
 }
 
-bool GNSSReceiver::HasValidFix() const {
-    if (!active_) return false;
-    const GNSSFix& f = parser_.fix();
-    if (!f.valid) return false;
-    return (get_time_since_boot_ms() - f.last_update_timestamp_ms) < kFixStaleTimeoutMs;
+GNSSFix GNSSReceiver::Snapshot(uint32_t now_ms) const {
+    if (!active_) return GNSSFix();
+    GNSSFix out = parser_.Snapshot(now_ms);
+    out.enabled = true;
+    return out;
 }
 
-bool GNSSReceiver::GetAltitudeStdDevCm(int32_t& std_dev_cm) const {
-    const GNSSFix& f = parser_.fix();
-    if (!HasValidFix() || !f.altitude_std_dev_valid ||
-        get_time_since_boot_ms() - f.altitude_std_dev_timestamp_ms >= kFixStaleTimeoutMs) {
-        return false;
-    }
-    std_dev_cm = f.altitude_std_dev_cm;
-    return true;
-}
+bool GNSSReceiver::HasValidFix() const { return Snapshot(get_time_since_boot_ms()).position_valid; }

@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "gnss/gnss_fix.hh"
+
 /**
  * Generic, receiver-agnostic NMEA 0183 parser.
  *
@@ -80,6 +82,13 @@ class NMEAParser {
      * @retval Const reference to the most recently merged fix.
      */
     const GNSSFix& fix() const { return fix_; }
+
+    /**
+     * The fix as of now_ms, each value valid only if reported within ::GNSSFix::kStaleTimeoutMs, and UTC carried
+     * forward from the time it was read.
+     * @param[in] now_ms Time on the clock given to SetTimestampMs().
+     */
+    ::GNSSFix Snapshot(uint32_t now_ms) const;
 
     /**
      * Set the timestamp (ms) recorded on the fix when the next sentence is applied. The parser is
