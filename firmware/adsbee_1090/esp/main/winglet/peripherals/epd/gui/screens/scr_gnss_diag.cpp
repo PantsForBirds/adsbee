@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 #include "ui_draw.hh"
 #include "ui_model.hh"
@@ -100,6 +101,13 @@ struct Facts {
     PerGnss per[7];    // by gnss_id (0..6)
     char per_line[64] = "";
     const Sat* tracked[GnssDiag::kMaxSats];
+};
+
+// The page's working set, in UiWork::gnss_diag (PSRAM on the device) instead of on the main task's stack.
+struct Scratch {
+    Facts f;
+    const Sat* sorted[GnssDiag::kMaxSats];  // CnoBars: tracked satellites by (constellation, SV)
+    char fix[64], ant[96], sats[24], hv[96], t[64];  // DrawA / DrawC value strings
 };
 
 void FactsOf(const GnssDiag& g, Facts& f) {
@@ -204,8 +212,7 @@ void NoData(Canvas& c, int y, bool block) {
 }
 
 // Per-satellite C/N0 bars: tracked satellites by constellation; used = solid, tracked = hatched. 0..50 dBHz.
-void CnoBars(Canvas& c, int x0, int x1, int y0, int y1, const Facts& f, bool labels) {
-    const Sat* sats[GnssDiag::kMaxSats];
+void CnoBars(Canvas& c, int x0, int x1, int y0, int y1, const Facts& f, bool labels, const Sat** sats) {
     const int n = f.num_tracked;
     // by (constellation, SV): unique keys, so any sort gives the simulator's order; insertion sort, n <= 40
     for (int i = 0; i < n; i++) {
@@ -267,14 +274,16 @@ void Rows(Canvas& c, int y, int dy, const char* const* k, const char* const* v, 
 }
 
 // A: every number on one dense page
-void DrawA(Canvas& c, int y, const Facts& f) {
-    char fix[48] = "", ant[96] = "", sats[24], hv[96] = "";
-    if (!f.fix_short.null) snprintf(fix, sizeof fix, "%s%s", f.fix_short.s, f.fix_type ? (f.fix_ok ? " ok" : " ?") : "");
-    if (!f.ant.null) snprintf(ant, sizeof ant, "%s %s", f.ant.s, f.ant_pow.s);
-    snprintf(sats, sizeof sats, "%d/%d/%d", f.num_used, f.num_tracked, f.num_listed);
-    if (!f.h_dop.null) snprintf(hv, sizeof hv, "%s/%s", f.h_dop.s, f.v_dop.null ? "null" : f.v_dop.s);  // JS template of null
+void DrawA(Canvas& c, int y, Scratch& s) {
+    const Facts& f = s.f;
+    char *fix = s.fix, *ant = s.ant, *sats = s.sats, *hv = s.hv;
+    fix[0] = ant[0] = hv[0] = 0;
+    if (!f.fix_short.null) snprintf(fix, sizeof s.fix, "%s%s", f.fix_short.s, f.fix_type ? (f.fix_ok ? " ok" : " ?") : "");
+    if (!f.ant.null) snprintf(ant, sizeof s.ant, "%s %s", f.ant.s, f.ant_pow.s);
+    snprintf(sats, sizeof s.sats, "%d/%d/%d", f.num_used, f.num_tracked, f.num_listed);
+    if (!f.h_dop.null) snprintf(hv, sizeof s.hv, "%s/%s", f.h_dop.s, f.v_dop.null ? "null" : f.v_dop.s);  // JS template of null
     auto V = [](const Val& x) { return x.null ? nullptr : x.s; };
-    const char* k[] = {"Fix", "Antenna", "Sats", "Jamming", "hAcc", "CW jam", "vAcc", "AGC", "pDOP", "Noise",
+    static const char* const k[] = {"Fix", "Antenna", "Sats", "Jamming", "hAcc", "CW jam", "vAcc", "AGC", "pDOP", "Noise",
                        "h/vDOP", "I/Q", "UTC", "Drift", "tAcc", "Spoof", "TTFF", "Up", "sAcc", "Max"};
     const char* v[] = {f.fix_short.null ? nullptr : fix, f.ant.null ? nullptr : ant, sats, V(f.jam), V(f.h_acc), V(f.cw),
                        V(f.v_acc), V(f.agc), V(f.p_dop), V(f.noise), f.h_dop.null ? nullptr : hv, V(f.iq), V(f.utc),
@@ -285,31 +294,33 @@ void DrawA(Canvas& c, int y, const Facts& f) {
     const int yy = y + 101;
     // used/tracked per constellation takes the room it needs (up to six systems, numbers never cut); the module gets the
     // rest, by wording: "MAX-M10S SPG 5.10", "MAX-M10S", nothing
-    char t[64];
-    const int pw = Text(c, xa, yy, Fit(t, sizeof t, f.per_line[0] ? f.per_line : "No satellites", Role::kXs, x1 - xa), Role::kXs, kBlack);
+    char* t = s.t;
+    const int pw = Text(c, xa, yy, Fit(t, sizeof s.t, f.per_line[0] ? f.per_line : "No satellites", Role::kXs, x1 - xa), Role::kXs, kBlack);
     const char* const mod[] = {f.module[0] ? f.module : "--", f.mod[0] ? f.mod : f.fw[0] ? f.fw : "--", ""};
-    Text(c, x1, yy, FitFirst(t, sizeof t, mod, 3, Role::kXs, x1 - xa - pw - 6), Role::kXs, kBlack, Align::kRight);
+    Text(c, x1, yy, FitFirst(t, sizeof s.t, mod, 3, Role::kXs, x1 - xa - pw - 6), Role::kXs, kBlack, Align::kRight);
     HLine(c, kMainX0, kMainX1, yy + 10);
     // the bars stop left of the "C/N0" label: a strong satellite never runs under it
-    CnoBars(c, kMainX0 + 1, x1 - TextW("C/N0", Role::kXs) - 3, yy + 13, kFootY - 2, f, false);
+    CnoBars(c, kMainX0 + 1, x1 - TextW("C/N0", Role::kXs) - 3, yy + 13, kFootY - 2, f, false, s.sorted);
     Text(c, x1, yy + 13, "C/N0", Role::kXs, kBlack, Align::kRight);
 }
 
 // C: C/N0 bars + 14 values
-void DrawC(Canvas& c, int y, const Facts& f) {
+void DrawC(Canvas& c, int y, Scratch& s) {
+    const Facts& f = s.f;
     const int x1 = kMainX1 - 1, xm = kMainX0 + 92;
     // the label has its own row above the plot: a strong satellite (45-50 dBHz in open sky) never runs under it
-    char t[32];
-    if (f.max_cno >= 0) snprintf(t, sizeof t, "C/N0 max %d", f.max_cno);
-    else snprintf(t, sizeof t, "C/N0");
+    char* t = s.t;
+    if (f.max_cno >= 0) snprintf(t, sizeof s.t, "C/N0 max %d", f.max_cno);
+    else snprintf(t, sizeof s.t, "C/N0");
     Text(c, x1, y + 1, t, Role::kXs, kBlack, Align::kRight);
-    CnoBars(c, kMainX0 + 1, x1, y + 11, y + 66, f, true);
+    CnoBars(c, kMainX0 + 1, x1, y + 11, y + 66, f, true, s.sorted);
     HLine(c, kMainX0, kMainX1, y + 68);
-    char fix[64] = "", ant[96] = "";
-    if (!f.fix_short.null) snprintf(fix, sizeof fix, "%s, %d used", f.fix_short.s, f.num_used);
-    if (!f.ant.null) snprintf(ant, sizeof ant, "%s %s", f.ant.s, f.ant_pow.s);
+    char *fix = s.fix, *ant = s.ant;
+    fix[0] = ant[0] = 0;
+    if (!f.fix_short.null) snprintf(fix, sizeof s.fix, "%s, %d used", f.fix_short.s, f.num_used);
+    if (!f.ant.null) snprintf(ant, sizeof s.ant, "%s %s", f.ant.s, f.ant_pow.s);
     auto V = [](const Val& x) { return x.null ? nullptr : x.s; };
-    const char* k[] = {"Fix", "Antenna", "hAcc", "Jamming", "vAcc", "CW jam", "pDOP", "AGC", "UTC", "Noise", "tAcc", "Drift",
+    static const char* const k[] = {"Fix", "Antenna", "hAcc", "Jamming", "vAcc", "CW jam", "pDOP", "AGC", "UTC", "Noise", "tAcc", "Drift",
                        "TTFF", "Spoof"};
     const char* v[] = {f.fix_short.null ? nullptr : fix, f.ant.null ? nullptr : ant, V(f.h_acc), V(f.jam), V(f.v_acc), V(f.cw),
                        V(f.p_dop), V(f.agc), V(f.utc), V(f.noise), V(f.t_acc), V(f.drift), V(f.ttff), V(f.spoof)};
@@ -321,16 +332,20 @@ void DrawC(Canvas& c, int y, const Facts& f) {
 
 bool GnssDiagHasData(const UiFrame& fr) { return fr.gnss_diag.valid && fr.gnss_diag.d.module_present; }
 
-void DrawGnssDiag(Canvas& c, int y, const UiFrame& fr, bool detail, char* foot, size_t foot_len) {
+void DrawGnssDiag(Canvas& c, int y, const UiFrame& fr, bool detail, char* foot, size_t foot_len, UiWork& work) {
     if (foot_len) foot[0] = 0;
     if (!GnssDiagHasData(fr)) {
         NoData(c, y, fr.gnss_diag.valid);
         return;
     }
-    Facts f;  // ~1 KB on the stack (no static internal RAM: every ADSBee 1090 board links this)
-    FactsOf(fr.gnss_diag.d, f);
-    if (detail) DrawA(c, y, f);
-    else DrawC(c, y, f);
+    // ~1.2 KB of facts, sorted satellites and strings: in UiWork (PSRAM), neither on the main task's stack nor in static
+    // internal RAM (every ADSBee 1090 board links this). A fresh object per frame, as the stack copy was.
+    static_assert(sizeof(Scratch) <= sizeof(work.gnss_diag), "UiWork::gnss_diag too small for the GNSS page");
+    static_assert(alignof(Scratch) <= 8, "UiWork::gnss_diag alignment");
+    Scratch& s = *new (work.gnss_diag) Scratch();
+    FactsOf(fr.gnss_diag.d, s.f);
+    if (detail) DrawA(c, y, s);
+    else DrawC(c, y, s);
     if (fr.gnss_diag.age_s >= kGnssStaleS) {
         char a[16];
         snprintf(foot, foot_len, "No update for %s", FmtAge(a, sizeof a, fr.gnss_diag.age_s));

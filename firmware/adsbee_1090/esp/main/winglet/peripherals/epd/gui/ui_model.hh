@@ -169,6 +169,9 @@ struct UiWork {
     UpdEntry last_upd[kUiMaxTraffic];
     UpdEntry last_upd_tmp[kUiMaxTraffic];
     int order[kUiMaxTraffic];      // free for screens (sorting)
+    // The GNSS diagnostics page's working set (its facts, sorted satellites and value strings; scr_gnss_diag.cpp
+    // checks that they fit): off the main task's 8 KB stack, which the page otherwise filled to its largest frame.
+    alignas(8) unsigned char gnss_diag[2048];
 };
 
 struct Derived {

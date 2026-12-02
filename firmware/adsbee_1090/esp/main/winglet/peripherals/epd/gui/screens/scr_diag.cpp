@@ -210,7 +210,7 @@ void DrawDiag(Ctx& ctx) {
     if (page == 1) {
         // t-0512: the u-blox diagnostics page (C/N0 bars + 14 values; OK: every number). Footer: how old a stale block is.
         char foot[48];
-        DrawGnssDiag(c, y, *D.fr, detail, foot, sizeof foot);
+        DrawGnssDiag(c, y, *D.fr, detail, foot, sizeof foot, ctx.nav.work());
         if (foot[0]) FootInfo(c, foot);
         return;
     }
