@@ -309,31 +309,16 @@ uint16_t GDL90Reporter::VFOMFromAltitudeStdDevCm(int32_t std_dev_cm) {
     return static_cast<uint16_t>(MIN(vfom_m, GDL90OwnshipGeometricAltitudeData::kVFOMMaxMeters));
 }
 
-bool GDL90Reporter::GNSSHeightAboveEllipsoidFt(int32_t msl_altitude_ft, bool geoid_separation_valid,
-                                               int32_t geoid_separation_cm, int32_t& hae_ft) {
-    // Real geoid separations are within +/-110 m; a larger value is a bad sentence.
-    const int32_t kMaxGeoidSeparationCm = 100000;
-    // Far outside the 16-bit GDL90 field (+/-163,840 ft); bounds the sum below.
-    const int32_t kMaxAltitudeFt = 1000000;
-    if (!geoid_separation_valid || geoid_separation_cm > kMaxGeoidSeparationCm ||
-        geoid_separation_cm < -kMaxGeoidSeparationCm) {
-        return false;
-    }
-    hae_ft = Clamp(msl_altitude_ft, -kMaxAltitudeFt, kMaxAltitudeFt) + CentimetersToFeetRounded(geoid_separation_cm);
-    return true;
-}
-
 bool GDL90Reporter::BuildOwnshipGeometricAltitudeData(GDL90OwnshipGeometricAltitudeData& data,
                                                       const SettingsManager::RxPosition& rx_position,
-                                                      bool rx_position_available, bool geoid_separation_valid,
-                                                      int32_t geoid_separation_cm, uint16_t vfom_m) {
+                                                      bool rx_position_available, const GNSSFix& gnss) {
     data = {};
     if (!rx_position_available || rx_position.source != SettingsManager::RxPosition::kPositionSourceGNSS ||
-        !GNSSHeightAboveEllipsoidFt(rx_position.gnss_altitude_ft, geoid_separation_valid, geoid_separation_cm,
-                                    data.geo_altitude_ft)) {
+        !gnss.HeightAboveEllipsoidFt(rx_position.gnss_altitude_ft, data.geo_altitude_ft)) {
         return false;
     }
-    data.vfom_m = vfom_m;
+    data.vfom_m = gnss.altitude_std_dev_valid ? VFOMFromAltitudeStdDevCm(gnss.altitude_std_dev_cm)
+                                              : GDL90OwnshipGeometricAltitudeData::kVFOMNotAvailable;
     return true;
 }
 
