@@ -139,6 +139,7 @@ static void TestLegacy() {
     CHECK(Emit(P.p.Partial(B.data(), 0xFC)) == "C3C D80 RAM26:A0 RAM24:B0 C22 DFC C20");
     // Legacy fast full keeps its bytes (100 C forced, 0xD4).
     Plan L(Style::kNew);
+    L.p.set_options(Options{0x05, 0x05});  // BORDER does not change the legacy bytes
     CHECK(Emit(L.p.Rebase(A.data(), FullCtrl(FullKind::kForcedTemp, true, true), 100)) ==
           "C37 D00 D00 D00 D00 D00 D40 D00 D00 D00 D00 C3C D80 RAM26:A0 RAM24:A0 C1A D64 D00 C22 DD4 C20");
 }
@@ -364,6 +365,7 @@ static void TestInverseClean() {
     CHECK(s1.push && !s1.full && P.p.clean_pending());
     CHECK(Emit(s1) == "C3C D80 RAM26:0F RAM24:C3 C22 DFC C20");  // old = A (glass), new = ~B
     CHECK(!P.p.Settle(B.data(), 0xFC, SettleKind::kRedrive).push);  // no settle between the two pushes
+    CHECK(!P.p.Settle(B.data(), 0xFC, SettleKind::kHold).push);
     Step s2 = P.p.CleanFinish(0xFC);
     CHECK(Emit(s2) == "C3C D80 RAM26:C3 RAM24:3C C22 DFC C20");  // ~B -> B
     CHECK(!P.p.clean_pending() && !P.p.CleanFinish(0xFC).push);
@@ -375,6 +377,16 @@ static void TestInverseClean() {
     CHECK(!L.p.CleanStart(B.data(), 0xFC).push);
     Plan U;
     CHECK(!U.p.CleanStart(B.data(), 0xFC).push);
+    // Invalidate / a Rebase drop an unfinished clean.
+    Plan V;
+    V.p.Rebase(A.data(), 0xF7);
+    V.p.CleanStart(B.data(), 0xFC);
+    V.p.Invalidate();
+    CHECK(!V.p.clean_pending() && !V.p.CleanFinish(0xFC).push);
+    V.p.Rebase(A.data(), 0xF7);
+    V.p.CleanStart(B.data(), 0xFC);
+    V.p.Rebase(A.data(), 0xF7);
+    CHECK(!V.p.CleanFinish(0xFC).push);
 
     // Panel model, per pixel (0/1 bytes): unchanged pixels make a round trip (2 transitions, DC 0), changed pixels
     // one transition, all end exactly at B.
