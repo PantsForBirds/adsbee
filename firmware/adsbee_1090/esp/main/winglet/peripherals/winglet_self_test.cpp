@@ -220,7 +220,7 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
             else if (strcasecmp(val, "FORCE") == 0) t.att_force = on;
             else if (strcasecmp(val, "KEYABORT") == 0) t.att_key_abort = on;
             else if (strcasecmp(val, "PERFULL") == 0) t.att_partials_per_full = std::max(0, (int)strtol(v2, nullptr, 0));
-            else if (strcasecmp(val, "LUT") == 0) {  // EXPERIMENTAL, default OTP: see EPD_ATTITUDE_RATE.md
+            else if (strcasecmp(val, "LUT") == 0) {  // EXPERIMENTAL, default OTP: see epd/KEY_TIMING_AND_ATTITUDE_RATE.md
                 if (strcasecmp(v2, "PLAIN") == 0) t.att_lut = (int)DisplayEpdW21::PartialLut::kPlain;
                 else if (strcasecmp(v2, "REINF") == 0) t.att_lut = (int)DisplayEpdW21::PartialLut::kReinforce;
                 else if (strcasecmp(v2, "FAST5") == 0) t.att_lut = (int)DisplayEpdW21::PartialLut::kFast5Hz;
