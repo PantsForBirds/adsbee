@@ -1,4 +1,5 @@
 #include "lsm6dsv.hh"
+#include "winglet_spi_bus.hh"  // shared, timed SPI bus lock (t-0532)
 
 #include <algorithm>
 #include <cmath>
@@ -324,7 +325,7 @@ bool Lsm6dsv::Update() {
   uint8_t raw[14] = {};
   // Hold the bus around the burst so it can't contend with the EPD's frame burst
   // on the shared host; DecodeImu runs after release.
-  AcquireBus();
+  if (!AcquireBus()) return false;
   esp_err_t ret = ReadRegisters(kRegOutTempL, raw, sizeof(raw));
   ReleaseBus();
   if (ret != ESP_OK) {
@@ -346,7 +347,7 @@ size_t Lsm6dsv::ReadFifo(FifoSample* out, size_t max_samples, bool* overrun) {
   if (overrun) *overrun = false;
   if (fifo_rate_hz_ <= 0.0f) return 0;
   uint8_t status[2] = {};
-  AcquireBus();
+  if (!AcquireBus()) return 0;
   esp_err_t ret = ReadRegisters(kRegFifoStatus1, status, sizeof(status));
   ReleaseBus();
   if (ret != ESP_OK) return 0;
@@ -360,7 +361,7 @@ size_t Lsm6dsv::ReadFifo(FifoSample* out, size_t max_samples, bool* overrun) {
   while (words_left > 0 && num_samples < max_samples) {
     const size_t words = std::min({words_left, kWordsPerRead, 2 * (max_samples - num_samples)});
     uint8_t raw[kWordsPerRead * kWordBytes];
-    AcquireBus();
+    if (!AcquireBus()) break;
     // The FIFO output address wraps from FIFO_DATA_OUT_Z_H back to the tag, so one burst reads several words.
     ret = ReadRegisters(kRegFifoDataOutTag, raw, words * kWordBytes);
     ReleaseBus();
@@ -396,7 +397,7 @@ void Lsm6dsv::ReaderTask(void* arg) {
     uint8_t quat_raw[8] = {};
     // Hold the bus across the whole stateful page-read so the EPD (shared host)
     // can't interleave a frame burst mid-sequence and corrupt the bank/page state.
-    self->AcquireBus();
+    if (!self->AcquireBus()) continue;  // the bus is stuck: skip this sample
     esp_err_t ret = self->ReadQuaternionFromPage(quat_raw);
     self->ReleaseBus();
     // ESP_LOGI(kTag, "INT2 #%lu page_read=%s raw=%02X%02X %02X%02X %02X%02X %02X%02X",
@@ -601,21 +602,24 @@ float Lsm6dsv::GyroSensitivity() const {
 // SPI low-level helpers — use polling_transmit to match the working PoC
 // ---------------------------------------------------------------------------
 
-void Lsm6dsv::AcquireBus() {
+bool Lsm6dsv::AcquireBus() {
   // Hold the shared bus exclusive around a multi-transaction sequence so the EPD
   // (same host) cannot interleave its frame burst mid-sequence. Requires the
-  // transactions inside to use polling_transmit (they do).
-  xSemaphoreTake(bus_mutex_, portMAX_DELAY);
+  // transactions inside to use polling_transmit (they do). The shared Winglet
+  // SPI lock (timed) serializes the reader task, main-loop callers and the EPD,
+  // so the driver's acquire below never waits (t-0532).
+  if (!WingletSpiBus::Lock()) return false;
   if (spi_handle_ != nullptr) {
     spi_device_acquire_bus(spi_handle_, portMAX_DELAY);
   }
+  return true;
 }
 
 void Lsm6dsv::ReleaseBus() {
   if (spi_handle_ != nullptr) {
     spi_device_release_bus(spi_handle_);
   }
-  xSemaphoreGive(bus_mutex_);
+  WingletSpiBus::Unlock();
 }
 
 esp_err_t Lsm6dsv::WriteRegister(Register reg, uint8_t value) {
@@ -743,7 +747,7 @@ esp_err_t Lsm6dsv::InShubBankXlOff(Fn fn) {
   // while it triggers (7.68 kHz here) left the master wedged and cut reads short (only the first 2 of 9 bytes
   // arrived). ST's sequence (lsm6dsv_STdC sensor hub example) configures the hub with the accelerometer off and
   // turns the accelerometer back on to trigger it.
-  AcquireBus();
+  if (!AcquireBus()) return ESP_ERR_TIMEOUT;
   uint8_t ctrl1 = 0;
   esp_err_t ret = ReadRegister(kRegCtrl1, &ctrl1);
   if (ret == ESP_OK) ret = WriteRegister(kRegCtrl1, static_cast<uint8_t>(ctrl1 & 0xF0));  // ODR_XL off
@@ -757,7 +761,7 @@ esp_err_t Lsm6dsv::InShubBankXlOff(Fn fn) {
 
 template <typename Fn>
 esp_err_t Lsm6dsv::InShubBank(Fn fn) {
-  AcquireBus();
+  if (!AcquireBus()) return ESP_ERR_TIMEOUT;
   esp_err_t ret = WriteRegister(kRegFuncCfgAccess, kShubRegAccess);
   if (ret == ESP_OK) {
     ret = fn();
@@ -774,7 +778,7 @@ bool Lsm6dsv::ShubWaitStatus(uint8_t mask, uint32_t timeout_ms, uint8_t* status)
   const int64_t deadline_us = esp_timer_get_time() + static_cast<int64_t>(timeout_ms) * 1000;
   do {
     vTaskDelay(pdMS_TO_TICKS(10));
-    AcquireBus();
+    if (!AcquireBus()) return false;
     esp_err_t ret = ReadRegister(static_cast<Register>(kRegStatusMasterMainpage), status);
     ReleaseBus();
     if (ret != ESP_OK) return false;
@@ -882,7 +886,7 @@ bool Lsm6dsv::ShubReadContinuous(uint8_t* buf, uint8_t len, bool* nack) {
 bool Lsm6dsv::ShubDebugRegisters(uint8_t* who_am_i, uint8_t* ctrl1, uint8_t* if_cfg, uint8_t* master_config,
                                  uint8_t* status_master) {
   if (spi_handle_ == nullptr) return false;
-  AcquireBus();
+  if (!AcquireBus()) return false;
   esp_err_t ret = ReadRegister(kRegWhoAmI, who_am_i);
   if (ret == ESP_OK) ret = ReadRegister(kRegCtrl1, ctrl1);
   if (ret == ESP_OK) ret = ReadRegister(kRegIfCfg, if_cfg);

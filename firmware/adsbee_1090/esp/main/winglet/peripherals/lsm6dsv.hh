@@ -651,7 +651,7 @@ class Lsm6dsv {
 
   // Acquire/release the shared SPI bus around multi-transaction IMU sequences so
   // they are atomic with respect to the EPD (same host). Mirrors the EPD driver.
-  void AcquireBus();
+  bool AcquireBus();  // false: the shared bus lock timed out (nothing to release)
   void ReleaseBus();
 
   // SPI register access helpers.
@@ -702,9 +702,9 @@ class Lsm6dsv {
   spi_device_handle_t spi_handle_      = nullptr;
   bool                owned_spi_bus_  = false;
   TaskHandle_t        reader_task_    = nullptr;
-  // Serializes the reader task and main-loop callers (sensor hub): spi_device_acquire_bus() does not lock
-  // between tasks sharing one device handle, and bank switches must not interleave.
-  SemaphoreHandle_t   bus_mutex_      = xSemaphoreCreateMutex();
+  // The reader task and main-loop callers (sensor hub) are serialized by the shared Winglet SPI lock
+  // (winglet_spi_bus.hh): spi_device_acquire_bus() does not lock between tasks sharing one device handle,
+  // and bank switches must not interleave.
 
   // Shadow of current full-scale settings (needed for sensitivity lookup).
   AccelFs accel_fs_ = AccelFs::kFs8g;
