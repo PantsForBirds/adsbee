@@ -35,7 +35,9 @@ bool BoardIdentity::Request(SettingsManager::DeviceIdentity& identity, bool with
     object_dictionary.device_identity_valid = false;
     memset(&object_dictionary.device_identity, 0, sizeof(object_dictionary.device_identity));
     xSemaphoreGive(request_mutex);
-    if (!ok) CONSOLE_ERROR("BoardIdentity::Request", "No device identity from the RP2040.");
+    if (!ok) {
+        CONSOLE_ERROR("BoardIdentity::Request", "No device identity from the RP2040.");  // The macro is two statements.
+    }
     return ok;
 }
 
