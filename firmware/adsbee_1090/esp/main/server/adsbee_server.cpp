@@ -463,16 +463,16 @@ bool ADSBeeServer::Update() {
         }
     }
 
-    // ADSBee Winglet: AHRS attitude messages (5 Hz).
-    if (BoardIdentity::IsWinglet() && (GDL90ToWiFi() || ble_output.StreamsMode(SettingsManager::kBLEOutputGDL90))) {
-        CommsManager::NetworkMessage message;
-        message.port = kGDL90Port;
-        for (uint16_t i = 0; i < WingletGDL90::kNumMessages; i++) {
-            message.len = WingletGDL90::WriteMessage(gdl90, timestamp_ms, i, message.data,
-                                                     CommsManager::NetworkMessage::kMaxLenBytes);
-            if (message.len > 0) SendGDL90(message, /*droppable=*/true);
-        }
-    }
+    // ADSBee Winglet: AHRS attitude messages (5 Hz), Winglet only (gated in WingletGDL90::Report()).
+    WingletGDL90::Report(gdl90, timestamp_ms,
+                         GDL90ToWiFi() || ble_output.StreamsMode(SettingsManager::kBLEOutputGDL90),
+                         [](const uint8_t* buf, uint16_t len) {
+                             CommsManager::NetworkMessage message;
+                             message.port = kGDL90Port;
+                             message.len = len;
+                             memcpy(message.data, buf, len);
+                             SendGDL90(message, /*droppable=*/true);
+                         });
 
     // Broadcast aircraft JSON to connected /aircraft WebSocket clients. A report starts once the last one is done.
     // Reports start between metrics messages (or on their own while none are sent).

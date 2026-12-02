@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "ahrs_source.hh"
 #include "fusion/Fusion.h"
 #include "glm/glm.hpp"
 #include "glm/gtc/quaternion.hpp"
@@ -50,7 +51,7 @@
 // on the bench without touching the algorithm. Defaults are best-effort; each is
 // flagged VERIFY-ON-HARDWARE in the .cpp.
 
-class SensorFusion {
+class SensorFusion : public AHRSSource {
  public:
   struct Config {
     // ---- Mag sensor-frame -> IMU body-frame orientation ----
@@ -280,25 +281,25 @@ class SensorFusion {
   const FusedOrientation& GetFusedOrientation() const { return fused_; }
   const glm::quat& GetFusedQuaternion() const { return fused_.quaternion; }
   float GetYawDeg()     const { return fused_.yaw_deg; }
-  float GetHeadingDeg() const { return fused_.heading_deg; }
-  float GetPitchDeg()   const { return fused_.pitch_deg; }
-  float GetRollDeg()    const { return fused_.roll_deg; }
+  float GetHeadingDeg() const override { return fused_.heading_deg; }
+  float GetPitchDeg()   const override { return fused_.pitch_deg; }
+  float GetRollDeg()    const override { return fused_.roll_deg; }
 
-  bool IsValid()        const { return valid_; }          // IMU quaternion usable
+  // IsValid() (AHRSSource): IMU quaternion usable and a fused sample within AHRSSource::kStaleTimeoutUs.
   // Attitude good enough to report as valid (GDL90): IsValid(), and not an uncompensated sustained turn or
   // acceleration recovery (see Config::unaided_turn_dps).
-  bool IsAttitudeValid() const { return valid_ && attitude_valid_; }
+  bool IsAttitudeValid() const override { return IsValid() && attitude_valid_; }
   // Stratux 0x4C heading: the gyro heading slaved to the GNSS track, deg true 0..360.
-  float GetTrackHeadingDeg() const { return track_heading_deg_; }
-  bool  IsTrackHeadingValid() const { return valid_ && track_heading_valid_; }
+  float GetTrackHeadingDeg() const override { return track_heading_deg_; }
+  bool  IsTrackHeadingValid() const override { return IsValid() && track_heading_valid_; }
   // Stratux 0x4C extras (goflying ahrs_simple.go conventions), NAN while the AHRS isn't running:
   //  slip/skid = atan2(lateral specific force to the right, normal), deg (Stratux AHRSSlipSkid; it sends the
   //  negative); turn rate = gyro rate about the vertical, deg/s, + = right; G = normal specific force, g.
-  float GetSlipSkidDeg() const { return ahrs_status_.active ? slip_skid_deg_ : NAN; }
-  float GetTurnRateDps() const { return ahrs_status_.active ? turn_rate_out_dps_ : NAN; }
-  float GetGLoad()       const { return ahrs_status_.active ? g_load_ : NAN; }
+  float GetSlipSkidDeg() const override { return ahrs_status_.active ? slip_skid_deg_ : NAN; }
+  float GetTurnRateDps() const override { return ahrs_status_.active ? turn_rate_out_dps_ : NAN; }
+  float GetGLoad()       const override { return ahrs_status_.active ? g_load_ : NAN; }
   bool IsCalibrated()   const { return calibrated_; }     // mag span sufficient
-  bool IsHeadingValid() const { return heading_valid_; }  // yaw correction active
+  bool IsHeadingValid() const override { return heading_valid_; }  // yaw correction active
 
   // ---- Mag-only debug headings (phone-compass bearing, 0..360, CW, North up) ----
   // Computed every Update() regardless of mag_correction_enabled, for the debug compass.
@@ -313,6 +314,10 @@ class SensorFusion {
   // Reset the running min/max (and offsets to the seed); keeps yaw_offset_ so the
   // heading doesn't snap.
   void ResetCalibration();
+
+ protected:
+  bool HasAttitude() const override { return valid_; }
+  uint64_t LastFusedSampleUs() const override { return static_cast<uint64_t>(fused_sample_us_); }
 
  private:
   // Rotate a raw field sample from the mag sensor frame into the IMU body frame.
@@ -363,6 +368,9 @@ class SensorFusion {
   bool       ahrs_configured_ = false;
   bool       ahrs_heading_aligned_ = false;
   int64_t    last_fifo_sample_us_ = 0;
+  uint32_t   sflp_count_ = 0;       // IMU quaternions seen
+  int64_t    sflp_sample_us_ = 0;   // last new IMU quaternion
+  int64_t    fused_sample_us_ = 0;  // newest input of the current attitude: FIFO (AHRS) or IMU quaternion (SFLP)
   glm::vec3  nose_sensor_{0.f, 0.f, 1.f};  // body_mount * nose_aircraft
   glm::vec3  accel_lpf_g_{0.f};            // low-passed accelerometer, g (zero = not started)
   glm::vec3  resid_lpf_g_{0.f};            // accelerometer - kinematic acceleration, low-passed, sensor frame

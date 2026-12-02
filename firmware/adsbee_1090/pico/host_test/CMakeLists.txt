@@ -124,6 +124,8 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_r1090_rssi.cc
         test_tl_learner.cc
         ${CMAKE_SOURCE_DIR}/application/tl_learner.cc
+        test_winglet_gdl90.cc
+        ${CMAKE_SOURCE_DIR}/../esp/main/winglet/winglet_gdl90.cpp
     )
 
     target_include_directories(${_test_tgt} PRIVATE
@@ -136,8 +138,12 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         ${CMAKE_SOURCE_DIR}/../esp/main/mlat_sync # esp32_clock_math.hh
         ${CMAKE_SOURCE_DIR}/application/peripherals # sync_pulse_service.hh
         ${CMAKE_SOURCE_DIR}/../esp/main/ble # gdl90_ble_stream.hh, ble_output_buffers.hh
+        ${CMAKE_SOURCE_DIR}/../esp/main/winglet # winglet_gdl90.hh, ahrs_source.hh
         .
         mocks
+        # Last, so no host header is shadowed:
+        ${CMAKE_SOURCE_DIR}/../esp/main # board_identity.hh
+        ${ADSBEE_COMMON_DIR}/comms # gdl90/gdl90_utils.hh as the ESP32 includes it
     )
 endforeach()
 
