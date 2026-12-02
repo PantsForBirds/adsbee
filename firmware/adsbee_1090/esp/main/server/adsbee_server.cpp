@@ -92,23 +92,24 @@ static void PrintSettingsWithoutSecrets() {
 }
 /* end obsolete */
 
-// Embedded files from the web folder.
-extern const uint8_t index_html_start[] asm("_binary_index_html_start");
-extern const uint8_t index_html_end[] asm("_binary_index_html_end");
-extern const uint8_t style_css_start[] asm("_binary_style_css_start");
-extern const uint8_t style_css_end[] asm("_binary_style_css_end");
-extern const uint8_t adsbee_js_start[] asm("_binary_adsbee_js_start");
-extern const uint8_t adsbee_js_end[] asm("_binary_adsbee_js_end");
-extern const uint8_t settings_js_start[] asm("_binary_settings_js_start");
-extern const uint8_t settings_js_end[] asm("_binary_settings_js_end");
-extern const uint8_t ota_updater_js_start[] asm("_binary_ota_updater_js_start");
-extern const uint8_t ota_updater_js_end[] asm("_binary_ota_updater_js_end");
-extern const uint8_t firmware_release_js_start[] asm("_binary_firmware_release_js_start");
-extern const uint8_t firmware_release_js_end[] asm("_binary_firmware_release_js_end");
-extern const uint8_t fisb_js_start[] asm("_binary_fisb_js_start");
-extern const uint8_t fisb_js_end[] asm("_binary_fisb_js_end");
-extern const uint8_t fisb_stations_js_start[] asm("_binary_fisb_stations_js_start");
-extern const uint8_t fisb_stations_js_end[] asm("_binary_fisb_stations_js_end");
+// Web files, gzipped by the build (main/CMakeLists.txt). index.html has style.css and its scripts inline.
+struct WebFile {
+    const char* uri;
+    const char* content_type;  // nullptr for the default (text/html).
+    const uint8_t* start;
+    const uint8_t* end;
+};
+extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
+extern const uint8_t fisb_js_gz_start[] asm("_binary_fisb_js_gz_start");
+extern const uint8_t fisb_js_gz_end[] asm("_binary_fisb_js_gz_end");
+extern const uint8_t fisb_stations_js_gz_start[] asm("_binary_fisb_stations_js_gz_start");
+extern const uint8_t fisb_stations_js_gz_end[] asm("_binary_fisb_stations_js_gz_end");
+static const WebFile kWebFiles[] = {
+    {"/", nullptr, index_html_gz_start, index_html_gz_end},
+    {"/fisb.js", "application/javascript", fisb_js_gz_start, fisb_js_gz_end},
+    {"/fisb_stations.js", "application/javascript", fisb_stations_js_gz_start, fisb_stations_js_gz_end},
+};
 extern const uint8_t favicon_png_start[] asm("_binary_favicon_png_start");
 extern const uint8_t favicon_png_end[] asm("_binary_favicon_png_end");
 
@@ -535,8 +536,12 @@ bool ADSBeeServer::ReportGDL90() {
     gdl90.maintenance_required = false;
 
     // Heartbeat Message
+    // The heartbeat time stamp is UTC only when the UTC OK flag says so.
+    const uint32_t utc_sec_of_day =
+        (rp2040_status.gnss_utc_hour * 60u + rp2040_status.gnss_utc_minute) * 60u + rp2040_status.gnss_utc_second;
     message.len = gdl90.WriteGDL90HeartbeatMessage(
-        message.data, CommsManager::NetworkMessage::kMaxLenBytes, get_time_since_boot_ms() / 1000,
+        message.data, CommsManager::NetworkMessage::kMaxLenBytes,
+        rp2040_status.gnss_utc_time_valid ? utc_sec_of_day : get_time_since_boot_ms() / 1000,
         aircraft_dictionary.metrics.valid_squitter_frames + aircraft_dictionary.metrics.valid_extended_squitter_frames +
             aircraft_dictionary.metrics.valid_uat_adsb_frames,  // ADS-B message count includes UAT ADS-B messages.
         aircraft_dictionary.metrics.valid_uat_uplink_frames);
@@ -946,38 +951,30 @@ static esp_err_t send_response(httpd_req_t* req, const char* content_type, const
     return ret;
 }
 
-static esp_err_t send_file(httpd_req_t* req, const char* content_type, const uint8_t* file_start,
-                           const uint8_t* file_end) {
-    send_response(req, content_type, (const char*)file_start, file_end - file_start);
+/**
+ * Sends the gzipped WebFile in the URI's user_ctx, or 304 Not Modified when the browser already has this version.
+ */
+static esp_err_t web_file_handler(httpd_req_t* req) {
+    const WebFile& file = *static_cast<const WebFile*>(req->user_ctx);
+    // A gzip file ends with the CRC-32 and length of its contents, which makes a version tag for free.
+    const uint8_t* crc = file.end - 8;
+    char etag[2 * 8 + 3];
+    snprintf(etag, sizeof(etag), "\"%02x%02x%02x%02x%02x%02x%02x%02x\"", crc[0], crc[1], crc[2], crc[3], crc[4],
+             crc[5], crc[6], crc[7]);
+    char browser_etag[sizeof(etag)];
+    bool unchanged =
+        httpd_req_get_hdr_value_str(req, "If-None-Match", browser_etag, sizeof(browser_etag)) == ESP_OK &&
+        strcmp(browser_etag, etag) == 0;
+    httpd_resp_set_hdr(req, "ETag", etag);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");  // Keep a copy, but ask whether it is current.
+    if (unchanged) {
+        httpd_resp_set_status(req, "304 Not Modified");
+        send_response(req, file.content_type, nullptr, 0);
+    } else {
+        httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+        send_response(req, file.content_type, (const char*)file.start, file.end - file.start);
+    }
     return ESP_OK;
-}
-
-static esp_err_t root_handler(httpd_req_t* req) { return send_file(req, nullptr, index_html_start, index_html_end); }
-
-static esp_err_t css_handler(httpd_req_t* req) { return send_file(req, "text/css", style_css_start, style_css_end); }
-
-static esp_err_t adsbee_js_handler(httpd_req_t* req) {
-    return send_file(req, "application/javascript", adsbee_js_start, adsbee_js_end);
-}
-
-static esp_err_t settings_js_handler(httpd_req_t* req) {
-    return send_file(req, "application/javascript", settings_js_start, settings_js_end);
-}
-
-static esp_err_t ota_updater_js_handler(httpd_req_t* req) {
-    return send_file(req, "application/javascript", ota_updater_js_start, ota_updater_js_end);
-}
-
-static esp_err_t firmware_release_js_handler(httpd_req_t* req) {
-    return send_file(req, "application/javascript", firmware_release_js_start, firmware_release_js_end);
-}
-
-static esp_err_t fisb_js_handler(httpd_req_t* req) {
-    return send_file(req, "application/javascript", fisb_js_start, fisb_js_end);
-}
-
-static esp_err_t fisb_stations_js_handler(httpd_req_t* req) {
-    return send_file(req, "application/javascript", fisb_stations_js_start, fisb_stations_js_end);
 }
 
 static void json_escape(char* out, size_t out_size, const char* in) {
@@ -1284,7 +1281,7 @@ bool ADSBeeServer::TCPServerInit() {
     // config.task_caps = MALLOC_CAP_IRAM_8BIT;
     config.max_open_sockets = kMaxNumWebServerSessions;
     config.backlog_conn = kWebServerBacklog;
-    // 12 URIs are registered below (8 HTTP + 4 websocket); the default limit is 8 and a
+    // 9 URIs are registered below (5 HTTP + 4 websocket); the default limit is 8 and a
     // failed registration aborts boot via ESP_ERROR_CHECK.
     config.max_uri_handlers = 16;
     config.open_fn = web_server_open_fd;
@@ -1305,83 +1302,16 @@ bool ADSBeeServer::TCPServerInit() {
         return false;
     }
 
-    // Root URI handler (HTML)
-    httpd_uri_t root = {.uri = "/",
-                        .method = HTTP_GET,
-                        .handler = root_handler,
-                        .user_ctx = NULL,
-                        .is_websocket = false,
-                        .handle_ws_control_frames = false,
-                        .supported_subprotocol = nullptr};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &root));
-
-    // CSS URI handler
-    httpd_uri_t css = {.uri = "/style.css",
-                       .method = HTTP_GET,
-                       .handler = css_handler,
-                       .user_ctx = NULL,
-                       .is_websocket = false,
-                       .handle_ws_control_frames = false,
-                       .supported_subprotocol = nullptr};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &css));
-
-    // JavaScript library URI handler
-    httpd_uri_t adsbee_js = {.uri = "/adsbee.js",
-                             .method = HTTP_GET,
-                             .handler = adsbee_js_handler,
-                             .user_ctx = NULL,
-                             .is_websocket = false,
-                             .handle_ws_control_frames = false,
-                             .supported_subprotocol = nullptr};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &adsbee_js));
-
-    // Settings GUI JavaScript URI handler
-    httpd_uri_t settings_js = {.uri = "/settings.js",
-                               .method = HTTP_GET,
-                               .handler = settings_js_handler,
-                               .user_ctx = NULL,
-                               .is_websocket = false,
-                               .handle_ws_control_frames = false,
-                               .supported_subprotocol = nullptr};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &settings_js));
-
-    // Firmware update (OTA) JavaScript URI handler
-    httpd_uri_t ota_updater_js = {.uri = "/ota_updater.js",
-                                  .method = HTTP_GET,
-                                  .handler = ota_updater_js_handler,
-                                  .user_ctx = NULL,
-                                  .is_websocket = false,
-                                  .handle_ws_control_frames = false,
-                                  .supported_subprotocol = nullptr};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ota_updater_js));
-
-    // Firmware release check JavaScript URI handler
-    httpd_uri_t firmware_release_js = {.uri = "/firmware_release.js",
-                                       .method = HTTP_GET,
-                                       .handler = firmware_release_js_handler,
-                                       .user_ctx = NULL,
-                                       .is_websocket = false,
-                                       .handle_ws_control_frames = false,
-                                       .supported_subprotocol = nullptr};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &firmware_release_js));
-
-    // FIS-B weather decoder and station table JavaScript URI handlers
-    httpd_uri_t fisb_js = {.uri = "/fisb.js",
+    for (const WebFile& file : kWebFiles) {
+        httpd_uri_t uri = {.uri = file.uri,
                            .method = HTTP_GET,
-                           .handler = fisb_js_handler,
-                           .user_ctx = NULL,
+                           .handler = web_file_handler,
+                           .user_ctx = const_cast<WebFile*>(&file),
                            .is_websocket = false,
                            .handle_ws_control_frames = false,
                            .supported_subprotocol = nullptr};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &fisb_js));
-    httpd_uri_t fisb_stations_js = {.uri = "/fisb_stations.js",
-                                    .method = HTTP_GET,
-                                    .handler = fisb_stations_js_handler,
-                                    .user_ctx = NULL,
-                                    .is_websocket = false,
-                                    .handle_ws_control_frames = false,
-                                    .supported_subprotocol = nullptr};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &fisb_stations_js));
+        ESP_ERROR_CHECK(httpd_register_uri_handler(server, &uri));
+    }
 
     // Favicon URI handler
     httpd_uri_t favicon = {.uri = "/favicon.png",

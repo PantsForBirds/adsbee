@@ -232,3 +232,57 @@ TEST(UATAircraft, ModeStatusSquawkRejectsNonOctalDigits) {
     aircraft.ApplyUATADSBModeStatus(MakeSquawkModeStatus("8888"));
     EXPECT_EQ(aircraft.squawk, 1200);
 }
+
+// A state vector without a vertical rate marks the last one invalid and keeps it (issue #470).
+TEST(UATAircraft, VerticalRateNotAvailable) {
+    UATAircraft aircraft(0xBEE001);
+    DecodedUATADSBPacket::UATStateVector state_vector = {};
+    state_vector.air_ground_state = ADSBTypes::kAirGroundStateAirborneSubsonic;
+    const uint16_t kBaro = 1 << 10;
+
+    state_vector.vertical_velocity = kBaro | 11;  // +640fpm.
+    aircraft.ApplyUATADSBStateVector(state_vector);
+    EXPECT_TRUE(aircraft.HasBitFlag(UATAircraft::kBitFlagBaroVerticalRateValid));
+    EXPECT_EQ(aircraft.baro_vertical_rate_fpm, 640);
+
+    state_vector.vertical_velocity = 11;  // A geometric rate replaces the barometric one.
+    aircraft.ApplyUATADSBStateVector(state_vector);
+    EXPECT_FALSE(aircraft.HasBitFlag(UATAircraft::kBitFlagBaroVerticalRateValid));
+    EXPECT_TRUE(aircraft.HasBitFlag(UATAircraft::kBitFlagGNSSVerticalRateValid));
+
+    state_vector.vertical_velocity = kBaro;  // Not available.
+    aircraft.ApplyUATADSBStateVector(state_vector);
+    EXPECT_FALSE(aircraft.HasBitFlag(UATAircraft::kBitFlagBaroVerticalRateValid));
+    EXPECT_FALSE(aircraft.HasBitFlag(UATAircraft::kBitFlagGNSSVerticalRateValid));
+    EXPECT_EQ(aircraft.baro_vertical_rate_fpm, 640);
+    EXPECT_EQ(aircraft.gnss_vertical_rate_fpm, 640);
+
+    // On the ground the field holds the aircraft size.
+    state_vector.vertical_velocity = kBaro | 11;
+    aircraft.ApplyUATADSBStateVector(state_vector);
+    EXPECT_TRUE(aircraft.HasBitFlag(UATAircraft::kBitFlagBaroVerticalRateValid));
+    state_vector.air_ground_state = ADSBTypes::kAirGroundStateOnGround;
+    aircraft.ApplyUATADSBStateVector(state_vector);
+    EXPECT_FALSE(aircraft.HasBitFlag(UATAircraft::kBitFlagBaroVerticalRateValid));
+}
+
+TEST(UATAircraft, PositionAndAltitudeNotAvailable) {
+    UATAircraft aircraft(0xBEE001);
+    DecodedUATADSBPacket::UATStateVector state_vector = {};
+    state_vector.air_ground_state = ADSBTypes::kAirGroundStateAirborneSubsonic;
+    state_vector.latitude_awb = 0x100000;
+    state_vector.longitude_awb = 0x200000;
+    state_vector.nic = 8;
+    state_vector.altitude_encoded = 241;        // 5000ft.
+    aircraft.last_message_timestamp_ms = 1000;  // The position filter needs a new timestamp.
+    aircraft.ApplyUATADSBStateVector(state_vector);
+    ASSERT_TRUE(aircraft.HasBitFlag(UATAircraft::kBitFlagPositionValid));
+    ASSERT_TRUE(aircraft.HasBitFlag(UATAircraft::kBitFlagBaroAltitudeValid));
+    uint32_t latitude_awb = aircraft.latitude_awb;
+
+    aircraft.ApplyUATADSBStateVector({});
+    EXPECT_FALSE(aircraft.HasBitFlag(UATAircraft::kBitFlagPositionValid));
+    EXPECT_FALSE(aircraft.HasBitFlag(UATAircraft::kBitFlagBaroAltitudeValid));
+    EXPECT_EQ(aircraft.latitude_awb, latitude_awb);
+    EXPECT_EQ(aircraft.baro_altitude_ft, 5000);
+}

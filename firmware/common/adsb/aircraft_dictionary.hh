@@ -426,6 +426,12 @@ class ModeSAircraft : public Aircraft {
     bool SetAirGroundFromModeS(bool airborne, int32_t altitude_ft, uint32_t timestamp_ms);
 
     /**
+     * Apply a decoded barometric altitude. A not available or invalid one (kAltitudeDecodeErrorInvalid or below) keeps
+     * the last value and marks it, and a GNSS altitude derived from it, invalid.
+     */
+    void SetBaroAltitude(int32_t altitude_ft);
+
+    /**
      * Write a value for a NIC supplement bit. Used to piece together a NIC from separate messages, so that the NIC can
      * be determined based on a received TypeCode.
      * @param[in] bit NIC supplement bit to write.
@@ -533,7 +539,8 @@ class ModeSAircraft : public Aircraft {
     bool ApplySurfacePositionMessage(const ModeSADSBPacket& packet, uint32_t ref_lat_awb32, uint32_t ref_lon_awb32,
                                      bool filter_cpr_position = true, bool ref_position_valid = true);
     bool ApplyAirbornePositionMessage(const ModeSADSBPacket& packet, bool filter_cpr_position = true);
-    // TC = 0: sent in place of a position message while the aircraft has no position. Applies the altitude, if any.
+    // TC = 0: sent in place of a position message while the aircraft has no position. Marks the position invalid and
+    // applies the altitude.
     bool ApplyNoPositionMessage(const ModeSADSBPacket& packet);
     bool ApplyAirborneVelocitiesMessage(const ModeSADSBPacket& packet);
     bool ApplyAircraftStatusMessage(const ModeSADSBPacket& packet);
@@ -541,6 +548,9 @@ class ModeSAircraft : public Aircraft {
     bool ApplyAircraftOperationStatusMessage(const ModeSADSBPacket& packet);
 
    private:
+    // Applies the barometric altitude subfield of a TC = 0 or TC = 9-18 message.
+    void ApplyADSBBaroAltitude(const ModeSADSBPacket& packet);
+
     bool adsb_air_ground_heard_ = false;  // An ADS-B message has given air/ground (last_adsb_air_ground_ms is set).
     bool air_ground_known_ = false;       // An ADS-B message or Mode S reply has given air/ground.
 
