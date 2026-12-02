@@ -101,6 +101,29 @@ class DisplayEpdW21 {
   void ResetTiming() { timing_ = Timing{}; }
   void RecordDraw(uint32_t us) { timing_.draw.Add(us); }
 
+  // EXPERIMENTAL refresh tuning (t-0531), set with AT+WINGLET_TEST=EPD,... and kept in RAM only (a reboot restores
+  // the defaults, which are the shipped behaviour). For judging faster refreshes by eye on a real panel.
+  struct Tuning {
+    // 0x22 byte for content partials / settle passes on the OTP path: 0xFC (shipped: load temperature + the OTP
+    // Display Mode 2 LUT, enable clock + analog, display), 0xCC (reuse the LUT already loaded, still enable clock +
+    // analog) or 0x0C (reuse the LUT, skip the enable stages: clock + analog are still on from the last partial).
+    // CC / 0C are used only right after another partial (the LUT and analog state are then known); otherwise FC.
+    uint8_t partial_ctrl = 0xFC;
+    uint8_t settle_ctrl  = 0xFC;
+    // Full refresh with the forced-temperature fast waveform (0x1A = 100 C, 0x22 = 0xD4, as GxEPD2's GDEY027T91
+    // useFastFullUpdate: ~1.6 s, one flash) instead of the sensed-temperature full waveform (0xF4, ~3 s).
+    bool fast_full = false;
+    // Settle passes after each pushed frame (-1: RefreshPolicy::kSettlePasses). Read by WingletApp.
+    int settle_passes = -1;
+    // Partial waveform: -1 = OTP (shipped); else a register LUT (PartialLut index: 0 plain, 1 reinforce, 2 fast5hz).
+    int lut = -1;
+    // Register LUT only: Group0 TP[A] frames (0 = the table's own value).
+    uint8_t lut_frames = 0;
+  };
+  const Tuning& tuning() const { return tuning_; }
+  // Applies new tuning; a waveform-path change makes the next push a (non-blocking) full re-stage.
+  void SetTuning(const Tuning& t);
+
   // Selects which custom partial-refresh LUT DisplayFaster() uploads:
   //   kPlain     — pure differential: only changed pixels are driven (fastest).
   //   kReinforce — also re-drives unchanged pixels each refresh (like the OTP
@@ -330,6 +353,15 @@ class DisplayEpdW21 {
   // faster_ready_ and active_partial_lut_. Blocking (the base full refresh waits).
   bool InitFaster(const uint8_t* base, PartialLut lut);
 
+  // EXPERIMENTAL (Tuning::lut >= 0): non-blocking full refresh of `base` into both RAM banks with the OTP full
+  // waveform; the register LUT is uploaded just before the next partial (UploadTunedLut()).
+  void RebaseTunedLut(const uint8_t* base);
+  void UploadTunedLut();
+  // EXPERIMENTAL: register-LUT partial of `image` (Tuning::lut >= 0).
+  void DisplayTunedLut(uint8_t* image, RefreshClass cls);
+  // The 0x22 byte for a full refresh (0xF4, or 0xD4 after forcing 100 C with Tuning::fast_full).
+  uint8_t FullCtrl();
+
   // Timing: call right after an activation (0x20) with the time the Display*() call started.
   void NoteActivation(RefreshClass cls, int64_t push_start_us);
   // Timing: the panel was seen idle at now_us; closes the pending refresh's BUSY time.
@@ -358,6 +390,12 @@ class DisplayEpdW21 {
   bool                partial_ready_     = false;  // Partial mode staged (ping-pong + base).
   bool                faster_ready_      = false;  // Custom-LUT partial staged (LUT + base).
   PartialLut          active_partial_lut_ = PartialLut::kPlain;  // Which LUT InitFaster uploaded.
+
+  Tuning       tuning_;
+  bool         reuse_ok_         = false;  // last activation was a partial: its LUT is loaded, clock + analog on
+  bool         tuned_lut_ready_  = false;  // RebaseTunedLut() staged the base for the register-LUT path
+  bool         tuned_lut_pending_ = false; // ...and its LUT still has to be uploaded
+  bool         restage_nonblocking_ = false;  // next DisplayFast() re-stage after SetTuning(): don't block
 
   Timing       timing_;
   RefreshClass pending_class_     = RefreshClass::kOther;

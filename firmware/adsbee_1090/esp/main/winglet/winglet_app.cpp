@@ -318,6 +318,10 @@ void WingletApp::Update() {
     }
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
     if (d.epd_ok && d.screens.IsInitialized()) {
+        {  // EXPERIMENTAL settle-pass count from AT+WINGLET_TEST=EPD,SETTLE (t-0531; -1 = the shipped default)
+            const int n = d.epd.tuning().settle_passes;
+            d.epd_refresh.set_settle_passes(n < 0 ? winglet_ui::RefreshPolicy::kSettlePasses : n);
+        }
         const auto draw_and_decide = [&]() {
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdDraw);
             const int64_t t0 = esp_timer_get_time();
