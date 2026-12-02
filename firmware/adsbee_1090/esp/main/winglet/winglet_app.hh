@@ -9,6 +9,7 @@
 #include "peripherals/buzzer.hh"
 #include "peripherals/co_sensor.hh"
 #include "peripherals/epd/epaper_display/Display_EPD_W21_spi.hh"
+#include "peripherals/epd/gui/key_latency.hh"
 #include "peripherals/epd/gui/screens/screen_manager.hh"
 #include "peripherals/epd/gui/ui_input.hh"
 #include "peripherals/epd/gui/ui_settings_store.hh"
@@ -91,6 +92,24 @@ class WingletApp {
     // The e-paper A/B style last seen (AT+WINGLET_TEST=EPD,STYLE; t-0543).
     epd::Style epd_style_ = epd::Style::kFix;
     uint32_t epd_restage_seq_ = 0;  // DisplayEpdW21::restage_seq() seen (t-0550: a FULL/AFTERFULL change re-stages)
+
+    // Key latency (t-0560): the instrument (AT+WINGLET_TEST=KEYLAT), whether the running EPD update carries a key
+    // frame, and the synthetic key injector (AT+WINGLET_TEST=KEY / KEYS).
+    bool HandleKeyTest(const char* command);  // KEYLAT / KEY / KEYS; false: not one of them
+    winglet_ui::PanelState PanelStateNow() const;
+    winglet_ui::KeyLatency keylat_;
+    bool epd_running_key_ = false;     // the update running now (or last) was a key / urgent frame
+    bool epd_key_outstanding_ = false; // a key frame was pushed and its BUSY end is not seen yet
+    bool epd_ahead_abort_tried_ = false;  // EXPERIMENTAL abort already tried for the frame drawn ahead
+    struct KeyInjector {
+        uint8_t mask = 0;          // debouncer bits held down now (active-high here)
+        uint32_t until_ms = 0;     // release time of the held key
+        uint32_t left = 0;         // KEYS: presses still to do
+        uint32_t next_ms = 0;      // KEYS: next press
+        uint32_t seed = 1;
+        uint32_t gap_min_ms = 400, gap_max_ms = 3000;
+        uint32_t done = 0;
+    } inject_;
 
     // GNSS diagnostics from the RP2040 (kAddrGnssDiag), asked for once a second by UpdateGnssDiag().
     void UpdateGnssDiag(int64_t now_us);

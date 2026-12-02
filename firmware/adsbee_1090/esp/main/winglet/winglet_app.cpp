@@ -1,6 +1,9 @@
 #include "winglet_app.hh"
 
+#include <algorithm>
+#include <cstring>
 #include <new>
+#include <strings.h>
 
 #include "adsbee_server.hh"
 #include "comms.hh"
@@ -185,12 +188,40 @@ void WingletApp::Update() {
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWButtons);
     uint8_t button_bits = 0xFF;  // default: none pressed (active-low)
     d.gpio_b.ReadInputs(&button_bits);
+    {
+        // Synthetic key presses (t-0560, AT+WINGLET_TEST=KEY / KEYS): held down in the raw bits, so they take the same
+        // debounce / event path as a finger. KEYS presses only UP / DOWN and stops on a settings or GNSS-options screen.
+        const uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
+        KeyInjector& in = inject_;
+        if (in.mask && static_cast<int32_t>(ms - in.until_ms) >= 0) in.mask = 0;
+        if (!in.mask && in.left && static_cast<int32_t>(ms - in.next_ms) >= 0) {
+            using winglet_ui::ScreenId;
+            const int scr = d.screens.current_screen();
+            if (scr == (int)ScreenId::kSettings || scr == (int)ScreenId::kOptions || scr == (int)ScreenId::kGopts ||
+                scr == (int)ScreenId::kGclear || scr == (int)ScreenId::kGresult) {
+                CONSOLE_PRINTF("KEYS: stopped after %lu presses: on a settings / GNSS options screen\r\n",
+                               (unsigned long)in.done);
+                in.left = 0;
+            } else {
+                in.seed = in.seed * 1664525u + 1013904223u;
+                const uint32_t r = in.seed >> 8;
+                in.mask = (r & 1) ? 0x08 : 0x02;  // UP : DOWN
+                in.until_ms = ms + 60 + (r >> 1) % 141;  // hold 60..200 ms
+                const uint32_t span = in.gap_max_ms > in.gap_min_ms ? in.gap_max_ms - in.gap_min_ms : 0;
+                in.next_ms = in.until_ms + in.gap_min_ms + (span ? (r >> 9) % (span + 1) : 0);
+                in.left--;
+                in.done++;
+                if (!in.left) CONSOLE_PRINTF("KEYS: %lu presses done\r\n", (unsigned long)in.done);
+            }
+        }
+        button_bits &= (uint8_t)~in.mask;
+    }
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWSelfTest);
 
     ObjectDictionary::WingletTestRequest test_request;
     if (object_dictionary.winglet_test_request_queue != nullptr &&
         xQueueReceive(object_dictionary.winglet_test_request_queue, &test_request, 0) == pdTRUE) {
-        d.self_test.Run(test_request.command);
+        if (!HandleKeyTest(test_request.command)) d.self_test.Run(test_request.command);
     }
     d.self_test.Update(button_bits);
 
@@ -217,8 +248,27 @@ void WingletApp::Update() {
     // Front-panel keys -> UI: the press edge only silences a sounding Warning, a short press fires on release, a long
     // press once at 800 ms (no short after it). Key-driven redraws skip the refresh cap.
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWKeys);
-    d.nav_keys.Update(button_bits, (uint32_t)(esp_timer_get_time() / 1000));
-    if (d.screens.HandleKeys(d.nav_keys)) d.epd_refresh.NoteInput();
+    {
+        // t-0560: keys without a long-press meaning on this screen act on the press edge (EPD,PRESSEDGE). Every event
+        // that leads to a frame opens a latency record (contact = the first raw sample of the press).
+        const uint32_t key_ms = (uint32_t)(esp_timer_get_time() / 1000);
+        d.nav_keys.Update(button_bits, key_ms);
+        winglet_ui::Shell::KeyFires fires;
+        const bool key_event = d.screens.HandleKeys(d.nav_keys, d.epd.tuning().key_press_edge, &fires);
+        if (key_event) d.epd_refresh.NoteInput();
+        d.epd_refresh.NoteKeys(d.nav_keys.raw_down(), key_event, key_ms);
+        if (fires.press_edge | fires.release | fires.longp) {
+            const winglet_ui::PanelState panel = PanelStateNow();
+            for (int k = 0; k < 4; k++) {
+                const uint8_t m = (uint8_t)(1u << k);
+                const winglet_ui::KeyFire f = (fires.press_edge & m) ? winglet_ui::KeyFire::kPressEdge
+                                              : (fires.release & m) ? winglet_ui::KeyFire::kRelease
+                                                                    : winglet_ui::KeyFire::kLong;
+                if ((fires.press_edge | fires.release | fires.longp) & m)
+                    keylat_.OnEvent(k, f, d.nav_keys.contact_ms(k), key_ms, panel);
+            }
+        }
+    }
 
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWBuzzer);
     d.buzzer.Update();  // advances the non-blocking frequency sweep (AT+WINGLET_TEST=SIREN)
@@ -311,6 +361,7 @@ void WingletApp::Update() {
             d.epd.Recover();
             d.epd_refresh.NoteUrgent();  // push the current screen again (full refresh: the driver re-stages its base)
             epd_ahead_ = winglet_ui::RefreshKind::kNone;
+            epd_running_key_ = false;
             epd_recover_ms_ = now_ms | 1;
             epd_busy_since_ms_ = 0;
             epd_busy = d.epd.IsBusy();
@@ -335,6 +386,14 @@ void WingletApp::Update() {
             d.epd_refresh.set_settle_after_full(style_new);
             d.epd_refresh.set_partials_per_full(tune.partials_per_full >= 0 ? tune.partials_per_full
                                                                             : winglet_ui::RefreshPolicy::kPartialsPerFull);
+            // Key latency (t-0560): quiet window, settle delay, cleanups only when the keys are idle.
+            d.epd_refresh.set_quiet_ms(tune.quiet_ms > 0 ? (uint32_t)tune.quiet_ms : 0);
+            d.epd_refresh.set_settle_delay_ms(tune.settle_delay_ms > 0 ? (uint32_t)tune.settle_delay_ms : 0);
+            d.epd_refresh.set_clean_idle_ms(tune.clean_idle_ms > 0 ? (uint32_t)tune.clean_idle_ms : 0);
+        }
+        if (!epd_busy && epd_key_outstanding_) {
+            keylat_.OnIdle(now_ms);  // the key frame is complete
+            epd_key_outstanding_ = false;
         }
         if (tune.style == epd::Style::kOld) {
             // The original jason/winglet loop: whenever the panel is idle, draw and push a partial (no dirty check,
@@ -350,9 +409,12 @@ void WingletApp::Update() {
             epd_ahead_ = winglet_ui::RefreshKind::kNone;
             return;
         }
+        bool decided_input = false;  // the last draw_and_decide() carried a key / urgent frame
         const auto draw_and_decide = [&]() {
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdDraw);
             const int64_t t0 = esp_timer_get_time();
+            decided_input = d.epd_refresh.input_pending();
+            if (decided_input) keylat_.OnDraw((uint32_t)(t0 / 1000));
             d.screens.Draw(d.epd.canvas());
             const uint32_t hash =
                 winglet_ui::RefreshPolicy::HashFrame(d.epd.canvas().data(), d.epd.canvas().byte_size());
@@ -360,7 +422,13 @@ void WingletApp::Update() {
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
             return d.epd_refresh.Decide(hash, d.screens.current_screen(), now_ms, d.screens.warning_up());
         };
-        const auto push = [&](winglet_ui::RefreshKind kind) {
+        const auto push = [&](winglet_ui::RefreshKind kind, bool key_frame, bool aborted = false) {
+            if (kind == winglet_ui::RefreshKind::kNone) return;
+            epd_running_key_ = key_frame;
+            if (key_frame) {
+                keylat_.OnPush((uint32_t)(esp_timer_get_time() / 1000), aborted);
+                epd_key_outstanding_ = true;
+            }
             if (kind == winglet_ui::RefreshKind::kFull) {
                 d.epd.DisplayFastRebase();  // full OTP refresh + new partial base, non-blocking
             } else if (kind == winglet_ui::RefreshKind::kPartial) {
@@ -370,25 +438,160 @@ void WingletApp::Update() {
             }
         };
         if (!epd_busy && d.epd.FollowUpPending()) {
+            epd_running_key_ = false;
             d.epd.PushFollowUp();  // second half of an inverse clean (FULL,INV); a key frame drawn ahead waits for it
         } else if (!epd_busy) {
             if (epd_ahead_ != winglet_ui::RefreshKind::kNone) {
-                push(epd_ahead_);  // drawn ahead while the panel was busy
+                push(epd_ahead_, true);  // drawn ahead while the panel was busy
                 epd_ahead_ = winglet_ui::RefreshKind::kNone;
             } else if (!d.epd_refresh.WantsFrame(d.screens.current_screen(), now_ms)) {
-                if (d.epd_refresh.TakeSettlePass()) d.epd.DisplaySettle();  // re-drive the last change, non-blocking
+                // re-drive the last change, non-blocking; held while the keys are active (t-0560 quiet window)
+                if (d.epd_refresh.TakeSettlePass(now_ms)) {
+                    epd_running_key_ = false;
+                    d.epd.DisplaySettle();
+                }
             } else {
-                push(draw_and_decide());
+                const winglet_ui::RefreshKind kind = draw_and_decide();
+                push(kind, decided_input);
             }
-        } else if (d.epd_refresh.input_pending()) {
-            // Draw-ahead. A later key press while still busy redraws it; a full refresh owed by an earlier draw stays.
-            const winglet_ui::RefreshKind kind = draw_and_decide();
-            if (epd_ahead_ != winglet_ui::RefreshKind::kFull &&
-                (kind == winglet_ui::RefreshKind::kFull || kind == winglet_ui::RefreshKind::kPartial)) {
-                epd_ahead_ = kind;
+        } else {
+            if (d.epd_refresh.input_pending()) {
+                // Draw-ahead. A later key press while still busy redraws it; a full refresh owed by an earlier draw stays.
+                const winglet_ui::RefreshKind kind = draw_and_decide();
+                if (epd_ahead_ != winglet_ui::RefreshKind::kFull &&
+                    (kind == winglet_ui::RefreshKind::kFull || kind == winglet_ui::RefreshKind::kPartial)) {
+                    epd_ahead_ = kind;
+                    epd_ahead_abort_tried_ = false;
+                }
+            }
+            // EXPERIMENTAL abort-on-key (t-0560, EPD,ABORT): stomp a running non-key update with the key frame.
+            if (epd_ahead_ == winglet_ui::RefreshKind::kPartial && (!epd_running_key_ || tune.abort_key) &&
+                !epd_ahead_abort_tried_ &&
+                tune.abort_mode != DisplayEpdW21::Tuning::AbortMode::kOff) {
+                epd_ahead_abort_tried_ = true;
+                if (d.epd.AbortForKey()) {
+                    d.epd_refresh.NoteAbort();  // one cleanup once the keys are idle
+                    push(epd_ahead_, true, /*aborted=*/true);
+                    epd_ahead_ = winglet_ui::RefreshKind::kNone;
+                }
             }
         }
     }
+}
+
+winglet_ui::PanelState WingletApp::PanelStateNow() const {
+    using winglet_ui::PanelState;
+    const DisplayEpdW21& epd = d_->epd;
+    if (!d_->epd_ok || !epd.RefreshRunning()) return PanelState::kIdle;
+    if (epd_running_key_) return PanelState::kKey;
+    switch (epd.RunningClass()) {
+        case DisplayEpdW21::RefreshClass::kPartial: return PanelState::kContent;
+        case DisplayEpdW21::RefreshClass::kSettle: return PanelState::kSettle;
+        case DisplayEpdW21::RefreshClass::kFull: return epd.RunningIsMode1Full() ? PanelState::kFull : PanelState::kClean;
+        default: return PanelState::kOther;
+    }
+}
+
+bool WingletApp::HandleKeyTest(const char* command) {
+    // KEYLAT[,RESET] | KEY,<UP|DOWN|OK|BACK>[,hold ms] | KEYS,<n>[,seed[,min gap[,max gap]]] | KEYS,STOP (t-0560)
+    char buf[ObjectDictionary::WingletTestRequest::kCommandMaxLen + 1];
+    strncpy(buf, command, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    char* tok[6] = {};
+    int n = 0;
+    char* save = nullptr;
+    for (char* t = strtok_r(buf, ",", &save); t && n < 6; t = strtok_r(nullptr, ",", &save)) tok[n++] = t;
+    if (n == 0) return false;
+    const auto arg = [&](int i, uint32_t def) { return (i < n && tok[i][0]) ? (uint32_t)strtoul(tok[i], nullptr, 0) : def; };
+    Devices& d = *d_;
+    if (strcasecmp(tok[0], "KEYLAT") == 0) {
+        CONSOLE_PRINTF("[WINGLET_TEST] %s\r\n", command);
+        for (int i = 0; i < 3; i++) CONSOLE_PRINTF("KEYLAT: ...\r\n");  // the console drops the first lines
+        if (n > 1 && strcasecmp(tok[1], "RESET") == 0) {
+            keylat_.Reset();
+            d.epd.ResetAbortStats();
+            CONSOLE_PRINTF("KEYLAT: reset\r\n");
+            return true;
+        }
+        keylat_.Print([](const char* line) { CONSOLE_PRINTF("%s\r\n", line); });
+        const DisplayEpdW21::AbortStats& a = d.epd.abort_stats();
+        CONSOLE_PRINTF("KEYLAT: abort tried=%lu stopped=%lu not_stopped=%lu skipped(gap)=%lu skipped(full)=%lu "
+                       "busy_low_in_reset=%lu; aborted content=%lu settle=%lu clean/full=%lu\r\n",
+                       (unsigned long)a.tried, (unsigned long)a.stopped, (unsigned long)a.not_stopped,
+                       (unsigned long)a.skipped_gap, (unsigned long)a.skipped_full, (unsigned long)a.busy_low_in_reset,
+                       (unsigned long)a.by_class[(int)DisplayEpdW21::RefreshClass::kPartial],
+                       (unsigned long)a.by_class[(int)DisplayEpdW21::RefreshClass::kSettle],
+                       (unsigned long)a.by_class[(int)DisplayEpdW21::RefreshClass::kFull]);
+        if (a.stop.n) {
+            CONSOLE_PRINTF("KEYLAT: abort stop (to BUSY low) mean=%lu max=%lu us; re-init total mean=%lu max=%lu us; "
+                           "aborted after mean=%lu ms, its remaining mean=%lu ms\r\n",
+                           (unsigned long)a.stop.mean_us(), (unsigned long)a.stop.max_us, (unsigned long)a.reinit.mean_us(),
+                           (unsigned long)a.reinit.max_us, (unsigned long)(a.elapsed.mean_us() / 1000),
+                           (unsigned long)(a.remaining.mean_us() / 1000));
+        }
+        const DisplayEpdW21::Tuning& t = d.epd.tuning();
+        CONSOLE_PRINTF("KEYLAT: settings PRESSEDGE=%s QUIET=%d SETTLEDLY=%d CLEANIDLE=%d ABORT=%d; injector %lu presses done, "
+                       "%lu left\r\n",
+                       t.key_press_edge ? "ON" : "OFF", t.quiet_ms, t.settle_delay_ms, t.clean_idle_ms, (int)t.abort_mode,
+                       (unsigned long)inject_.done, (unsigned long)inject_.left);
+        return true;
+    }
+    if (strcasecmp(tok[0], "KEY") == 0 || strcasecmp(tok[0], "KEYS") == 0) {
+        CONSOLE_PRINTF("[WINGLET_TEST] %s\r\n", command);
+        using winglet_ui::ScreenId;
+        const int scr = d.screens.current_screen();
+        const bool forbidden = scr == (int)ScreenId::kSettings || scr == (int)ScreenId::kOptions ||
+                               scr == (int)ScreenId::kGopts || scr == (int)ScreenId::kGclear ||
+                               scr == (int)ScreenId::kGresult;
+        if (strcasecmp(tok[0], "KEYS") == 0 && n > 1 && strcasecmp(tok[1], "STOP") == 0) {
+            inject_.left = 0;
+            CONSOLE_PRINTF("KEYS: stopped after %lu presses\r\n", (unsigned long)inject_.done);
+            return true;
+        }
+        if (forbidden) {
+            CONSOLE_PRINTF("KEY: refused on a settings / GNSS options screen (press BACK on the device first)\r\n");
+            return true;
+        }
+        const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+        if (strcasecmp(tok[0], "KEYS") == 0) {
+            inject_.left = std::min<uint32_t>(arg(1, 100), 5000);
+            inject_.done = 0;
+            inject_.seed = arg(2, 1);
+            inject_.gap_min_ms = std::max<uint32_t>(arg(3, 400), 50);
+            inject_.gap_max_ms = std::max<uint32_t>(arg(4, 3000), inject_.gap_min_ms);
+            inject_.next_ms = now_ms;
+            CONSOLE_PRINTF("KEYS: %lu random UP/DOWN presses, gaps %lu-%lu ms, seed %lu\r\n", (unsigned long)inject_.left,
+                           (unsigned long)inject_.gap_min_ms, (unsigned long)inject_.gap_max_ms, (unsigned long)inject_.seed);
+            return true;
+        }
+        if (n < 2) {
+            CONSOLE_PRINTF("KEY: KEY,<UP|DOWN|OK|BACK>[,hold ms]\r\n");
+            return true;
+        }
+        uint8_t m = 0;
+        if (strcasecmp(tok[1], "UP") == 0) m = 0x08;
+        else if (strcasecmp(tok[1], "DOWN") == 0) m = 0x02;
+        else if (strcasecmp(tok[1], "OK") == 0) m = 0x04;
+        else if (strcasecmp(tok[1], "BACK") == 0) m = 0x01;
+        uint32_t hold = std::min<uint32_t>(arg(2, 120), 3000);
+        if (m == 0x04) {
+            // OK only on a home screen and short (a long OK opens Options): never a settings change.
+            if (scr != (int)d.screens.home_screen()) {
+                CONSOLE_PRINTF("KEY: OK refused: only on a home screen\r\n");
+                return true;
+            }
+            hold = std::min<uint32_t>(hold, 600);
+        }
+        if (!m || inject_.mask) {
+            CONSOLE_PRINTF("KEY: %s\r\n", m ? "busy (a key is held)" : "unknown key");
+            return true;
+        }
+        inject_.mask = m;
+        inject_.until_ms = now_ms + hold;
+        CONSOLE_PRINTF("KEY: %s held %lu ms\r\n", tok[1], (unsigned long)hold);
+        return true;
+    }
+    return false;
 }
 
 void WingletApp::UpdateGnssDiag(int64_t now_us) {

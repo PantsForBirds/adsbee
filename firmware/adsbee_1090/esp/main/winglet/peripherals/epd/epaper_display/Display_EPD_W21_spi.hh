@@ -147,7 +147,45 @@ class DisplayEpdW21 {
     epd::SettleKind settle_kind = epd::SettleKind::kRedrive;
     // Content partials between two ghost-clearing full refreshes (-1: RefreshPolicy::kPartialsPerFull).
     int partials_per_full = -1;
+    // Key latency (t-0560), read by WingletApp; the defaults are the t-0560 recommendation (all off = t-0550).
+    bool key_press_edge  = true;  // PRESSEDGE: keys without a long-press meaning act on the press edge
+    int  quiet_ms        = 1500;  // QUIET: no data frame / settle / cleanup while a key is down or this long after
+    int  settle_delay_ms = 1200;  // SETTLEDLY: a settle pass waits this long after its push (0: right after it)
+    int  clean_idle_ms   = 30000; // CLEANIDLE: ghost-clearing fulls only after the keys were idle this long
+    // EXPERIMENTAL (t-0560): stomp a running non-key update when a key frame is ready. ABORT OFF|RST|SWRST:
+    // RST pulses the controller's reset line, SWRST sends 0x12 (the datasheet says no command while BUSY; whether
+    // it is taken is what this measures). Then re-init (SWRESET + panel config), write 0x26 (ABORTBASE
+    // TARGET|PREV|ALL, epd::RamPlan::PartialAfterAbort) and 0x24, start the key frame's partial. One cleanup
+    // (periodic full) follows once the keys are idle. A true Display Mode 1 full is aborted only with ABORTFULL ON.
+    enum class AbortMode : uint8_t { kOff = 0, kRst = 1, kSwRst = 2 };
+    AbortMode abort_mode = AbortMode::kOff;
+    epd::RamPlan::AbortBase abort_base = epd::RamPlan::AbortBase::kTarget;
+    bool abort_full = false;
+    bool abort_key = false;       // ABORTKEY ON: also stomp the previous key frame (fast key bursts)
+    int  abort_gap_ms = 2000;     // ABORTGAP: at most one abort per this many ms
+    int  abort_rst_low_ms = 2;    // ABORTRST: reset pulse low time (Waveshare 2.7 V2: 2 ms)
   };
+  // Abort statistics (t-0560): AT+WINGLET_TEST=KEYLAT prints them.
+  struct AbortStats {
+    uint32_t tried = 0, stopped = 0, not_stopped = 0, skipped_gap = 0, skipped_full = 0;
+    uint32_t busy_low_in_reset = 0;  // RST: BUSY read low while the reset line was held low
+    TimingStat stop;                 // abort start -> BUSY low
+    TimingStat reinit;               // abort start -> ready for the key frame (re-init done)
+    TimingStat elapsed;              // how far into its waveform the aborted update was
+    TimingStat remaining;            // its expected remaining time (typical BUSY of its class - elapsed)
+    uint32_t by_class[(int)RefreshClass::kCount] = {};
+  };
+  const AbortStats& abort_stats() const { return abort_stats_; }
+  void ResetAbortStats() { abort_stats_ = AbortStats{}; }
+  // An update is running (activated, not yet seen idle).
+  bool RefreshRunning() const { return refresh_pending_; }
+  RefreshClass RunningClass() const { return pending_class_; }
+  // The running update is a Display Mode 1 (OTP) full, not a partial or an inverse-clean half.
+  bool RunningIsMode1Full() const;
+  // EXPERIMENTAL (t-0560): abort the running update for a key frame (Tuning::abort_mode). true: the controller
+  // stopped and is re-initialised; the next DisplayFast() writes the abort base. false: nothing done (off, not
+  // running, a full without ABORTFULL, rate limit) or the controller did not stop (the update runs on; counted).
+  bool AbortForKey();
   // t-0550 defaults (board 2 BUSY: OTP full 1.61 s + 0.14 s power-off at any forced 25..80 C or sensed room
   // temperature, 1.69 s at 100..127 C, 2.09 s at 90 C, 3.73 s at 0..10 C; inverse clean 2 x 0.365 s): the periodic
   // full is the inverse clean, with the OTP full every 4th time (every 100 content partials).
@@ -476,6 +514,10 @@ class DisplayEpdW21 {
   int          push_log_n_       = 0;
 
   Timing       timing_;
+  AbortStats   abort_stats_;
+  int64_t      last_abort_us_     = 0;
+  bool         abort_restage_     = false;  // the next DisplayFast() is PartialAfterAbort()
+  bool         PollBusyLow(int max_ms);     // 1 ms polls; true once BUSY reads low
   RefreshClass pending_class_     = RefreshClass::kOther;
   bool         refresh_pending_   = false;  // an activation not yet seen finished
   int64_t      activation_us_     = 0;

@@ -54,7 +54,8 @@ class ScreenManager {
 
     // Key events from the debouncer (call after ButtonDebouncer::Update each loop). Returns true if a key was
     // handled (the next frame is pushed at once: RefreshPolicy::NoteInput()).
-    bool HandleKeys(const ButtonDebouncer& keys);
+    // press_edge (t-0560): keys without a long-press meaning on the current screen act on the press edge (Shell::OnKeys).
+    bool HandleKeys(ButtonDebouncer& keys, bool press_edge = false, Shell::KeyFires* fires = nullptr);
 
     // Rebuilds the UiFrame from the sources and re-derives (alerts, LEDs) at most every kUpdateMs; returns true if a
     // new Warning appeared or the buzzer state changed (push at once: RefreshPolicy::NoteUrgent()).
@@ -65,6 +66,7 @@ class ScreenManager {
     void Draw(Canvas& c);
 
     int current_screen() const { return shell_ ? (int)shell_->Current() : 0; }
+    int home_screen() const { return shell_ ? (int)shell_->Home() : 0; }
     bool warning_up() const { return shell_ && shell_->WarningUp(); }
     bool buzzer_wanted() const { return shell_ && shell_->Sounding(); }  // NEVER drive the buzzer in development
     // Range of the traffic screen in NM (terrain loading).

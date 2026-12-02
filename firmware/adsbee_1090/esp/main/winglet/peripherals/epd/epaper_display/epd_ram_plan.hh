@@ -112,6 +112,7 @@ class RamPlan {
         }
         staged_ = true;
         redrive_ = false;
+        last_full_ = true;
         return s;
     }
 
@@ -132,6 +133,7 @@ class RamPlan {
         if (!legacy()) s.ram26 = prev_;
         redrive_ = true;
         clean_pending_ = false;
+        last_full_ = false;
         return s;
     }
 
@@ -175,6 +177,7 @@ class RamPlan {
         s.ram24 = prev_;
         clean_pending_ = true;
         redrive_ = false;
+        last_full_ = false;
         return s;
     }
     // Inverse clean, second push: from ~new to new. Nothing (push = false) unless CleanStart() was the last push.
@@ -188,10 +191,45 @@ class RamPlan {
         s.ram26 = prev_;
         s.ram24 = cur_;
         clean_pending_ = false;
+        last_full_ = false;
         redrive_ = false;  // every pixel was just driven: nothing to re-drive
         return s;
     }
     bool clean_pending() const { return clean_pending_; }
+
+    // EXPERIMENTAL (t-0560): a partial to `image` right after the running update was aborted (controller reset mid
+    // waveform), so the glass is somewhere between that update's old (0x26) and new (0x24) image. base picks the old
+    // image written to 0x26: kTarget = the aborted update's new image (pixels it was changing and the key frame keeps
+    // are treated as done), kPrev = its old image (they are driven again), kAll = the inverse of `image` (every pixel
+    // is driven: strongest, flashes the whole screen like half an inverse clean). After an aborted full refresh the
+    // glass is unknown: always kAll. A cleanup (ghost-clearing full) should follow once the UI is idle.
+    enum class AbortBase : uint8_t { kTarget = 0, kPrev = 1, kAll = 2 };
+    Step PartialAfterAbort(const uint8_t* image, uint8_t ctrl, AbortBase base) {
+        if (!has_history() || legacy() || !staged_) return Partial(image, ctrl);
+        Step s;
+        s.push = true;
+        s.ctrl = ctrl;
+        s.border = opt_.part_border;
+        if (last_full_) base = AbortBase::kAll;
+        if (base == AbortBase::kAll) {
+            memcpy(cur_, image, len_);
+            for (size_t i = 0; i < len_; i++) prev_[i] = (uint8_t)~image[i];
+        } else {
+            // The aborted push wrote 0x24 = cur_ and 0x26 = prev_, except an aborted CleanStart (0x24 = prev_ = ~new,
+            // 0x26 = cur_ = the frame shown before it).
+            const uint8_t* target = clean_pending_ ? prev_ : cur_;
+            const uint8_t* old = clean_pending_ ? cur_ : prev_;
+            const uint8_t* keep = base == AbortBase::kTarget ? target : old;
+            if (keep == cur_) std::swap(cur_, prev_);  // prev_ = the chosen old image
+            memcpy(cur_, image, len_);
+        }
+        s.ram24 = cur_;
+        s.ram26 = prev_;
+        clean_pending_ = false;
+        redrive_ = true;
+        last_full_ = false;
+        return s;
+    }
 
     const uint8_t* shown() const { return has_history() ? cur_ : nullptr; }      // the last pushed frame
     const uint8_t* before() const { return has_history() ? prev_ : nullptr; }    // the frame before it
@@ -204,6 +242,7 @@ class RamPlan {
     bool staged_ = false;
     bool redrive_ = false;  // the last push was a partial: cur_ != prev_ is a change that a settle pass may re-drive
     bool clean_pending_ = false;  // CleanStart() was pushed; CleanFinish() owes the second push
+    bool last_full_ = false;      // the last push was Rebase() (a Display Mode 1 full)
     Options opt_;
 };
 

@@ -777,7 +777,127 @@ void DisplayEpdW21::DisplayFast(uint8_t* image, RefreshClass cls) {
   const int64_t start = esp_timer_get_time();
   if (reset_before_partial_) ReinitForPartial();
   plan_.set_options(epd::Options{tuning_.full_border, tuning_.part_border});
+  if (abort_restage_) {
+    abort_restage_ = false;
+    Execute(plan_.PartialAfterAbort(image, PartialCtrlByte(cls), tuning_.abort_base), cls, start);
+    return;
+  }
   Execute(plan_.Partial(image, PartialCtrlByte(cls)), cls, start);
+}
+
+bool DisplayEpdW21::RunningIsMode1Full() const {
+  if (!refresh_pending_ || pending_class_ != RefreshClass::kFull || push_log_n_ == 0) return false;
+  // Display Mode 2 (partials, the inverse-clean halves) sets 0x22 bit 3; a Display Mode 1 full does not.
+  return (push_log_[(push_log_n_ - 1) % kPushLogLen].ctrl & 0x08) == 0;
+}
+
+bool DisplayEpdW21::PollBusyLow(int max_ms) {
+  bool busy = true;
+  for (int i = 0; i <= max_ms; i++) {
+    if (Fxl6408::ReadPin(config_.busy_pin, &busy) && !busy) return true;
+    if (i < max_ms) vTaskDelay(pdMS_TO_TICKS(1));
+  }
+  return false;
+}
+
+bool DisplayEpdW21::AbortForKey() {
+  // EXPERIMENTAL (t-0560). SSD1680 datasheet (Rev 0.14): BUSY pin "When Busy is High, the operation of the chip should
+  // not be interrupted, and command should not be sent" (p.8); 0x20 "User should not interrupt this operation to
+  // avoid corruption of panel images" (p.24); 0x12 resets commands and parameters, "RAM are unaffected" (p.23). The
+  // datasheet gives no abort command and says nothing of what a reset mid-waveform does to the booster, VCOM or the
+  // pixels: that is what this path measures (AbortStats) and what the owner judges by eye.
+  if (tuning_.abort_mode == Tuning::AbortMode::kOff || !refresh_pending_ || reinit_pending_ || !plan_.staged() ||
+      tuning_.lut >= 0 || tuning_.style != epd::Style::kFix || needs_recovery_) {
+    return false;
+  }
+  const int64_t t0 = esp_timer_get_time();
+  if (RunningIsMode1Full() && !tuning_.abort_full) {
+    abort_stats_.skipped_full++;
+    return false;
+  }
+  if (last_abort_us_ != 0 && t0 - last_abort_us_ < (int64_t)tuning_.abort_gap_ms * 1000) {
+    abort_stats_.skipped_gap++;
+    return false;
+  }
+  bool busy = false;
+  if (!Fxl6408::ReadPin(config_.busy_pin, &busy) || !busy) return false;  // already done: no abort needed
+  last_abort_us_ = t0;
+  abort_stats_.tried++;
+  const RefreshClass cls = pending_class_;
+  const uint32_t elapsed_us = (uint32_t)(t0 - activation_us_);
+  bool stopped = false;
+  if (tuning_.abort_mode == Tuning::AbortMode::kRst) {
+    // Hardware reset: registers to POR (analog + clock off, LUT cleared), RAM kept (FIX rewrites both banks anyway).
+    reuse_ok_ = false;
+    tuned_lut_ready_ = false;
+    Fxl6408::WritePin(config_.rst_pin, false);
+    vTaskDelay(pdMS_TO_TICKS(tuning_.abort_rst_low_ms < 1 ? 1 : tuning_.abort_rst_low_ms));
+    bool busy_in_reset = true;
+    if (Fxl6408::ReadPin(config_.busy_pin, &busy_in_reset) && !busy_in_reset) abort_stats_.busy_low_in_reset++;
+    Fxl6408::WritePin(config_.rst_pin, true);
+    stopped = PollBusyLow(20);
+  } else {
+    AcquireBus();
+    WriteCommand(0x12);  // SWRESET while BUSY: taken, ignored or queued? BUSY tells.
+    ReleaseBus();
+    stopped = PollBusyLow(30);
+    // If the 0x12 is only queued it resets the registers when the waveform ends: re-init before the next partial.
+    reset_before_partial_ = true;
+  }
+  const uint32_t stop_us = (uint32_t)(esp_timer_get_time() - t0);
+  if (!stopped) {
+    abort_stats_.not_stopped++;
+    ESP_LOGW("DisplayEpdW21", "abort (%s) did not stop the update in %lu us",
+             tuning_.abort_mode == Tuning::AbortMode::kRst ? "RST" : "SWRST", (unsigned long)stop_us);
+    return false;  // the update runs on; the caller waits for it as before (BUSY-stuck recovery still applies)
+  }
+  abort_stats_.stopped++;
+  abort_stats_.by_class[(int)cls]++;
+  abort_stats_.stop.Add(stop_us);
+  abort_stats_.elapsed.Add(elapsed_us);
+  const TimingStat& typ = timing_.busy[(int)cls];
+  if (typ.n) abort_stats_.remaining.Add(typ.mean_us() > elapsed_us ? typ.mean_us() - elapsed_us : 0);
+  // Close the aborted push in the log (busy = how long it ran, flag 16 = aborted); not counted in the BUSY stats.
+  if (push_log_n_ > 0) {
+    PushRecord& r = push_log_[(push_log_n_ - 1) % kPushLogLen];
+    r.busy_ms = (uint32_t)((esp_timer_get_time() - activation_us_ + 500) / 1000);
+    r.flags |= 16;
+  }
+  refresh_pending_ = false;
+  // Re-init as fast as the controller allows: SWRESET (BUSY high while it runs, 1 ms polls), the panel config and the
+  // internal temperature sensor; 0x22 = FC of the key frame then loads temperature + the Display Mode 2 LUT and enables
+  // clock + analog itself. Analog stays off until that partial: the booster is never left on by the abort.
+  AcquireBus();
+  WriteCommand(0x12);
+  ReleaseBus();
+  if (!PollBusyLow(20)) {
+    needs_recovery_ = true;  // the recovery path (full re-init + full refresh) takes over
+    return false;
+  }
+  AcquireBus();
+  WriteCommand(0x18);
+  WriteData(0x80);
+  WriteCommand(0x01);
+  WriteData(0x07);
+  WriteData(0x01);
+  WriteData(0x00);
+  WriteCommand(0x11);
+  WriteData(0x03);
+  WriteCommand(0x44);
+  WriteData(0x00);
+  WriteData(0x15);
+  WriteCommand(0x45);
+  WriteData(0x00);
+  WriteData(0x00);
+  WriteData(0x07);
+  WriteData(0x01);
+  ReleaseBus();
+  reuse_ok_ = false;
+  reset_before_partial_ = false;
+  abort_restage_ = true;
+  next_flags_ |= 32;  // the next push follows an abort
+  abort_stats_.reinit.Add((uint32_t)(esp_timer_get_time() - t0));
+  return true;
 }
 
 bool DisplayEpdW21::DisplaySettle() {

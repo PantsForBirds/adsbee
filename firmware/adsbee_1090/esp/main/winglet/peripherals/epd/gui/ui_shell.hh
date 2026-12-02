@@ -6,6 +6,7 @@
 #include "canvas.hh"
 #include "ui_draw.hh"
 #include "ui_frame.hh"
+#include "ui_input.hh"
 #include "ui_model.hh"
 
 // The Winglet UI shell (port of makeConcept().create() in the simulator's src/concepts/wl/product.js, concept #5):
@@ -96,6 +97,15 @@ class Shell {
     Shell(UiWork& work, SettingsStore* store, DeviceActions* actions = nullptr);
 
     void OnKey(Key k, KeyEv ev);
+    // True if a long press of k means something on the current screen (Back: the menu, except on the menu; OK: Options
+    // on a home screen, GNSS options on the GNSS page). Such a key's short press must wait for the release.
+    bool HasLongMeaning(Key k);
+    // The debouncer's events for this pass -> OnKey() (t-0560). press_edge: a key with no long-press meaning on the
+    // current screen acts on its debounced press edge (as a short press) and is consumed for the rest of the hold;
+    // others keep the short press on release. out (optional): bit k = key k fired on its press edge / its release /
+    // its long press. Returns true if any key event was handled. Debouncer bit k: 0 Back, 1 Down, 2 OK, 3 Up.
+    struct KeyFires { uint8_t press_edge = 0, release = 0, longp = 0; };
+    bool OnKeys(ButtonDebouncer& keys, bool press_edge, KeyFires* out = nullptr);
     // Derives the frame and draws the current screen into c (always draws).
     void Render(Canvas& c, const UiFrame& fr);
     // Derives only (no drawing): keeps the alert layer, LEDs and urgent detection current between frames.

@@ -199,6 +199,42 @@ void Shell::OnKey(Key k, KeyEv ev) {
     st_.dirty = true;
 }
 
+bool Shell::HasLongMeaning(Key k) {
+    const ScreenId cur = Current();
+    if (k == Key::kBack) return cur != ScreenId::kMenu;
+    if (k == Key::kOk) {
+        if (cur == Home() && cur != ScreenId::kOptions) return true;
+        if (cur == ScreenId::kDiag && have_d_) {
+            Ctx ctx{nullptr, D_, st_, *this};
+            return GnssDetailOk(ctx);
+        }
+    }
+    return false;
+}
+
+bool Shell::OnKeys(ButtonDebouncer& keys, bool press_edge, KeyFires* out) {
+    static const Key kKeyOfBit[4] = {Key::kBack, Key::kDown, Key::kOk, Key::kUp};
+    KeyFires f;
+    bool any = false;
+    for (int b = 0; b < 4; b++) {
+        const uint8_t m = (uint8_t)(1u << b);
+        const Key k = kKeyOfBit[b];
+        if (keys.press_events() & m) {
+            OnKey(k, KeyEv::kPress);
+            any = true;
+            if (press_edge && !HasLongMeaning(k)) {
+                keys.Consume(m);  // no short / long event for the rest of this hold
+                OnKey(k, KeyEv::kShort);
+                f.press_edge |= m;
+            }
+        }
+        if (keys.long_press_events() & m) { OnKey(k, KeyEv::kLong); any = true; f.longp |= m; }
+        if (keys.short_events() & m) { OnKey(k, KeyEv::kShort); any = true; f.release |= m; }
+    }
+    if (out) *out = f;
+    return any;
+}
+
 void Shell::DeriveFrame(const UiFrame& fr) {
     Derive(fr, st_.mem, st_.settings, work_, D_);
     have_d_ = true;

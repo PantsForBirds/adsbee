@@ -28,6 +28,10 @@ namespace winglet_ui {
 //   short_events()        debounced release of a key that did NOT reach the long-press time
 //   long_press_events()   once at kLongPressMs; no short event follows that hold
 // so a hold of OK opens Options without first opening the status page.
+//
+// Press-edge keys (t-0560): a key with no long-press meaning on the current screen may act on its press edge; the caller
+// then Consume()s it, so neither a short nor a long event follows that hold. contact_ms(k) is the time of the first raw
+// sample of the current (or last) press, before debouncing, for the key-latency instrument; raw_down() the raw keys.
 class ButtonDebouncer {
    public:
     static constexpr uint32_t kDebounceMs = 25;
@@ -48,6 +52,7 @@ class ButtonDebouncer {
                 if (!(pending_ & m)) {  // first sample at the new level: start timing
                     pending_ |= m;
                     change_ms_[k] = now_ms;
+                    if (raw_down) contact_ms_[k] = now_ms;
                 } else if (now_ms - change_ms_[k] >= kDebounceMs) {  // held long enough: accept
                     pending_ &= (uint8_t)~m;
                     stable_ ^= m;
@@ -67,8 +72,16 @@ class ButtonDebouncer {
             }
         }
         press_events_ = (uint8_t)(prev & ~stable_ & 0x0F);
+        raw_down_ = (uint8_t)(~raw_bits & 0x0F);
         return stable_;
     }
+
+    // The keys in mask are handled for this hold (press-edge action): no short or long event follows until released.
+    void Consume(uint8_t mask) { long_fired_ |= (uint8_t)(mask & 0x0F); }
+    // Raw keys down at the last Update() (bit k = key k), before debouncing.
+    uint8_t raw_down() const { return raw_down_; }
+    // First raw sample of key k's current / last press (ms, the Update() clock).
+    uint32_t contact_ms(int k) const { return contact_ms_[k]; }
 
     uint8_t stable() const { return stable_; }
     // Keys pressed (debounced press edge) on the last Update() (bit k = key k).
@@ -85,6 +98,8 @@ class ButtonDebouncer {
     uint8_t long_press_events_ = 0;
     uint8_t short_events_ = 0;
     uint8_t press_events_ = 0;
+    uint8_t raw_down_ = 0;
+    uint32_t contact_ms_[kNumKeys] = {};
     uint32_t change_ms_[kNumKeys] = {};
     uint32_t down_ms_[kNumKeys] = {};
 };
@@ -116,8 +131,23 @@ enum class RefreshKind { kNone, kPartial, kFull, kSettle };
 // (t-0528 behaviour, for the A/B hook). A new pushed frame restarts the count; once it runs out a
 // static screen goes quiet. Settle passes do not count toward kPartialsPerFull, and an owed full
 // refresh waits until settling ends unless new content arrives first.
+//
+// Key latency (t-0560). The panel cannot take a key frame while it runs another update, so three knobs keep it idle
+// when a key press is likely (all 0 = the t-0543..t-0550 behaviour, the built-in default; WingletApp sets them from the
+// EPD tuning hook, whose defaults are the t-0560 recommendation):
+//   quiet_ms:        while a key is down (raw, before debouncing) and for quiet_ms after the last key activity, no
+//                    data-driven frame, settle pass or ghost-clearing full is started (the frame stays owed). Key frames
+//                    and urgent frames (Warnings) are not held.
+//   settle_delay_ms: a settle pass waits until settle_delay_ms after the push it re-drives; above the ~1 s content cap
+//                    it runs only once the content has stopped changing, so a steady 1 Hz content stream costs one
+//                    partial per second instead of a partial + a settle (half the time the panel is busy).
+//   clean_idle_ms:   a ghost-clearing full (inverse clean / OTP full) starts only when no key was touched for this long.
+// NoteAbort(): a key frame stomped on a running update (EXPERIMENTAL ABORT): one cleanup (the periodic full) is owed
+// and runs once the keys have been idle for clean_idle_ms.
 class RefreshPolicy {
    public:
+    static constexpr uint32_t kNoTime = 0xFFFFFFFFu;
+    static constexpr int kCleanCeilingFactor = 4;  // CLEANIDLE never defers a periodic full past 4 periods
     static constexpr uint32_t kMinRefreshIntervalMs = 1000;  // new content at most ~1 Hz (keys exempt)
     static constexpr int kPartialsPerFull = 25;               // full refresh every N content partials
     // Settle passes after each pushed partial: each re-drives that partial's changed pixels once more.
@@ -141,17 +171,43 @@ class RefreshPolicy {
     bool input_pending() const { return input_pending_; }
 
     bool WantsFrame(int screen, uint32_t now_ms) const {
-        return !have_last_ || input_pending_ || screen != last_screen_ ||
-               now_ms - last_draw_ms_ >= kMinRefreshIntervalMs;
+        if (!have_last_ || input_pending_ || screen != last_screen_) return true;
+        if (Quiet(now_ms)) return false;  // a data-driven frame waits for the keys to go quiet
+        return now_ms - last_draw_ms_ >= kMinRefreshIntervalMs;
     }
 
     // Call when the panel is idle and WantsFrame() is false: true = push the canvas again as a
-    // partial refresh now (it still holds the last pushed frame). Counts the pass.
-    bool TakeSettlePass() {
+    // partial refresh now (it still holds the last pushed frame). Counts the pass. now_ms = kNoTime: no
+    // quiet / delay check (the t-0543 behaviour).
+    bool TakeSettlePass(uint32_t now_ms = kNoTime) {
         if (settle_left_ <= 0 || !canvas_is_last_) return false;
+        if (now_ms != kNoTime && (Quiet(now_ms) || now_ms - last_refresh_ms_ < settle_delay_ms_)) return false;
         settle_left_--;
         return true;
     }
+
+    // Keys (t-0560): call every pass with the raw keys down and whether a key event was handled.
+    void NoteKeys(uint8_t raw_down, bool event, uint32_t now_ms) {
+        keys_down_ = raw_down != 0;
+        if (keys_down_ || event) {
+            last_key_ms_ = now_ms;
+            have_key_ = true;
+        }
+    }
+    // A key is down, or the last key activity was less than quiet_ms ago.
+    bool Quiet(uint32_t now_ms) const {
+        return quiet_ms_ > 0 && (keys_down_ || (have_key_ && now_ms - last_key_ms_ < quiet_ms_));
+    }
+    bool KeyIdleFor(uint32_t now_ms, uint32_t ms) const {
+        return !keys_down_ && (!have_key_ || now_ms - last_key_ms_ >= ms);
+    }
+    void set_quiet_ms(uint32_t ms) { quiet_ms_ = ms; }
+    void set_settle_delay_ms(uint32_t ms) { settle_delay_ms_ = ms; }
+    void set_clean_idle_ms(uint32_t ms) { clean_idle_ms_ = ms; }
+    uint32_t quiet_ms() const { return quiet_ms_; }
+    // A running update was aborted for a key frame: owe one ghost-clearing full (cleanup) once the keys are idle.
+    void NoteAbort() { owe_cleanup_ = true; }
+    bool owes_cleanup() const { return owe_cleanup_; }
     int settle_passes_left() const { return settle_left_; }
     // EXPERIMENTAL (t-0531 tuning hook): settle passes per pushed frame, 0..12; default kSettlePasses.
     void set_settle_passes(int n) { settle_passes_ = n < 0 ? 0 : (n > 12 ? 12 : n); }
@@ -171,17 +227,23 @@ class RefreshPolicy {
         } else if (input_pending_ || screen != last_screen_) {
             kind = RefreshKind::kPartial;
         } else if (now_ms - last_refresh_ms_ < kMinRefreshIntervalMs) {
-            return TakeSettlePass() ? RefreshKind::kSettle : RefreshKind::kNone;
-        } else if (partials_per_full_ > 0 && partials_since_full_ >= partials_per_full_ && !warning_up &&
+            return TakeSettlePass(now_ms) ? RefreshKind::kSettle : RefreshKind::kNone;
+        } else if ((owe_cleanup_ || (partials_per_full_ > 0 && partials_since_full_ >= partials_per_full_)) &&
+                   !warning_up &&
+                   (KeyIdleFor(now_ms, clean_idle_ms_) ||
+                    // ceiling: after 4x the period of partials (100) the cleanup runs at the next key pause anyway
+                    (partials_per_full_ > 0 && partials_since_full_ >= kCleanCeilingFactor * partials_per_full_ &&
+                     !Quiet(now_ms))) &&
                    (frame_hash != last_hash_ || settle_left_ <= 0)) {
             kind = RefreshKind::kFull;  // owed full: with new content, or once settling has ended
         } else if (frame_hash == last_hash_) {
-            return TakeSettlePass() ? RefreshKind::kSettle : RefreshKind::kNone;
+            return TakeSettlePass(now_ms) ? RefreshKind::kSettle : RefreshKind::kNone;
         } else {
             kind = RefreshKind::kPartial;
         }
         input_pending_ = false;
         partials_since_full_ = (kind == RefreshKind::kFull) ? 0 : partials_since_full_ + 1;
+        if (kind == RefreshKind::kFull) owe_cleanup_ = false;
         have_last_ = true;
         canvas_is_last_ = true;
         settle_left_ = (kind == RefreshKind::kFull && !settle_after_full_) ? 0 : settle_passes_;
@@ -205,6 +267,10 @@ class RefreshPolicy {
     bool full_on_screen_change_ = kFullOnScreenChange;
     bool settle_after_full_ = false;
     int partials_per_full_ = kPartialsPerFull;
+    // t-0560 key latency (0 = off, the built-in default).
+    uint32_t quiet_ms_ = 0, settle_delay_ms_ = 0, clean_idle_ms_ = 0;
+    uint32_t last_key_ms_ = 0;
+    bool have_key_ = false, keys_down_ = false, owe_cleanup_ = false;
 };
 
 }  // namespace winglet_ui

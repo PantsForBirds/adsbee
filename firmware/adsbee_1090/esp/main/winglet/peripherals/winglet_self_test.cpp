@@ -1,5 +1,6 @@
 #include "peripherals/winglet_self_test.hh"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -105,8 +106,15 @@ void PrintEpdTuning(const DisplayEpdW21::Tuning& n, const char* suffix) {
                    n.full_mode == DisplayEpdW21::Tuning::FullMode::kInverse ? n.deep_every : n.full_temp_c,
                    n.reset_after_full ? "RESET" : (n.full_poweroff ? "OFF" : "KEEP"), n.part_poweroff ? 1 : 0,
                    n.full_border, n.part_border);
-    CONSOLE_PRINTF("EPD: tuning PCTRL=%02X SCTRL=%02X LUT=%s FRAMES=%u%s\r\n", n.partial_ctrl, n.settle_ctrl,
-                   n.lut < 0 ? "OTP" : kLuts[n.lut], n.lut_frames, suffix);
+    CONSOLE_PRINTF("EPD: tuning PCTRL=%02X SCTRL=%02X LUT=%s FRAMES=%u\r\n", n.partial_ctrl, n.settle_ctrl,
+                   n.lut < 0 ? "OTP" : kLuts[n.lut], n.lut_frames);
+    static const char* const kAborts[] = {"OFF", "RST", "SWRST"};
+    static const char* const kBases[] = {"TARGET", "PREV", "ALL"};
+    CONSOLE_PRINTF("EPD: tuning PRESSEDGE=%s QUIET=%d SETTLEDLY=%d CLEANIDLE=%d ABORT=%s ABORTBASE=%s ABORTFULL=%s "
+                   "ABORTKEY=%s ABORTGAP=%d ABORTRST=%d%s\r\n",
+                   n.key_press_edge ? "ON" : "OFF", n.quiet_ms, n.settle_delay_ms, n.clean_idle_ms,
+                   kAborts[(int)n.abort_mode], kBases[(int)n.abort_base], n.abort_full ? "ON" : "OFF", n.abort_key ? "ON" : "OFF", n.abort_gap_ms,
+                   n.abort_rst_low_ms, suffix);
 }
 }  // namespace
 
@@ -171,9 +179,10 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
             const int n = epd.push_log_count();
             for (int i = 0; i < n; i++) {
                 const DisplayEpdW21::PushRecord& r = epd.push_log(i);
-                CONSOLE_PRINTF("EPD: log %2d t=%lu %-6s 22=%02X busy=%lu%s%s%s%s\r\n", i, (unsigned long)r.t_ms,
+                CONSOLE_PRINTF("EPD: log %2d t=%lu %-6s 22=%02X busy=%lu%s%s%s%s%s%s\r\n", i, (unsigned long)r.t_ms,
                                r.cls < 4 ? kK[r.cls] : "?", r.ctrl, (unsigned long)r.busy_ms, (r.flags & 1) ? " 26" : "",
-                               (r.flags & 2) ? " temp" : "", (r.flags & 4) ? " 3C" : "", (r.flags & 8) ? " rst" : "");
+                               (r.flags & 2) ? " temp" : "", (r.flags & 4) ? " 3C" : "", (r.flags & 8) ? " rst" : "",
+                               (r.flags & 16) ? " ABORTED" : "", (r.flags & 32) ? " after-abort" : "");
             }
             CONSOLE_PRINTF("EPD: log end (%d)\r\n", n);
             return;
@@ -187,6 +196,39 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
             t.settle_kind = strcasecmp(val, "HOLD") == 0 ? epd::SettleKind::kHold : epd::SettleKind::kRedrive;
         } else if (strcasecmp(key, "PERFULL") == 0) {  // content partials per full (-1 default 25, 0 never)
             t.partials_per_full = (int)strtol(val, nullptr, 0);
+        } else if (strcasecmp(key, "PRESSEDGE") == 0) {  // t-0560: ON (default) | OFF (all short presses on release)
+            t.key_press_edge = strcasecmp(val, "OFF") != 0 && strcmp(val, "0") != 0;
+        } else if (strcasecmp(key, "QUIET") == 0) {  // ms, 0 = off
+            t.quiet_ms = (int)strtol(val, nullptr, 0);
+        } else if (strcasecmp(key, "SETTLEDLY") == 0) {  // ms, 0 = right after the push
+            t.settle_delay_ms = (int)strtol(val, nullptr, 0);
+        } else if (strcasecmp(key, "CLEANIDLE") == 0) {  // ms, 0 = any time
+            t.clean_idle_ms = (int)strtol(val, nullptr, 0);
+        } else if (strcasecmp(key, "KEYLAT") == 0) {  // OLD: every t-0560 key-latency change off (the t-0550 loop)
+            if (strcasecmp(val, "OLD") == 0) {
+                t.key_press_edge = false;
+                t.quiet_ms = t.settle_delay_ms = t.clean_idle_ms = 0;
+            } else {
+                const DisplayEpdW21::Tuning d{};
+                t.key_press_edge = d.key_press_edge;
+                t.quiet_ms = d.quiet_ms;
+                t.settle_delay_ms = d.settle_delay_ms;
+                t.clean_idle_ms = d.clean_idle_ms;
+            }
+        } else if (strcasecmp(key, "ABORT") == 0) {  // EXPERIMENTAL: OFF (default) | RST | SWRST
+            using AM = DisplayEpdW21::Tuning::AbortMode;
+            t.abort_mode = strcasecmp(val, "RST") == 0 ? AM::kRst : strcasecmp(val, "SWRST") == 0 ? AM::kSwRst : AM::kOff;
+        } else if (strcasecmp(key, "ABORTBASE") == 0) {  // TARGET (default) | PREV | ALL
+            using AB = epd::RamPlan::AbortBase;
+            t.abort_base = strcasecmp(val, "PREV") == 0 ? AB::kPrev : strcasecmp(val, "ALL") == 0 ? AB::kAll : AB::kTarget;
+        } else if (strcasecmp(key, "ABORTFULL") == 0) {  // ON: also abort a Display Mode 1 full
+            t.abort_full = strcasecmp(val, "ON") == 0 || strcmp(val, "1") == 0;
+        } else if (strcasecmp(key, "ABORTKEY") == 0) {  // ON: also stomp the previous key frame
+            t.abort_key = strcasecmp(val, "ON") == 0 || strcmp(val, "1") == 0;
+        } else if (strcasecmp(key, "ABORTGAP") == 0) {  // ms between two aborts (min 200)
+            t.abort_gap_ms = std::max(200, (int)strtol(val, nullptr, 0));
+        } else if (strcasecmp(key, "ABORTRST") == 0) {  // reset pulse low ms (1..10)
+            t.abort_rst_low_ms = std::min(10, std::max(1, (int)strtol(val, nullptr, 0)));
         } else if (strcasecmp(key, "LUT") == 0) {
             if (strcasecmp(val, "PLAIN") == 0) t.lut = (int)DisplayEpdW21::PartialLut::kPlain;
             else if (strcasecmp(val, "REINF") == 0) t.lut = (int)DisplayEpdW21::PartialLut::kReinforce;
@@ -195,7 +237,8 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
             t.lut_frames = (uint8_t)ArgOr(args, num_args, 2, 0);
         } else {
             CONSOLE_PRINTF("EPD: unknown '%s' (RESET DEFAULTS STYLE SKIND PERFULL FULL AFTERFULL PWROFF BORDER FORCE LOG"
-                           " PCTRL SCTRL SETTLE LUT)\r\n", key);
+                           " PCTRL SCTRL SETTLE LUT PRESSEDGE QUIET SETTLEDLY CLEANIDLE KEYLAT ABORT ABORTBASE ABORTFULL ABORTGAP"
+                           " ABORTRST ABORTKEY)\r\n", key);
             return;
         }
         epd.SetTuning(t);
@@ -246,6 +289,12 @@ void WingletSelfTest::Help() {
         "                           SETTLE n, PERFULL n (-1 = default), FULL NORMAL|FAST[,C]|INV[,n], AFTERFULL OFF|KEEP|RESET,",
         "                           PWROFF 0|1, BORDER VCOM|WHITE|FOLLOW|<hex>[,hex], FORCE, LOG,",
         "                           PCTRL/SCTRL FC|CC|0C, LUT OTP|PLAIN|REINF|FAST5[,frames], DEFAULTS",
+        "                           key latency (t-0560): PRESSEDGE ON|OFF, QUIET ms, SETTLEDLY ms, CLEANIDLE ms,",
+        "                           KEYLAT OLD|NEW (all four), ABORT OFF|RST|SWRST, ABORTBASE TARGET|PREV|ALL,",
+        "                           ABORTFULL ON|OFF, ABORTKEY ON|OFF, ABORTGAP ms, ABORTRST ms (EXPERIMENTAL abort-on-key)",
+        "  KEYLAT[,RESET]           key-to-screen latency: histogram, percentiles, causes, worst cases, aborts",
+        "  KEY,<UP|DOWN|OK|BACK>[,hold ms]   inject one key press (default 120 ms; OK only on a home screen)",
+        "  KEYS,<n>[,seed[,min gap ms[,max gap ms]]]  inject n random UP/DOWN presses (hold 60-200 ms); KEYS,STOP",
         "  ALL                      REV, I2C, BATT, MAG, IMU, SD (256 KB), BUZZER",
     };
     for (const char* line : kLines) {

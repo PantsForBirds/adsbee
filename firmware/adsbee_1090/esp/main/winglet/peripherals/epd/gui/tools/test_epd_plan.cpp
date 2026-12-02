@@ -432,7 +432,60 @@ static void TestInverseClean() {
     }
 }
 
+// t-0560 EXPERIMENTAL abort: which old image (0x26) the key frame's partial writes after the running update was stopped.
+static void TestAfterAbort() {
+    using AB = RamPlan::AbortBase;
+    Frame A(0x0F), B(0x3C), K(0x55);
+    // An aborted content partial A -> B: TARGET = B, PREV = A, ALL = ~K; the next ordinary partial starts from K.
+    for (AB base : {AB::kTarget, AB::kPrev, AB::kAll}) {
+        Plan P;
+        P.p.Rebase(A.data(), 0xF7);
+        P.p.Partial(B.data(), 0xFC);
+        const Step s = P.p.PartialAfterAbort(K.data(), 0xFC, base);
+        const char* want = base == AB::kTarget ? "C3C D80 RAM26:3C RAM24:55 C22 DFC C20"
+                           : base == AB::kPrev ? "C3C D80 RAM26:0F RAM24:55 C22 DFC C20"
+                                               : "C3C D80 RAM26:AA RAM24:55 C22 DFC C20";
+        CHECK(Emit(s) == want);
+        CHECK(Emit(P.p.Partial(A.data(), 0xFC)) == "C3C D80 RAM26:55 RAM24:0F C22 DFC C20");
+        // the key frame can be re-driven by a settle pass from the old image it was pushed against
+        const Step st = P.p.Settle(A.data(), 0xFC, SettleKind::kRedrive);
+        CHECK(st.push);
+    }
+    // An aborted settle pass (re-drive A -> B): TARGET = B.
+    {
+        Plan P;
+        P.p.Rebase(A.data(), 0xF7);
+        P.p.Partial(B.data(), 0xFC);
+        P.p.Settle(B.data(), 0xFC, SettleKind::kRedrive);
+        CHECK(Emit(P.p.PartialAfterAbort(K.data(), 0xFC, AB::kTarget)) == "C3C D80 RAM26:3C RAM24:55 C22 DFC C20");
+    }
+    // An aborted inverse-clean first half (A -> ~B): TARGET = ~B, PREV = A; no follow-up owed afterwards.
+    for (AB base : {AB::kTarget, AB::kPrev}) {
+        Plan P;
+        P.p.Rebase(A.data(), 0xF7);
+        P.p.CleanStart(B.data(), 0xFC);
+        const Step s = P.p.PartialAfterAbort(K.data(), 0xFC, base);
+        CHECK(Emit(s) == (base == AB::kTarget ? "C3C D80 RAM26:C3 RAM24:55 C22 DFC C20"
+                                              : "C3C D80 RAM26:0F RAM24:55 C22 DFC C20"));
+        CHECK(!P.p.clean_pending() && !P.p.CleanFinish(0xFC).push);
+    }
+    // An aborted Display Mode 1 full: the glass is unknown, always ALL.
+    {
+        Plan P;
+        P.p.Rebase(A.data(), 0xF7);
+        CHECK(Emit(P.p.PartialAfterAbort(K.data(), 0xFC, AB::kTarget)) == "C3C D80 RAM26:AA RAM24:55 C22 DFC C20");
+    }
+    // Legacy style / unstaged: an ordinary partial (FIX-only feature).
+    {
+        Plan L(Style::kNew);
+        L.p.Rebase(A.data(), 0xF4);
+        const Step s = L.p.PartialAfterAbort(K.data(), 0xFC, AB::kAll);  // = Partial(): legacy writes 0x24 only
+        CHECK(s.push && s.ram26 == nullptr && s.ram24 != nullptr && s.ram24[0] == 0x55);
+    }
+}
+
 int main() {
+    TestAfterAbort();
     TestCtrlBytes();
     TestStateAfterFull();
     TestInverseClean();

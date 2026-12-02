@@ -258,7 +258,80 @@ static void TestAttitudeTurnsInvalid() {
     delete sh;
 }
 
+// ---- press-edge firing (t-0560) ------------------------------------------------------------------------------
+// Shell::OnKeys: a key without a long-press meaning on the current screen acts on the debounced press edge, once;
+// Back (except on Menu) and OK on a home screen keep release / long-press behaviour.
+static void TestPressEdge() {
+    static UiWork work;
+    FakeKv kv;
+    kv.committed["ui_mode"] = "GROUND";
+    FakeWifi wifi;
+    UiSettingsStore store(&kv, &wifi);
+    Shell* sh = new Shell(work, &store);
+    UiFrame fr;
+    fr.seq = 1;
+    Canvas c(176, 264, kRotate270, kWhite);
+    sh->Render(c, fr);
+    ButtonDebouncer keys;
+    uint32_t t = 0;
+    // hold bit for hold_ms then release; returns the fires seen and the screen while still held / after release
+    struct Out { uint8_t edge = 0, rel = 0, lng = 0; ScreenId held, after; int frames_held = 0; };
+    auto hold = [&](int bit, uint32_t hold_ms, bool press_edge) {
+        Out o;
+        const uint8_t down = (uint8_t)(0x0F & ~(1u << bit));
+        for (uint32_t e = 0; e < hold_ms; e += 5, t += 5) {
+            keys.Update(down, t);
+            Shell::KeyFires f;
+            if (sh->OnKeys(keys, press_edge, &f)) { o.frames_held += (f.press_edge | f.longp) != 0; sh->Render(c, fr); }
+            o.edge |= f.press_edge; o.lng |= f.longp; o.rel |= f.release;
+        }
+        o.held = sh->Current();
+        for (int i = 0; i < 20; i++, t += 5) {
+            keys.Update(0x0F, t);
+            Shell::KeyFires f;
+            if (sh->OnKeys(keys, press_edge, &f)) sh->Render(c, fr);
+            o.edge |= f.press_edge; o.lng |= f.longp; o.rel |= f.release;
+        }
+        o.after = sh->Current();
+        return o;
+    };
+    keys.Update(0x0F, t);
+    CHECK(sh->Current() == ScreenId::kGsum && sh->HasLongMeaning(Key::kBack) && sh->HasLongMeaning(Key::kOk));
+    CHECK(!sh->HasLongMeaning(Key::kUp) && !sh->HasLongMeaning(Key::kDown));
+    // Back on home: release-based, the menu appears after the release
+    Out o = hold(0, 150, true);
+    CHECK(o.edge == 0 && o.rel == 1 && o.held == ScreenId::kGsum && o.after == ScreenId::kMenu);
+    // on Menu, Back has no long meaning: acts at the press edge (back home while still held), once
+    CHECK(!sh->HasLongMeaning(Key::kBack));
+    o = hold(0, 150, true);
+    CHECK(o.edge == 1 && o.rel == 0 && o.held == ScreenId::kGsum && o.after == ScreenId::kGsum);
+    // menu again; Down x4 on press edges -> Settings row, held 1 s: one action only (no long, no release)
+    hold(0, 100, true);
+    for (int i = 0; i < 3; i++) CHECK(hold(1, 100, true).edge == 2);
+    o = hold(1, 1000, true);
+    CHECK(o.edge == 2 && o.lng == 0 && o.rel == 0 && o.frames_held == 1);
+    hold(2, 100, true);  // OK on Menu: no long meaning -> press edge
+    CHECK(sh->Current() == ScreenId::kSettings);
+    // Settings: Up / Down / OK act on the press edge; Back still goes back (release)
+    CHECK(!sh->HasLongMeaning(Key::kOk) && sh->HasLongMeaning(Key::kBack));
+    hold(0, 100, true);
+    CHECK(sh->Current() == ScreenId::kMenu);
+    hold(0, 100, true);  // Back on Menu -> home
+    CHECK(sh->Current() == ScreenId::kGsum);
+    // OK long on home -> Options (never a press-edge short)
+    o = hold(2, 1000, true);
+    CHECK(o.edge == 0 && o.lng == 4 && o.rel == 0 && o.held == ScreenId::kOptions);
+    hold(0, 100, true);
+    CHECK(sh->Current() == ScreenId::kGsum);
+    // press_edge off: Down fires on the release (t-0550 behaviour)
+    hold(0, 100, false);
+    o = hold(1, 150, false);
+    CHECK(o.edge == 0 && o.rel == 2);
+    delete sh;
+}
+
 int main() {
+    TestPressEdge();
     TestKeys();
     TestRoundTrip();
     TestShellUsesStore();

@@ -61,18 +61,11 @@ bool ScreenManager::Init(SettingsStore* store, DeviceActions* actions) {
     return true;
 }
 
-bool ScreenManager::HandleKeys(const ButtonDebouncer& keys) {
+bool ScreenManager::HandleKeys(ButtonDebouncer& keys, bool press_edge, Shell::KeyFires* fires) {
+    if (fires) *fires = Shell::KeyFires{};
     if (!shell_ || !have_frame_) return false;
     // Expander B bits: bit3 Up, bit2 OK, bit1 Down, bit0 Back (active low).
-    static const Key kKeyOfBit[4] = {Key::kBack, Key::kDown, Key::kOk, Key::kUp};
-    bool any = false;
-    for (int b = 0; b < 4; b++) {
-        const uint8_t m = (uint8_t)(1u << b);
-        if (keys.press_events() & m) { shell_->OnKey(kKeyOfBit[b], KeyEv::kPress); any = true; }
-        if (keys.long_press_events() & m) { shell_->OnKey(kKeyOfBit[b], KeyEv::kLong); any = true; }
-        if (keys.short_events() & m) { shell_->OnKey(kKeyOfBit[b], KeyEv::kShort); any = true; }
-    }
-    return any;
+    return shell_->OnKeys(keys, press_edge, fires);
 }
 
 static void CopyCallsign(char* dst, size_t n, const char* cs) {
