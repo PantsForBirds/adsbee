@@ -99,3 +99,17 @@ TEST(MAVLinkUtils, HeartbeatFrameMAVLink1) {
     ASSERT_EQ(FrameHeartbeat(true, buf), sizeof(expected));
     EXPECT_EQ(memcmp(buf, expected, sizeof(expected)), 0);
 }
+
+// Values marked invalid are flagged as such (issue #470).
+TEST(MAVLinkUtils, ModeSValidityFlags) {
+    ModeSAircraft aircraft;
+    aircraft.baro_altitude_ft = 5000;
+    aircraft.baro_vertical_rate_fpm = 640;
+    const uint16_t kFlags = ADSB_FLAGS_VALID_COORDS | ADSB_FLAGS_VALID_ALTITUDE | ADSB_FLAGS_VERTICAL_VELOCITY_VALID;
+    EXPECT_EQ(ModeSAircraftToMAVLINKADSBVehicleMessage(aircraft).flags & kFlags, 0);
+
+    aircraft.WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    aircraft.WriteBitFlag(ModeSAircraft::kBitFlagBaroAltitudeValid, true);
+    aircraft.WriteBitFlag(ModeSAircraft::kBitFlagBaroVerticalRateValid, true);
+    EXPECT_EQ(ModeSAircraftToMAVLINKADSBVehicleMessage(aircraft).flags & kFlags, kFlags);
+}

@@ -3070,13 +3070,16 @@ bool CommsManager::UpdateAT() {
     if (at_console_guard_.PayloadInProgress()) {
         return true;
     }
-    // Check for new AT commands from STDIO.
+    // Check for new AT commands from STDIO. One command per call: commands sent back to back must not keep the main
+    // loop (and its watchdog feed) from running.
     int ci = getchar_timeout_us(0);
+    bool command_parsed = false;
     while (ci != PICO_ERROR_TIMEOUT) {
         CPUMonitor::WorkScope work;
         switch (stdio_at_line_.Push(static_cast<char>(ci), get_time_since_boot_ms())) {
             case ATLineAssembler<kATCommandBufMaxLen>::kLine:
                 at_parser_.ParseMessage(stdio_at_line_.line());
+                command_parsed = true;
                 break;
             case ATLineAssembler<kATCommandBufMaxLen>::kOverflow:
                 CONSOLE_ERROR("CommsManager::UpdateAT", "AT command buffer overflow.");
@@ -3089,6 +3092,9 @@ bool CommsManager::UpdateAT() {
         }
         if (at_console_guard_.PayloadInProgress()) {
             return true;  // A command above started reading a binary payload (can't happen after it returns, but be safe).
+        }
+        if (command_parsed) {
+            break;
         }
         ci = getchar_timeout_us(0);
     }
