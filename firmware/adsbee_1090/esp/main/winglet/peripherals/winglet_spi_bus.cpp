@@ -7,8 +7,11 @@
 namespace WingletSpiBus {
 
 namespace {
+// Created on first use (WingletApp::Init on the main task, before any other user): a plain pointer, no static-local
+// guard variable (t-0545: Winglet-only code costs other boards as little RAM as possible).
+SemaphoreHandle_t m = nullptr;
 SemaphoreHandle_t Mutex() {
-    static SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();  // first use: WingletApp::Init on the main task
+    if (m == nullptr) m = xSemaphoreCreateRecursiveMutex();
     return m;
 }
 }  // namespace
