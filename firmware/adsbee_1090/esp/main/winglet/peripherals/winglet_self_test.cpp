@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>  // strcasecmp
 
 #include "comms.hh"
 #include "driver/i2c_master.h"
@@ -78,6 +79,8 @@ void WingletSelfTest::Run(const char* command) {
         Light(ArgOr(args, num_args, 0, 100), ArgOr(args, num_args, 1, 10));
     } else if (strcmp(test, "BUTTONS") == 0) {
         Buttons(ArgOr(args, num_args, 0, 15));
+    } else if (strcmp(test, "EPD") == 0) {
+        Epd(args, num_args);
     } else if (strcmp(test, "ALL") == 0) {
         Rev();
         I2cScan();
@@ -89,6 +92,39 @@ void WingletSelfTest::Run(const char* command) {
     } else {
         Help();
     }
+}
+
+void WingletSelfTest::Epd(char* args[], int num_args) {
+    DisplayEpdW21& epd = p_.epd;
+    if (num_args > 0 && strcasecmp(args[0], "RESET") == 0) {
+        epd.ResetTiming();
+        CONSOLE_PRINTF("EPD: timing reset\r\n");
+        return;
+    }
+    if (!epd.IsInitialized()) {
+        CONSOLE_PRINTF("EPD: not initialized\r\n");
+        return;
+    }
+    using S = DisplayEpdW21::TimingStat;
+    const DisplayEpdW21::Timing& t = epd.timing();
+    const auto line = [](const char* name, const S& st) {
+        CONSOLE_PRINTF("EPD: %-12s n=%-5lu last=%7.1f mean=%7.1f min=%7.1f max=%7.1f ms\r\n", name, (unsigned long)st.n,
+                       st.last_us / 1000.0, st.mean_us() / 1000.0, st.min_us / 1000.0, st.max_us / 1000.0);
+    };
+    static const char* const kNames[] = {"full", "partial", "settle", "other"};
+    for (int i = 0; i < (int)DisplayEpdW21::RefreshClass::kCount; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "busy %s", kNames[i]);
+        line(name, t.busy[i]);
+    }
+    for (int i = 0; i < (int)DisplayEpdW21::RefreshClass::kCount; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "push %s", kNames[i]);
+        line(name, t.push[i]);
+    }
+    line("draw", t.draw);
+    line("poll gap", t.poll_gap);
+    CONSOLE_PRINTF("EPD: busy = activation to first idle read (upper bound by the poll gap)\r\n");
 }
 
 void WingletSelfTest::Help() {
@@ -106,6 +142,7 @@ void WingletSelfTest::Help() {
         "  SIREN[,ms]               siren sweep (default 3000 ms)",
         "  LIGHT[,pct[,s]]          hold the front light at pct (default 100%, 10 s)",
         "  BUTTONS[,s]              print button changes for s seconds (default 15)",
+        "  EPD[,RESET]              e-paper refresh timing: BUSY time per refresh kind, push, draw, poll gap",
         "  ALL                      REV, I2C, BATT, MAG, IMU, SD (256 KB), BUZZER",
     };
     for (const char* line : kLines) {

@@ -59,6 +59,7 @@ AT+WINGLET_TEST=BUZZER[,hz[,ms[,volume_pct]]]
 AT+WINGLET_TEST=SIREN[,ms]
 AT+WINGLET_TEST=LIGHT[,pct[,seconds]]
 AT+WINGLET_TEST=BUTTONS[,seconds]
+AT+WINGLET_TEST=EPD[,RESET]           (e-paper refresh timing, t-0531)
 AT+WINGLET_TEST=ALL
 ```
 

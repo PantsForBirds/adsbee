@@ -234,7 +234,28 @@ bool DisplayEpdW21::IsBusy() {
     // into an in-progress refresh.
     return true;
   }
+  if (refresh_pending_) {
+    const int64_t now = esp_timer_get_time();
+    if (last_busy_poll_us_ != 0) timing_.poll_gap.Add((uint32_t)(now - last_busy_poll_us_));
+    last_busy_poll_us_ = now;
+    if (!busy) NoteIdle(now);
+  }
   return busy;
+}
+
+void DisplayEpdW21::NoteActivation(RefreshClass cls, int64_t push_start_us) {
+  const int64_t now = esp_timer_get_time();
+  timing_.push[(int)cls].Add((uint32_t)(now - push_start_us));
+  pending_class_     = cls;
+  refresh_pending_   = true;
+  activation_us_     = now;
+  last_busy_poll_us_ = 0;
+}
+
+void DisplayEpdW21::NoteIdle(int64_t now_us) {
+  if (!refresh_pending_) return;
+  timing_.busy[(int)pending_class_].Add((uint32_t)(now_us - activation_us_));
+  refresh_pending_ = false;
 }
 
 void DisplayEpdW21::Display(uint8_t* image) {
@@ -245,6 +266,7 @@ void DisplayEpdW21::Display(uint8_t* image) {
     InitFast();
   }
 
+  const int64_t  start  = esp_timer_get_time();
   const uint32_t width  = (kWidth % 8 == 0) ? (kWidth / 8) : (kWidth / 8 + 1);
   const uint32_t length = width * kHeight;
 
@@ -270,6 +292,7 @@ void DisplayEpdW21::Display(uint8_t* image) {
   gpio_set_level(config_.cs_pin, 1);
 
   TriggerFastUpdate();
+  NoteActivation(RefreshClass::kOther, start);
 
   // Release and return without waiting; the caller polls IsBusy(). A full
   // refresh disturbs the partial baseline, so the next DisplayFast() must
@@ -337,6 +360,7 @@ bool DisplayEpdW21::WaitBusy() {
   // After a timeout, don't wait again until Recover(): one stuck panel costs
   // one kBusyTimeoutMs, not one per remaining step of the sequence.
   if (needs_recovery_) return false;
+  // 1 ms polls (one I2C read each): a blocking wait returns within ~1 ms of BUSY falling (was 5 ms).
   bool busy = false;
   const int64_t deadline_us = esp_timer_get_time() + static_cast<int64_t>(kBusyTimeoutMs) * 1000;
   while (Fxl6408::ReadPin(config_.busy_pin, &busy) && busy) {
@@ -347,8 +371,9 @@ bool DisplayEpdW21::WaitBusy() {
                (unsigned long)kBusyTimeoutMs);
       return false;
     }
-    vTaskDelay(pdMS_TO_TICKS(5));
+    vTaskDelay(pdMS_TO_TICKS(1));
   }
+  NoteIdle(esp_timer_get_time());
   return true;
 }
 
@@ -613,6 +638,7 @@ bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
   // new frame to the "old" reference (no manual 0x26 re-stage). All other bytes
   // left at default. DisplayFaster() sets conflicting state, so invalidate it here.
   faster_ready_ = false;
+  const int64_t start = esp_timer_get_time();
   AcquireBus();
   WriteCommand(0x37);
   WriteData(0x00);  // A
@@ -636,6 +662,7 @@ bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
   WriteRamFull(0x24, base);
   WriteRamFull(0x26, base);
   TriggerUpdate();  // full (OTP) refresh — blocking baseline.
+  NoteActivation(RefreshClass::kFull, start);
   ReleaseBus();
   if (wait) WaitBusy();
 
@@ -643,7 +670,7 @@ bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
   return true;
 }
 
-void DisplayEpdW21::DisplayFast(uint8_t* image) {
+void DisplayEpdW21::DisplayFast(uint8_t* image, RefreshClass cls) {
   // True partial (differential, Display Mode 2) refresh: no full-screen flash,
   // sub-second. The first call stages `image` as the base (blocking); subsequent
   // calls are non-blocking differential updates against the previous frame.
@@ -652,9 +679,11 @@ void DisplayEpdW21::DisplayFast(uint8_t* image) {
     return;  // base image is now shown; next call begins differential updates.
   }
 
+  const int64_t start = esp_timer_get_time();
   AcquireBus();
   WriteRamFull(0x24, image);  // new frame into BW RAM
   TriggerPartialUpdate();     // 0x22=0xFC — ping-pong promotes it to the reference
+  NoteActivation(cls, start);
   ReleaseBus();
   // Non-blocking: caller polls IsBusy().
 }
@@ -772,9 +801,11 @@ void DisplayEpdW21::DisplayFaster(uint8_t* image, PartialLut lut) {
     return;  // base image is now shown; next call begins differential updates.
   }
 
+  const int64_t start = esp_timer_get_time();
   AcquireBus();
   WriteRamFull(0x24, image);  // new frame into BW RAM
   TriggerFasterUpdate();      // 0x22=0xCC — activate the register-loaded LUT
+  NoteActivation(RefreshClass::kPartial, start);
   ReleaseBus();
   // Non-blocking: caller polls IsBusy().
 }

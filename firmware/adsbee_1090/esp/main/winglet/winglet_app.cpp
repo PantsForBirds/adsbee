@@ -279,12 +279,14 @@ void WingletApp::Update() {
         d.leds.Render(ambient, ports, keys);
     }
 
-    // Live screen on the EPD via non-blocking refreshes. A new frame is only drawn once the previous update finishes;
-    // RefreshPolicy then pushes it as a differential (no-flash) DisplayFast() at once after a key press or a new
-    // Warning, and for data-driven changes only if it changed and at most ~1 Hz, with a full ghost-clearing refresh
-    // (DisplayFastRebase()) on the first frame, on a screen change and every kPartialsPerFull partials (never while a
-    // Warning is up). After every pushed frame the unchanged canvas is re-pushed kSettlePasses times back to back
-    // (settle passes: each partial refresh of the same image shrinks the ghosting), then a static screen goes quiet.
+    // Live screen on the EPD via non-blocking refreshes. RefreshPolicy pushes a frame as a differential (no-flash)
+    // DisplayFast() at once after a key press or a new Warning, and for data-driven changes only if it changed and at
+    // most ~1 Hz, with a full ghost-clearing refresh (DisplayFastRebase()) on the first frame and every
+    // kPartialsPerFull partials (never while a Warning is up). After a pushed frame, kSettlePasses settle passes
+    // re-drive the pixels that frame changed (DisplaySettle(), t-0543), then a static screen goes quiet. Data-driven
+    // frames are drawn when the panel is idle; a frame for a key press or a new Warning is drawn at once, even while the
+    // panel is still refreshing (draw-ahead, t-0531: the canvas is only read during a push), and pushed the moment the
+    // panel is idle, so the redraw time is not added to the key response.
     // e-paper recovery (t-0532): a bounded wait or the SPI bus lock timed out, or BUSY has stayed high longer than any
     // refresh takes: reset the controller and push the next frame as a full refresh. At most once a minute, so a
     // panel that stays broken costs one bounded attempt per minute instead of freezing the loop.
@@ -307,32 +309,45 @@ void WingletApp::Update() {
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdRecover);
             ESP_LOGW("WingletApp", "e-paper %s: re-initialising", busy_stuck ? "BUSY stuck high" : "timed out");
             d.epd.Recover();
-            d.epd_refresh.NoteUrgent();  // push the current screen again (full refresh)
+            d.epd_refresh.NoteUrgent();  // push the current screen again (full refresh: the driver re-stages its base)
+            epd_ahead_ = winglet_ui::RefreshKind::kNone;
             epd_recover_ms_ = now_ms | 1;
             epd_busy_since_ms_ = 0;
             epd_busy = d.epd.IsBusy();
         }
     }
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
-    if (d.epd_ok && d.screens.IsInitialized() && !epd_busy) {
-        if (!d.epd_refresh.WantsFrame(d.screens.current_screen(), now_ms)) {
-            if (d.epd_refresh.TakeSettlePass()) d.epd.DisplayFast();  // settle pass: same framebuffer, non-blocking
-        } else {
+    if (d.epd_ok && d.screens.IsInitialized()) {
+        const auto draw_and_decide = [&]() {
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdDraw);
+            const int64_t t0 = esp_timer_get_time();
             d.screens.Draw(d.epd.canvas());
+            const uint32_t hash =
+                winglet_ui::RefreshPolicy::HashFrame(d.epd.canvas().data(), d.epd.canvas().byte_size());
+            d.epd.RecordDraw((uint32_t)(esp_timer_get_time() - t0));
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
-            switch (d.epd_refresh.Decide(
-                winglet_ui::RefreshPolicy::HashFrame(d.epd.canvas().data(), d.epd.canvas().byte_size()),
-                d.screens.current_screen(), now_ms, d.screens.warning_up())) {
-                case winglet_ui::RefreshKind::kFull:
-                    d.epd.DisplayFastRebase();  // full OTP refresh + new partial base, non-blocking
-                    break;
-                case winglet_ui::RefreshKind::kPartial:
-                    d.epd.DisplayFast();  // OTP partial, non-blocking; booster stays on
-                    break;
-                case winglet_ui::RefreshKind::kNone:
-                    break;
+            return d.epd_refresh.Decide(hash, d.screens.current_screen(), now_ms, d.screens.warning_up());
+        };
+        const auto push = [&](winglet_ui::RefreshKind kind) {
+            if (kind == winglet_ui::RefreshKind::kFull) {
+                d.epd.DisplayFastRebase();  // full OTP refresh + new partial base, non-blocking
+            } else if (kind == winglet_ui::RefreshKind::kPartial) {
+                d.epd.DisplayFast();  // OTP partial against the previous frame, non-blocking
             }
+        };
+        if (!epd_busy) {
+            if (epd_ahead_ != winglet_ui::RefreshKind::kNone) {
+                push(epd_ahead_);  // drawn ahead while the panel was busy
+                epd_ahead_ = winglet_ui::RefreshKind::kNone;
+            } else if (!d.epd_refresh.WantsFrame(d.screens.current_screen(), now_ms)) {
+                if (d.epd_refresh.TakeSettlePass()) d.epd.DisplaySettle();  // re-drive the last change, non-blocking
+            } else {
+                push(draw_and_decide());
+            }
+        } else if (d.epd_refresh.input_pending()) {
+            // Draw-ahead. A later key press while still busy redraws it; a full refresh owed by an earlier draw stays.
+            const winglet_ui::RefreshKind kind = draw_and_decide();
+            if (epd_ahead_ != winglet_ui::RefreshKind::kFull && kind != winglet_ui::RefreshKind::kNone) epd_ahead_ = kind;
         }
     }
 }

@@ -435,6 +435,94 @@ static void TestSettle() {
     }
 }
 
+// t-0531 draw-ahead. Model of the WingletApp::Update() EPD block since t-0531: as RunLoop(), but while the panel is
+// busy a pending key press (input_pending()) is drawn + Decide()d at once and kept (a full one stays full), then
+// pushed on the first idle loop before anything else.
+template <typename Content, typename Keys, typename Screen>
+static std::vector<Push> RunLoopAhead(RefreshPolicy& p, uint32_t t_end, Content content, Keys key_at, Screen screen_at,
+                                      uint32_t pass_ms = 300) {
+    std::vector<Push> out;
+    uint32_t busy_until = 0, canvas = 0;
+    RefreshKind ahead = RefreshKind::kNone;
+    const auto record = [&](uint32_t t, RefreshKind k, bool settle) {
+        out.push_back({t, k, canvas, settle});
+        busy_until = t + (k == RefreshKind::kFull ? 2000 : pass_ms);
+    };
+    for (uint32_t t = 0; t < t_end; t += 10) {
+        if (key_at(t)) p.NoteInput();
+        const int screen = screen_at(t);
+        if (t >= busy_until) {
+            if (ahead != RefreshKind::kNone) {
+                record(t, ahead, false);
+                ahead = RefreshKind::kNone;
+            } else if (!p.WantsFrame(screen, t)) {
+                if (p.TakeSettlePass()) record(t, RefreshKind::kPartial, true);
+            } else {
+                canvas = content(t);
+                RefreshKind k = p.Decide(canvas, screen, t);
+                if (k != RefreshKind::kNone) {
+                    const bool same = !out.empty() && out.back().frame == canvas && k == RefreshKind::kPartial;
+                    record(t, k, same);
+                }
+            }
+        } else if (p.input_pending()) {
+            canvas = content(t);
+            RefreshKind k = p.Decide(canvas, screen, t);
+            if (ahead != RefreshKind::kFull && k != RefreshKind::kNone) ahead = k;
+        }
+    }
+    return out;
+}
+
+static void TestDrawAhead() {
+    using K = RefreshKind;
+    const int S = RefreshPolicy::kSettlePasses;
+    auto no_keys = [](uint32_t) { return false; };
+    auto screen0 = [](uint32_t) { return 0; };
+    {  // no keys: exactly the same pushes as the t-0528 loop
+        RefreshPolicy a, b;
+        auto content = [](uint32_t t) { return t < 10000 ? 1u : (t < 11000 ? 2u : 100u + t / 700); };
+        auto va = RunLoop(a, 60000, content, no_keys);
+        auto vb = RunLoopAhead(b, 60000, content, no_keys, screen0);
+        CHECK(va.size() == vb.size());
+        for (size_t i = 0; i < va.size() && i < vb.size(); i++)
+            CHECK(va[i].t == vb[i].t && va[i].kind == vb[i].kind && va[i].frame == vb[i].frame && va[i].settle == vb[i].settle);
+    }
+    {  // key press mid-settle (first settle pass runs 2000-2300): drawn at the key, pushed on the first idle loop, then S settle passes of it
+        RefreshPolicy p;
+        auto v = RunLoopAhead(p, 30000, [](uint32_t t) { return t >= 2150 ? 9u : 1u; },
+                              [](uint32_t t) { return t == 2150; }, screen0);
+        int ik = -1, before = -1;
+        for (int i = 0; i < (int)v.size(); i++) {
+            if (v[i].t <= 2150) before = i;
+            if (ik < 0 && v[i].frame == 9u) ik = i;
+        }
+        CHECK(ik == before + 1);                                  // the very next push carries the key's frame
+        CHECK(ik > 0 && v[ik].kind == K::kPartial && !v[ik].settle);
+        CHECK(v[ik].t == v[ik - 1].t + 300);                      // the moment the panel frees up
+        CHECK((int)v.size() - 1 - ik == S);
+        for (int i = ik + 1; i < (int)v.size(); i++) CHECK(v[i].settle && v[i].frame == 9u);
+    }
+    {  // two presses during one busy period: one push, with the later frame
+        RefreshPolicy p;
+        auto v = RunLoopAhead(p, 30000, [](uint32_t t) { return t >= 2200 ? 12u : (t >= 2150 ? 11u : 1u); },
+                              [](uint32_t t) { return t == 2150 || t == 2200; }, screen0);
+        int n11 = 0, n12 = 0;
+        for (auto& e : v) { n11 += e.frame == 11u; n12 += e.frame == 12u; }
+        CHECK(n11 == 0 && n12 == 1 + S);
+    }
+    {  // a key that changes screen while busy stays a full refresh even if a second key (same screen) follows
+        RefreshPolicy p;
+        auto v = RunLoopAhead(p, 30000, [](uint32_t t) { return t >= 2200 ? 22u : (t >= 2150 ? 21u : 1u); },
+                              [](uint32_t t) { return t == 2150 || t == 2200; },
+                              [](uint32_t t) { return t >= 2150 ? 1 : 0; });
+        int i22 = -1;
+        for (int i = 0; i < (int)v.size(); i++) if (i22 < 0 && v[i].frame == 22u) i22 = i;
+        CHECK(i22 > 0 && v[i22].kind == K::kFull);
+        for (auto& e : v) CHECK(e.frame != 21u);
+    }
+}
+
 int main() {
     TestShortLong();
     TestWarningRefresh();
@@ -443,6 +531,7 @@ int main() {
     TestPressEvents();
     TestInputRefresh();
     TestSettle();
+    TestDrawAhead();
     printf(g_fail ? "%d FAILED\n" : "all ui_input tests passed\n", g_fail);
     return g_fail ? 1 : 0;
 }
