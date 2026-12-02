@@ -85,8 +85,8 @@ static uint32_t GnssUtcSeconds(const ObjectDictionary::RP2040DeviceStatus& st) {
     static constexpr uint32_t kSecondsPerDay = 86400;
     static uint32_t day = 20000;  // Any day: 2024-10-04.
     static uint32_t last_s_of_day = 0;
-    if (!st.gnss_utc_time_valid) return 0;
-    const uint32_t s_of_day = (st.gnss_utc_hour * 60u + st.gnss_utc_minute) * 60u + st.gnss_utc_second;
+    if (!st.gnss.utc_valid) return 0;
+    const uint32_t s_of_day = st.gnss.utc_ms_of_day / 1000;
     if (s_of_day + kSecondsPerDay / 2 < last_s_of_day) day++;  // Past midnight.
     last_s_of_day = s_of_day;
     return day * kSecondsPerDay + s_of_day;
@@ -133,12 +133,12 @@ void ScreenManager::BuildFrame(const UiSources& src) {
         f.ownship.baro_alt_ft = st.rx_position.baro_altitude_ft;
         f.ownship.gnss_alt_ft = st.rx_position.gnss_altitude_ft;
         f.ownship.track_deg = st.rx_position.heading_deg;
-        f.ownship.gs_kts = st.gnss_fix_valid ? st.gnss_speed_kts : st.rx_position.speed_kts;
+        f.ownship.gs_kts = st.gnss.position_valid ? st.gnss.speed_kts : st.rx_position.speed_kts;
     }
     // ownship on-ground: not known on the device; the model's "we are flying" = GS > 40 kt (BUILD_SPEC §9)
-    f.gnss.fix = st.gnss_fix_valid;
-    f.gnss.num_sats = st.gnss_num_satellites;
-    f.gnss.hdop = (st.gnss_fix_valid && st.gnss_hdop_hundredths > 0) ? st.gnss_hdop_hundredths / 100.0 : 99;
+    f.gnss.fix = st.gnss.position_valid;
+    f.gnss.num_sats = st.gnss.num_satellites;
+    f.gnss.hdop = (st.gnss.hdop_valid && st.gnss.hdop_hundredths > 0) ? st.gnss.hdop_hundredths / 100.0 : 99;
     // traffic (message ages on the dictionary's clock, which is not src.now_ms)
     const uint32_t rx_now_ms = get_time_since_boot_ms();
     int n = 0;
