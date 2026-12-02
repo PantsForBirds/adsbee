@@ -58,9 +58,9 @@ class GDL90Reporter {
             kMiscIndicatorTTIsMagneticHeading = 0b10,
             kMiscIndicatorTTIsTrueHeading = 0b11
         };
-        void SetMiscIndicator(MiscIndicatorTrackOrHeadingValue tt_value, bool report_is_extrapolated,
-                              bool aircraft_is_airborne) {
-            misc_indicators = (aircraft_is_airborne << 3) | (report_is_extrapolated << 2) | (tt_value & 0b11);
+        // Bit 2 (report extrapolated) stays 0: every report carries received data, never an extrapolated position.
+        void SetMiscIndicator(MiscIndicatorTrackOrHeadingValue tt_value, bool aircraft_is_airborne) {
+            misc_indicators = (aircraft_is_airborne << 3) | (tt_value & 0b11);
         }
 
         enum EmergencyPriorityCode : uint8_t {
@@ -85,14 +85,14 @@ class GDL90Reporter {
         uint32_t latitude_awb = 0;            // AWB, see geo_utils.hh.
         uint32_t longitude_awb = 0;
         int32_t altitude_ft = INT32_MIN;            // Encodes as 0xFFF (invalid) when out of [-1000, 101350] ft range.
-        uint8_t misc_indicators = 0;                // Default: TT not valid, not extrapolated, not airborne.
+        uint8_t misc_indicators = 0;                // Default: TT not valid, report updated, on the ground.
         uint8_t navigation_integrity_category = 0;  // Navigation Integrity Category (NIC).
         uint8_t navigation_accuracy_category_position = 0;  // Navigation Accuracy Category for Position (NACp).
         float speed_kts = -1.0f;  // Negative sentinel: encodes as 0xFFF (unavailable) per GDL90 spec.
         int vertical_rate_fpm = kVerticalRateUnavailableFpm;
         float direction_deg = 0.0f;
         uint8_t emitter_category = 0;
-        char callsign[9] = "        ";  // 8 ASCII chars + null terminator, 0-9 and A-Z
+        char callsign[9] = "        ";  // 0-9, A-Z and space; sent space padded, other characters as spaces.
         EmergencyPriorityCode emergency_priority_code = kEmergencyPriorityCodeNoEmergency;  // 4 bits.
     };
 
@@ -136,7 +136,8 @@ class GDL90Reporter {
      * Write a GDL90 Heartbeat message.
      * @param[out] to_buf Buffer to write to.
      * @param[in] to_buf_num_bytes Size of the output buffer, in bytes.
-     * @param[in] timestamp_sec_since_0000z Timestamp in seconds since 0000Z.
+     * @param[in] timestamp_sec_since_0000z Timestamp in seconds since 0000Z (UTC) when utc_timing_is_valid, else
+     * seconds since boot. Sent modulo one day.
      * @param[in] adsb_message_counts Number of ADS-B messages received in the previous second, including UAT and Mode
      * S. Clamped to the 10-bit field maximum of 1023. Packed into bits 1..0 of byte 6 (MS) and all of byte 7 (LS).
      * @param[in] uat_uplink_message_counts Number of UAT Uplink messages received in the previous second. Clamped to
