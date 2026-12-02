@@ -82,6 +82,9 @@ class WingletApp {
     uint32_t current_sps_ = 0;
     int64_t last_sps_update_us_ = 0;
     int64_t last_log_us_ = 0;
+    // e-paper recovery (t-0532): BUSY high since (0 = not busy), last Recover() (0 = never).
+    uint32_t epd_busy_since_ms_ = 0;
+    uint32_t epd_recover_ms_ = 0;
 
     // GNSS diagnostics from the RP2040 (kAddrGnssDiag), asked for once a second by UpdateGnssDiag().
     void UpdateGnssDiag(int64_t now_us);

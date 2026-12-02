@@ -160,6 +160,9 @@ void WingletApp::Init(char part_rev) {
     last_sps_update_us_ = esp_timer_get_time();
 }
 
+// The least time between two e-paper recoveries (t-0532).
+static constexpr uint32_t kEpdRecoverIntervalMs = 60'000;
+
 void WingletApp::Update() {
     if (d_ == nullptr) return;
     Devices& d = *d_;
@@ -283,8 +286,31 @@ void WingletApp::Update() {
     // (DisplayFastRebase()) on the first frame, on a screen change and every kPartialsPerFull partials (never while a
     // Warning is up). After every pushed frame the unchanged canvas is re-pushed kSettlePasses times back to back
     // (settle passes: each partial refresh of the same image shrinks the ghosting), then a static screen goes quiet.
+    // e-paper recovery (t-0532): a bounded wait or the SPI bus lock timed out, or BUSY has stayed high longer than any
+    // refresh takes: reset the controller and push the next frame as a full refresh. At most once a minute, so a
+    // panel that stays broken costs one bounded attempt per minute instead of freezing the loop.
+    bool epd_busy = d.epd_ok && d.epd.IsBusy();
+    if (d.epd_ok) {
+        if (!epd_busy) {
+            epd_busy_since_ms_ = 0;
+        } else if (epd_busy_since_ms_ == 0) {
+            epd_busy_since_ms_ = now_ms | 1;
+        }
+        const bool busy_stuck = epd_busy && now_ms - epd_busy_since_ms_ > DisplayEpdW21::kBusyTimeoutMs;
+        const bool may_recover = epd_recover_ms_ == 0 || now_ms - epd_recover_ms_ >= kEpdRecoverIntervalMs;
+        if ((d.epd.NeedsRecovery() || busy_stuck) && may_recover) {
+            if (busy_stuck) Esp32HealthMonitor::NoteTimeout(ESP32Health::kSiteEpdBusy);
+            Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdRecover);
+            ESP_LOGW("WingletApp", "e-paper %s: re-initialising", busy_stuck ? "BUSY stuck high" : "timed out");
+            d.epd.Recover();
+            d.epd_refresh.NoteUrgent();  // push the current screen again (full refresh)
+            epd_recover_ms_ = now_ms | 1;
+            epd_busy_since_ms_ = 0;
+            epd_busy = d.epd.IsBusy();
+        }
+    }
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
-    if (d.epd_ok && d.screens.IsInitialized() && !d.epd.IsBusy()) {
+    if (d.epd_ok && d.screens.IsInitialized() && !epd_busy) {
         if (!d.epd_refresh.WantsFrame(d.screens.current_screen(), now_ms)) {
             if (d.epd_refresh.TakeSettlePass()) d.epd.DisplayFast();  // settle pass: same framebuffer, non-blocking
         } else {

@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
+#include "esp32_health_monitor.hh"  // bounded waits (t-0532)
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "winglet_spi_bus.hh"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -330,11 +333,32 @@ void DisplayEpdW21::HwReset() {
   vTaskDelay(pdMS_TO_TICKS(10));
 }
 
-void DisplayEpdW21::WaitBusy() {
+bool DisplayEpdW21::WaitBusy() {
+  // After a timeout, don't wait again until Recover(): one stuck panel costs
+  // one kBusyTimeoutMs, not one per remaining step of the sequence.
+  if (needs_recovery_) return false;
   bool busy = false;
+  const int64_t deadline_us = esp_timer_get_time() + static_cast<int64_t>(kBusyTimeoutMs) * 1000;
   while (Fxl6408::ReadPin(config_.busy_pin, &busy) && busy) {
+    if (esp_timer_get_time() > deadline_us) {
+      Esp32HealthMonitor::NoteTimeout(ESP32Health::kSiteEpdBusy);
+      needs_recovery_ = true;
+      ESP_LOGE("DisplayEpdW21", "BUSY still high after %lu ms: panel needs recovery",
+               (unsigned long)kBusyTimeoutMs);
+      return false;
+    }
     vTaskDelay(pdMS_TO_TICKS(5));
   }
+  return true;
+}
+
+void DisplayEpdW21::Recover() {
+  // Forget the staged waveform / partial base: the next push re-stages them
+  // with a full refresh. InitFast() pulses RST (clearing a wedged controller)
+  // and reloads the fast LUT; its waits are bounded.
+  fast_ready_ = partial_ready_ = faster_ready_ = false;
+  needs_recovery_ = false;
+  InitFast();
 }
 
 // ---------------------------------------------------------------------------
@@ -756,18 +780,29 @@ void DisplayEpdW21::DisplayFaster(uint8_t* image, PartialLut lut) {
 }
 
 void DisplayEpdW21::AcquireBus() {
+  bus_ok_ = WingletSpiBus::Lock();
+  if (!bus_ok_) {
+    needs_recovery_ = true;  // this sequence's writes are dropped
+    return;
+  }
   if (spi_handle_ != nullptr) {
-    spi_device_acquire_bus(spi_handle_, portMAX_DELAY);
+    spi_device_acquire_bus(spi_handle_, portMAX_DELAY);  // uncontended: the shared lock is held
   }
 }
 
 void DisplayEpdW21::ReleaseBus() {
+  if (!bus_ok_) {
+    bus_ok_ = true;
+    return;
+  }
   if (spi_handle_ != nullptr) {
     spi_device_release_bus(spi_handle_);
   }
+  WingletSpiBus::Unlock();
 }
 
 void DisplayEpdW21::SpiWrite(uint8_t value) {
+  if (!bus_ok_) return;  // the bus lock timed out: drop the write (recovery follows)
   spi_transaction_t t = {};
   t.length     = 8;
   t.flags      = SPI_TRANS_USE_TXDATA;
@@ -776,7 +811,7 @@ void DisplayEpdW21::SpiWrite(uint8_t value) {
 }
 
 void DisplayEpdW21::SpiWriteBuffer(const uint8_t* data, size_t len) {
-  if (len == 0) return;
+  if (len == 0 || !bus_ok_) return;
   spi_transaction_t t = {};
   t.length    = len * 8;  // length is in bits
   t.tx_buffer = data;

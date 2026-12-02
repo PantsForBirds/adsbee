@@ -204,8 +204,21 @@ class DisplayEpdW21 {
   // Performs a hardware reset sequence via the RST callback.
   void HwReset();
 
-  // Blocks until the BUSY pin goes low (panel ready).
-  void WaitBusy();
+  // Blocks until the BUSY pin goes low (panel ready), at most kBusyTimeoutMs.
+  // false on timeout: counted (ESP32Health kSiteEpdBusy) and NeedsRecovery()
+  // becomes true (t-0532).
+  bool WaitBusy();
+
+  // The longest the panel may hold BUSY: a full refresh takes ~2-4 s (longer
+  // when cold), the LUT loads in InitFast() a few ms.
+  static constexpr uint32_t kBusyTimeoutMs = 10000;
+
+  // A wait or the bus lock timed out since the last Recover(): the panel
+  // state is unknown, frames written since may be lost (t-0532).
+  bool NeedsRecovery() const { return needs_recovery_; }
+  // Hardware reset of the controller and a fresh waveform/partial setup; the
+  // next DisplayFast() does a full base refresh. Blocking (bounded waits).
+  void Recover();
 
   // -------------------------------------------------------------------------
   // LED front light (call only after Init())
@@ -290,10 +303,15 @@ class DisplayEpdW21 {
 
   // Acquire/release the shared SPI bus around the EPD's manual-CS sequences so
   // the IMU reader task cannot interleave its transactions mid-frame.
+  // The shared Winglet SPI lock (timed) is taken first; when it times out the
+  // sequence's SPI writes are skipped (bus_ok_ false) and the panel needs
+  // recovery, instead of the main task waiting forever (t-0532).
   void AcquireBus();
   void ReleaseBus();
 
   const Config config_;
+  bool                bus_ok_          = true;   // false between a timed-out AcquireBus() and ReleaseBus()
+  bool                needs_recovery_  = false;
 
   // Panel-sized drawing surface, owned by the driver. Allocated lazily in
   // Init() (so boards that never Init() the display allocate no framebuffer).
