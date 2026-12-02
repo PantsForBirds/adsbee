@@ -756,6 +756,7 @@ bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
   PrepareOtpPath();
   const int64_t start = esp_timer_get_time();
   plan_.set_options(epd::Options{tuning_.full_border, tuning_.part_border});
+  cleans_since_deep_ = 0;
   Execute(plan_.Rebase(base, FullCtrlByte(), FullForcedTemp()), RefreshClass::kFull, start);
   if (wait) WaitBusy();
   return true;
@@ -797,8 +798,10 @@ void DisplayEpdW21::DisplayFastRebase(uint8_t* image) {
     RebaseTunedLut(image);  // EXPERIMENTAL register-LUT path (t-0531 tuning)
     return;
   }
+  const bool deep_due = epd::DeepFullDue(cleans_since_deep_, tuning_.deep_every);
   if (tuning_.full_mode == Tuning::FullMode::kInverse && tuning_.style == epd::Style::kFix && plan_.staged() &&
-      plan_.has_history() && !reinit_pending_) {
+      plan_.has_history() && !reinit_pending_ && !deep_due) {
+    cleans_since_deep_++;
     // Inverse clean: two OTP partials, the second from PushFollowUp() when the panel is idle again.
     const int64_t start = esp_timer_get_time();
     if (reset_before_partial_) ReinitForPartial();
@@ -828,6 +831,7 @@ void DisplayEpdW21::SetTuning(const Tuning& t) {
   if ((int)n.settle_kind > (int)epd::SettleKind::kHold) n.settle_kind = epd::SettleKind::kRedrive;
   if ((int)n.full_mode > (int)Tuning::FullMode::kInverse) n.full_mode = kDefaultFullMode;
   if (n.full_temp_c < 0 || n.full_temp_c > 127) n.full_temp_c = kDefaultFullTempC;
+  if (n.deep_every < 0 || n.deep_every > 100) n.deep_every = kDefaultDeepEvery;
   const bool path_changed = n.lut != tuning_.lut || (n.lut >= 0 && n.lut_frames != tuning_.lut_frames) ||
                             n.style != tuning_.style;
   // A change of the full refresh shows itself at once: the next push is a full with the new settings.

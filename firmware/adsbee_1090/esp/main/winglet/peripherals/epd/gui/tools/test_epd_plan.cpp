@@ -290,6 +290,16 @@ static void TestCtrlBytes() {
     CHECK(PartialCtrl(0x0C, true, false) == 0x0F);
     CHECK(PartialCtrl(0xFC, true, true) == 0xFC);
     CHECK(LeavesAnalogOn(0xFC) && LeavesAnalogOn(0xF4) && LeavesAnalogOn(0xD4) && LeavesAnalogOn(0x0C));
+    // Periodic full cadence with FULL INV: deep_every 4 -> clean, clean, clean, OTP full.
+    {
+        std::string seq;
+        int since = 0;
+        for (int i = 0; i < 8; i++) {
+            if (DeepFullDue(since, 4)) { seq += 'F'; since = 0; } else { seq += 'c'; since++; }
+        }
+        CHECK(seq == "cccFcccF");
+        CHECK(DeepFullDue(0, 1) && !DeepFullDue(50, 0) && !DeepFullDue(0, 2) && DeepFullDue(1, 2));
+    }
     CHECK(!LeavesAnalogOn(0xF7) && !LeavesAnalogOn(0xD7) && !LeavesAnalogOn(0xFF) && !LeavesAnalogOn(0xC7));
 
     Frame A(0xA0), B(0xB0);

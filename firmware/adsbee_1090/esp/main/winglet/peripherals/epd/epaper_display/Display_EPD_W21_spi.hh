@@ -118,6 +118,8 @@ class DisplayEpdW21 {
     enum class FullMode : uint8_t { kNormal = 0, kFast = 1, kInverse = 2 };
     FullMode full_mode = kDefaultFullMode;
     int full_temp_c = kDefaultFullTempC;  // kFast only, 0..127 C
+    // kInverse only: every Nth periodic full is the OTP Display Mode 1 full instead (0 = never, 1 = always).
+    int deep_every = kDefaultDeepEvery;
     // Analog + oscillator off at the end of each full (0x22 bits 1:0 = 11: 0xF7 / 0xD7, as GxEPD2, Waveshare and Good
     // Display do): the first partial after a full then powers up with its own Display Mode 2 voltages. false = the
     // t-0531..t-0547 behaviour (0xF4 / 0xD4: the full's rails stay up into the next partial). AFTERFULL key.
@@ -146,8 +148,12 @@ class DisplayEpdW21 {
     // Content partials between two ghost-clearing full refreshes (-1: RefreshPolicy::kPartialsPerFull).
     int partials_per_full = -1;
   };
-  static constexpr Tuning::FullMode kDefaultFullMode = Tuning::FullMode::kNormal;
+  // t-0550 defaults (board 2 BUSY: OTP full 1.61 s + 0.14 s power-off at any forced 25..80 C or sensed room
+  // temperature, 1.69 s at 100..127 C, 2.09 s at 90 C, 3.73 s at 0..10 C; inverse clean 2 x 0.365 s): the periodic
+  // full is the inverse clean, with the OTP full every 4th time (every 100 content partials).
+  static constexpr Tuning::FullMode kDefaultFullMode = Tuning::FullMode::kInverse;
   static constexpr int kDefaultFullTempC = 100;
+  static constexpr int kDefaultDeepEvery = 4;
   const Tuning& tuning() const { return tuning_; }
   // Bumped whenever a tuning change (or ForceFull()) makes the next push a full re-stage; WingletApp asks for a frame.
   uint32_t restage_seq() const { return restage_seq_; }
@@ -463,7 +469,8 @@ class DisplayEpdW21 {
   bool         tuned_lut_pending_ = false; // ...and its LUT still has to be uploaded
 
   uint32_t     restage_seq_      = 0;
-  bool         reset_before_partial_ = false;  // AFTERFULL RESET: a full ran since the last partial
+  bool         reset_before_partial_ = false;
+  int          cleans_since_deep_ = 0;  // inverse cleans since the last OTP full (Tuning::deep_every)  // AFTERFULL RESET: a full ran since the last partial
   uint8_t      next_flags_       = 0;          // extra PushRecord flags for the next activation
   PushRecord   push_log_[kPushLogLen];
   int          push_log_n_       = 0;

@@ -101,7 +101,8 @@ void PrintEpdTuning(const DisplayEpdW21::Tuning& n, const char* suffix) {
     static const char* const kFulls[] = {"NORMAL", "FAST", "INV"};
     CONSOLE_PRINTF("EPD: tuning STYLE=%s SKIND=%s SETTLE=%d PERFULL=%d FULL=%s,%d AFTERFULL=%s PWROFF=%d BORDER=%02X,%02X\r\n",
                    kStyles[(int)n.style], n.settle_kind == epd::SettleKind::kHold ? "HOLD" : "REDRIVE",
-                   n.settle_passes, n.partials_per_full, kFulls[(int)n.full_mode], n.full_temp_c,
+                   n.settle_passes, n.partials_per_full, kFulls[(int)n.full_mode],
+                   n.full_mode == DisplayEpdW21::Tuning::FullMode::kInverse ? n.deep_every : n.full_temp_c,
                    n.reset_after_full ? "RESET" : (n.full_poweroff ? "OFF" : "KEEP"), n.part_poweroff ? 1 : 0,
                    n.full_border, n.part_border);
     CONSOLE_PRINTF("EPD: tuning PCTRL=%02X SCTRL=%02X LUT=%s FRAMES=%u%s\r\n", n.partial_ctrl, n.settle_ctrl,
@@ -136,8 +137,9 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
             if (strcasecmp(val, "FAST") == 0 || strcmp(val, "1") == 0) {
                 t.full_mode = FM::kFast;
                 t.full_temp_c = (int)ArgOr(args, num_args, 2, DisplayEpdW21::kDefaultFullTempC);
-            } else if (strcasecmp(val, "INV") == 0) {
+            } else if (strcasecmp(val, "INV") == 0) {  // INV[,n]: every nth periodic full is the OTP full
                 t.full_mode = FM::kInverse;
+                t.deep_every = (int)ArgOr(args, num_args, 2, DisplayEpdW21::kDefaultDeepEvery);
             } else {
                 t.full_mode = FM::kNormal;
             }
@@ -241,7 +243,7 @@ void WingletSelfTest::Help() {
         "  BUTTONS[,s]              print button changes for s seconds (default 15)",
         "  EPD[,RESET]              e-paper refresh timing: BUSY time per refresh kind, push, draw, poll gap",
         "  EPD,<key>,<val>          refresh A/B + tuning, RAM only: STYLE FIX|NEW|OLD, SKIND REDRIVE|HOLD,",
-        "                           SETTLE n, PERFULL n (-1 = default), FULL NORMAL|FAST[,C]|INV, AFTERFULL OFF|KEEP|RESET,",
+        "                           SETTLE n, PERFULL n (-1 = default), FULL NORMAL|FAST[,C]|INV[,n], AFTERFULL OFF|KEEP|RESET,",
         "                           PWROFF 0|1, BORDER VCOM|WHITE|FOLLOW|<hex>[,hex], FORCE, LOG,",
         "                           PCTRL/SCTRL FC|CC|0C, LUT OTP|PLAIN|REINF|FAST5[,frames], DEFAULTS",
         "  ALL                      REV, I2C, BATT, MAG, IMU, SD (256 KB), BUZZER",

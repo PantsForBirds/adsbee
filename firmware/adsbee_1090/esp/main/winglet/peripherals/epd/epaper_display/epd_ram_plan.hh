@@ -221,6 +221,9 @@ inline uint8_t FullCtrl(FullKind k, bool power_off, bool legacy) {
 inline uint8_t PartialCtrl(uint8_t base, bool power_off, bool legacy) {
     return (power_off && !legacy) ? (uint8_t)(base | 0x03) : base;
 }
+// FullMode kInverse: is this periodic full the OTP Display Mode 1 one? `since` = inverse cleans since the last OTP
+// full; every Nth periodic full is an OTP full (deep_every 4: clean, clean, clean, OTP; 1 = always OTP; 0 = never).
+inline bool DeepFullDue(int since, int deep_every) { return deep_every > 0 && since + 1 >= deep_every; }
 // After an activation with this byte, are clock + analog still on (and the LUT it loaded still in place)?
 inline bool LeavesAnalogOn(uint8_t ctrl) { return (ctrl & 0x03) == 0; }  // bits 1:0 = the power-off stages
 
