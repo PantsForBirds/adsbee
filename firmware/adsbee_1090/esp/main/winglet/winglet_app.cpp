@@ -295,8 +295,13 @@ void WingletApp::Update() {
         } else if (epd_busy_since_ms_ == 0) {
             epd_busy_since_ms_ = now_ms | 1;
         }
-        const bool busy_stuck = epd_busy && now_ms - epd_busy_since_ms_ > DisplayEpdW21::kBusyTimeoutMs;
-        const bool may_recover = epd_recover_ms_ == 0 || now_ms - epd_recover_ms_ >= kEpdRecoverIntervalMs;
+        // Signed differences: the marks are stored as now_ms | 1 (0 means none), which can be one ms ahead of now_ms
+        // in the pass that sets them; an unsigned difference then wrapped to 4 billion and every refresh that started
+        // on an even millisecond looked "stuck" (a spurious re-init and full refresh, at most once a minute).
+        const bool busy_stuck =
+            epd_busy && static_cast<int32_t>(now_ms - epd_busy_since_ms_) > static_cast<int32_t>(DisplayEpdW21::kBusyTimeoutMs);
+        const bool may_recover = epd_recover_ms_ == 0 ||
+                                 static_cast<int32_t>(now_ms - epd_recover_ms_) >= static_cast<int32_t>(kEpdRecoverIntervalMs);
         if ((d.epd.NeedsRecovery() || busy_stuck) && may_recover) {
             if (busy_stuck) Esp32HealthMonitor::NoteTimeout(ESP32Health::kSiteEpdBusy);
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdRecover);
