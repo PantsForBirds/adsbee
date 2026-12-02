@@ -4,8 +4,10 @@
 
 #include "auto_update_manager.hh"
 #include "comms.hh"  // Logging.
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
-void BoardIdentity::Detect() {
+bool BoardIdentity::Detect() {
     AutoUpdatePlatform::Identity identity;
     bool ok = auto_update_manager.GetIdentity(identity);
     // Keep nothing of the OTA keys (as SwarmManager::GetIdentity() does): neither the RP2040's reply nor our copy.
@@ -16,9 +18,22 @@ void BoardIdentity::Detect() {
     memset(&identity, 0, sizeof(identity));
     if (!ok || !device_info.PartCodeIsValid()) {
         CONSOLE_WARNING("BoardIdentity::Detect", "No valid part code from the RP2040: board unknown.");
-        return;
+        return ok;
     }
     Set(device_info.GetPartNumber(), device_info.GetPartRev(), device_info.GetSerialNumber());
     CONSOLE_INFO("BoardIdentity::Detect", "%s, part number %lu rev %c.", ProductName(), (unsigned long)part_number_,
                  part_rev_);
+    return true;
+}
+
+void BoardIdentity::DetectWithRetry() {
+    if (Detect()) return;
+    xTaskCreate(
+        [](void*) {
+            do {
+                vTaskDelay(pdMS_TO_TICKS(kRetryIntervalMs));
+            } while (!Detect());
+            vTaskDelete(nullptr);
+        },
+        "BoardIdentity", 3072, nullptr, tskIDLE_PRIORITY, nullptr);
 }

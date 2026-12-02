@@ -15,8 +15,15 @@ class BoardIdentity {
      * Asks the RP2040 for the device identity (one SPI request, the one the auto-updater uses) and keeps only the part
      * number, revision and serial number; the OTA keys are wiped. Call once from app_main(), after adsbee_server.Init()
      * (the SPI link) and before the main loop. Without an answer the board is unknown and IsWinglet() stays false.
+     * @retval False if the RP2040 didn't answer (true for an answer without a valid part code: unprovisioned board).
      */
-    static void Detect();
+    static bool Detect();
+    /**
+     * Detect(), and while the RP2040 doesn't answer, Detect() again every kRetryIntervalMs from a background task. A
+     * failed request blocks for up to 5 s, so the retries stay out of the main loop.
+     */
+    static void DetectWithRetry();
+    static constexpr uint32_t kRetryIntervalMs = 5000;
     // Sets the identity (Detect(); host tests).
     static void Set(uint32_t part_number, char part_rev, uint64_t serial_number) {
         part_number_ = part_number;
