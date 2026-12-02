@@ -15,7 +15,7 @@
  * receiver rejects a block whose version or size differs from its own.
  */
 struct __attribute__((packed)) GnssDiag {
-    static constexpr uint8_t kVersion = 1;
+    static constexpr uint8_t kVersion = 2;  // 2: assist_clear_id / assist_clear_result (t-0533)
     static constexpr uint8_t kMaxSats = 40;  // NAV-SAT entries kept: used first, then strongest C/N0.
 
     // Bits of `present` and indices of `age_s`: which UBX messages have arrived since the module was (re)configured.
@@ -192,6 +192,13 @@ struct __attribute__((packed)) GnssDiag {
 
     uint8_t unique_id[6];  // UBX-SEC-UNIQID (0x27 0x03), polled once
 
+    // The last "clear assistance data" request (AT+GNSS_CLEAR_ASSIST=<id>, the Winglet's GNSS options; t-0533): its id
+    // (the ESP32's, 0 = from the console or none yet) and how it ended. Kept while GNSS is off, so a request always gets
+    // an answer.
+    enum AssistClearResult : uint8_t { kAssistClearNone = 0, kAssistCleared = 1, kAssistClearNoAnswer = 2 };
+    uint8_t assist_clear_id;
+    uint8_t assist_clear_result;
+
     // All zero (plain data, so one memset instead of a per-field constructor), then the header, ages and protocol ids.
     GnssDiag() {
         memset(static_cast<void*>(this), 0, sizeof(*this));
@@ -201,16 +208,37 @@ struct __attribute__((packed)) GnssDiag {
         memset(comms.prot_ids, 0xFF, sizeof(comms.prot_ids));
     }
     bool Has(Msg m) const { return (present >> m) & 1; }
+
+    // A UART rate as the standard rate it stands for (u-blox CFG-UART1-BAUDRATE values), or itself if none is within 2 %.
+    // Firmware before #222 (7db4a960) stored the RP2040's hardware-rounded rate (38400 -> 38399, 115200 -> 115207), and
+    // those settings survive updates; the UART can't tell them apart, so rate thresholds compare nominal rates.
+    static constexpr uint32_t NominalBaud(uint32_t rate) {
+        constexpr uint32_t kStd[] = {4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
+        for (uint32_t s : kStd) {
+            const uint32_t diff = rate > s ? rate - s : s - rate;
+            if (static_cast<uint64_t>(diff) * 50 <= s) return s;
+        }
+        return rate;
+    }
+    // The full diagnostics output (UbloxMAXM10::kDiagOutputs, ~410 B/s) is only turned on at this link rate or faster:
+    // 9600 baud (960 B/s) has no room for it next to the NMEA. The ESP32 says so on the page when full_output is 0.
+    static constexpr uint32_t kFullOutputMinBaud = 38400;
+    static constexpr bool FullOutputFits(uint32_t link_baudrate) {
+        return NominalBaud(link_baudrate) >= kFullOutputMinBaud;
+    }
 };
 
 static_assert(GnssDiag::kNumMsgs <= 16, "GnssDiag::present is 16 bits.");
 static_assert(sizeof(GnssDiag::Sat) == 12, "GnssDiag::Sat is the UBX-NAV-SAT record.");
 // Both chips must agree on this size; a change bumps GnssDiag::kVersion.
-static_assert(sizeof(GnssDiag) == 890, "GnssDiag layout changed: bump kVersion and update this size.");
+static_assert(sizeof(GnssDiag) == 892, "GnssDiag layout changed: bump kVersion and update this size.");
 
 #ifdef ON_PICO
 // RP2040: the current block (module_present = 0 without a u-blox receiver), in static storage (too big for the 2 KB
 // core stack). Defined with the GNSS receivers. Also asks the receiver to turn its full diagnostics output on (it stays
 // on until the module is reconfigured).
 GnssDiag& GetGnssDiagForCoprocessor();
+// Clears the enabled receiver's assistance data (GNSSReceiver::ClearAssistData) and records id + the result for the
+// block (assist_clear_id / assist_clear_result), also when GNSS is off. @retval True if cleared and answering.
+bool ClearGnssAssistData(uint8_t id);
 #endif

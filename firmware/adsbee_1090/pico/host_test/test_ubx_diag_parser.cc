@@ -371,3 +371,86 @@ TEST(GnssDiag, LayoutIsVersioned) {
     EXPECT_EQ(d.size, sizeof(GnssDiag));
     for (int m = 0; m < GnssDiag::kNumMsgs; m++) EXPECT_EQ(d.age_s[m], GnssDiag::kAgeNever);
 }
+
+// t-0533: Winglet board 1 stores the GNSS baud setting as 38399 (AT+BAUD_RATE? "38399(GNSS_UART)", saved before #222
+// persisted the requested rate) and its COMMS_UART as 115207. The full diagnostics output was gated on `rate < 38400`, so
+// it never turned on there and the page showed only MON-RF + NAV-SAT values.
+TEST(GnssDiag, NominalBaudTakesTheHardwareRoundedRates) {
+    EXPECT_EQ(GnssDiag::NominalBaud(38399), 38400u);
+    EXPECT_EQ(GnssDiag::NominalBaud(115207), 115200u);
+    EXPECT_EQ(GnssDiag::NominalBaud(9599), 9600u);
+    EXPECT_EQ(GnssDiag::NominalBaud(921600), 921600u);
+    EXPECT_EQ(GnssDiag::NominalBaud(926000), 921600u);  // 0.5 % off
+    EXPECT_EQ(GnssDiag::NominalBaud(30000), 30000u);    // no standard rate within 2 %: itself
+    EXPECT_EQ(GnssDiag::NominalBaud(0), 0u);
+}
+
+TEST(GnssDiag, FullOutputFitsAtTheStoredRateOfBoard1) {
+    EXPECT_TRUE(GnssDiag::FullOutputFits(38399));  // board 1's stored setting (was false: the bug)
+    EXPECT_TRUE(GnssDiag::FullOutputFits(38400));
+    EXPECT_TRUE(GnssDiag::FullOutputFits(115207));
+    EXPECT_TRUE(GnssDiag::FullOutputFits(921600));
+    EXPECT_FALSE(GnssDiag::FullOutputFits(9600));
+    EXPECT_FALSE(GnssDiag::FullOutputFits(9599));
+    EXPECT_FALSE(GnssDiag::FullOutputFits(19200));
+    EXPECT_FALSE(GnssDiag::FullOutputFits(37000));  // 3.6 % below: a different rate, not a rounding
+}
+
+// What board 1 sent the ESP32 while the full output was off: the always-on MON-RF + NAV-SAT from the real captures, and
+// nothing else (the owner's page: Antenna, CW jam, AGC, Noise and the bars; every PVT/DOP/STATUS/CLOCK value "--").
+TEST(GnssDiag, WithoutTheFullOutputOnlyMonRfAndNavSatArrive) {
+    UbxDiagParser parser;
+    Feed(parser, Frame(0x0A, 0x38, kB1Snap2MonRf, sizeof(kB1Snap2MonRf)), 1000);
+    Feed(parser, Frame(0x01, 0x35, kB1Snap2NavSat, sizeof(kB1Snap2NavSat)), 1000);
+    const GnssDiag& d = parser.diag();
+    EXPECT_TRUE(d.Has(GnssDiag::kMsgMonRf));
+    EXPECT_TRUE(d.Has(GnssDiag::kMsgNavSat));
+    EXPECT_GT(d.num_sats, 0);
+    for (GnssDiag::Msg m : {GnssDiag::kMsgNavPvt, GnssDiag::kMsgNavDop, GnssDiag::kMsgNavStatus, GnssDiag::kMsgNavTimeUtc,
+                            GnssDiag::kMsgNavClock, GnssDiag::kMsgMonVer}) {
+        EXPECT_FALSE(d.Has(m)) << "msg " << static_cast<int>(m);
+    }
+}
+
+// t-0533: UBX-CFG-RST for "Clear assist data" (M10 SPG 5.10 3.10.2): payload navBbrMask (X2, LE), resetMode, reserved.
+TEST(UbxCfgRst, ClearAssistDataFrameBytes) {
+    uint8_t f[UbxDiagParser::kCfgRstFrameLen];
+    ASSERT_EQ(UbxDiagParser::BuildCfgRst(UbxDiagParser::kNavBbrAssistData, UbxDiagParser::kResetModeGnssOnly, f), 12);
+    const uint8_t want[12] = {0xB5, 0x62, 0x06, 0x04, 0x04, 0x00, 0x3F, 0x80, 0x02, 0x00, 0xCF, 0xE4};
+    EXPECT_EQ(0, memcmp(f, want, sizeof want));
+}
+
+TEST(UbxCfgRst, MaskClearsAssistanceDataAndKeepsCalibration) {
+    const uint16_t m = UbxDiagParser::kNavBbrAssistData;
+    for (int bit : {0, 1, 2, 3, 4, 5, 15}) EXPECT_TRUE((m >> bit) & 1) << "eph alm health klob pos clkd aop: bit " << bit;
+    for (int bit : {6, 7, 8}) EXPECT_FALSE((m >> bit) & 1) << "osc utc rtc kept: bit " << bit;
+    EXPECT_NE(m, 0xFFFF);  // not the full cold-start set
+    EXPECT_EQ(UbxDiagParser::kResetModeGnssOnly, 0x02);  // controlled software reset, GNSS only: RAM config kept
+}
+
+// The builder against a frame from the interface description family: the cold start every u-blox tool sends.
+TEST(UbxCfgRst, ColdStartFrameMatchesTheKnownBytes) {
+    uint8_t f[UbxDiagParser::kCfgRstFrameLen];
+    UbxDiagParser::BuildCfgRst(0xFFFF, 0x02, f);
+    const uint8_t want[12] = {0xB5, 0x62, 0x06, 0x04, 0x04, 0x00, 0xFF, 0xFF, 0x02, 0x00, 0x0E, 0x61};
+    EXPECT_EQ(0, memcmp(f, want, sizeof want));
+}
+
+TEST(UbxCfgRst, FrameIsParsedBackWithAValidChecksum) {
+    // A frame we build is one our own scanner accepts (checksum and length agree); class 0x06 is not a diagnostics
+    // message, so the parser rejects it as content but not as a broken frame.
+    uint8_t f[UbxDiagParser::kCfgRstFrameLen];
+    UbxDiagParser::BuildCfgRst(UbxDiagParser::kNavBbrAssistData, UbxDiagParser::kResetModeGnssOnly, f);
+    UbxDiagParser parser;
+    for (uint8_t b : f) parser.Ingest(b, 0);
+    EXPECT_EQ(parser.diag().parse_errors, 0);
+    uint8_t small[4];
+    EXPECT_EQ(UbxDiagParser::BuildFrame(0x06, 0x04, f, 4, small, sizeof small), 0);  // too small: nothing written
+}
+
+TEST(GnssDiag, AssistClearFieldsDefaultToNone) {
+    GnssDiag d;
+    EXPECT_EQ(d.assist_clear_id, 0);
+    EXPECT_EQ(d.assist_clear_result, GnssDiag::kAssistClearNone);
+    EXPECT_EQ(sizeof(GnssDiag), 892u);
+}

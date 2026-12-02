@@ -11,6 +11,7 @@
 #include "comms.hh"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "geo_utils.hh"
 #include "hal.hh"
 #include "ltr_329.hh"
@@ -40,7 +41,7 @@ ScreenManager::~ScreenManager() {
     if (traffic_) heap_caps_free(traffic_);
 }
 
-bool ScreenManager::Init(SettingsStore* store) {
+bool ScreenManager::Init(SettingsStore* store, DeviceActions* actions) {
     work_ = NewInPsram<UiWork>();
     traffic_ = NewInPsram<UiTraffic>(kUiMaxTraffic);
     void* sh = heap_caps_calloc(1, sizeof(Shell), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -50,7 +51,10 @@ bool ScreenManager::Init(SettingsStore* store) {
         if (sh) heap_caps_free(sh);
         return false;
     }
-    shell_ = new (sh) Shell(*work_, store);
+    shell_ = new (sh) Shell(*work_, store, actions);
+    // GNSS clear-assist-data request ids start at random: a result the RP2040 still holds from before this boot never
+    // matches the first request (t-0533)
+    shell_->state().gnss_clear_id = (uint8_t)(esp_random() % 255);
     frame_.traffic = traffic_;
     ESP_LOGI("ScreenManager", "UI storage in PSRAM: work %u B, traffic %u B, shell %u B", (unsigned)sizeof(UiWork),
              (unsigned)(sizeof(UiTraffic) * kUiMaxTraffic), (unsigned)sizeof(Shell));
@@ -142,6 +146,10 @@ void ScreenManager::BuildFrame(const UiSources& src) {
     f.gnss_diag.valid = src.gnss_diag != nullptr;
     f.gnss_diag.age_s = src.gnss_diag != nullptr ? src.gnss_diag_age_s : kNull;
     if (src.gnss_diag != nullptr) f.gnss_diag.d = *src.gnss_diag;
+    f.gnss_diag.setting = !settings_manager.settings.gnss_enabled ? UiFrame::GnssDiagFrame::Setting::kOff
+                          : settings_manager.settings.gnss_receiver_type != SettingsManager::kGNSSReceiverUBXMIA
+                              ? UiFrame::GnssDiagFrame::Setting::kOther
+                              : UiFrame::GnssDiagFrame::Setting::kUblox;
     // traffic (message ages on the dictionary's clock, which is not src.now_ms)
     const uint32_t rx_now_ms = get_time_since_boot_ms();
     int n = 0;

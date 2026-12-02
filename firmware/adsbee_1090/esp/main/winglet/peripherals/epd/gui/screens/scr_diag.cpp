@@ -257,13 +257,14 @@ void HintsDiag(Ctx& ctx, Hints& h) {
     const int p = ctx.st.diag_page;
     SetHint(h.up, "Prev", kDiagPageNames[(p + kDiagPages - 1) % kDiagPages]);
     // t-0512: OK on the GNSS page opens every number ("All"); OK ("Less") or Back returns
-    if (p == 1 && GnssDiagHasData(*ctx.D.fr)) SetHint(h.ok, ctx.st.gnss_detail ? "Less" : "All");
+    // t-0533: hold OK = GNSS options (Clear assist data)
+    if (GnssDetailOk(ctx)) SetHint(h.ok, ctx.st.gnss_detail ? "Less" : "All", nullptr, "Options");
     SetHint(h.down, "Next", kDiagPageNames[(p + 1) % kDiagPages]);
     SetHint(h.back, "Back");
 }
 void KeyDiag(Ctx& ctx, Key k) {
     UiState& st = ctx.st;
-    const bool gnss_ok = st.diag_page == 1 && GnssDiagHasData(*ctx.D.fr);
+    const bool gnss_ok = GnssDetailOk(ctx);
     if (k == Key::kUp) { st.diag_page = (st.diag_page + kDiagPages - 1) % kDiagPages; st.gnss_detail = false; }
     else if (k == Key::kDown) { st.diag_page = (st.diag_page + 1) % kDiagPages; st.gnss_detail = false; }
     else if (k == Key::kOk && gnss_ok) { st.gnss_detail = !st.gnss_detail; st.dirty = true; }
@@ -271,6 +272,8 @@ void KeyDiag(Ctx& ctx, Key k) {
     else if (k == Key::kBack) ctx.nav.Back();
 }
 }  // namespace
+
+bool GnssDetailOk(const Ctx& ctx) { return ctx.st.diag_page == 1 && GnssDiagHasData(*ctx.D.fr); }
 
 const ScreenDef kDiagScreen = {DrawDiag, HintsDiag, KeyDiag};
 

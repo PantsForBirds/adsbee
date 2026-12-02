@@ -449,3 +449,30 @@ void UbxDiagParser::Clear(bool all) {
     diag_ = fresh;
     state_ = State::kSync1;
 }
+
+uint16_t UbxDiagParser::BuildFrame(uint8_t msg_class, uint8_t msg_id, const uint8_t* payload, uint16_t len, uint8_t* out,
+                                   uint16_t cap) {
+    if (cap < 8u + len) return 0;
+    uint16_t n = 0;
+    out[n++] = 0xB5;
+    out[n++] = 0x62;
+    out[n++] = msg_class;
+    out[n++] = msg_id;
+    out[n++] = static_cast<uint8_t>(len & 0xFF);
+    out[n++] = static_cast<uint8_t>(len >> 8);
+    for (uint16_t i = 0; i < len; i++) out[n++] = payload[i];
+    uint8_t a = 0, b = 0;
+    for (uint16_t i = 2; i < n; i++) {
+        a = static_cast<uint8_t>(a + out[i]);
+        b = static_cast<uint8_t>(b + a);
+    }
+    out[n++] = a;
+    out[n++] = b;
+    return n;
+}
+
+uint16_t UbxDiagParser::BuildCfgRst(uint16_t nav_bbr_mask, uint8_t reset_mode, uint8_t (&out)[kCfgRstFrameLen]) {
+    const uint8_t payload[4] = {static_cast<uint8_t>(nav_bbr_mask & 0xFF), static_cast<uint8_t>(nav_bbr_mask >> 8),
+                                reset_mode, 0x00};
+    return BuildFrame(kClassCfg, kIdCfgRst, payload, sizeof(payload), out, sizeof(out));
+}

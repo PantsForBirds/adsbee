@@ -161,6 +161,13 @@ class GNSSReceiver {
      */
     virtual void GetDiag(GnssDiag& out) { out = GnssDiag(); }
 
+    /**
+     * Clears the receiver's assistance data (ephemeris, almanac, position, ...; AT+GNSS_CLEAR_ASSIST) and restarts its
+     * navigation, keeping its configuration. The default (no protocol for it) does nothing.
+     * @retval True if the receiver answered afterwards.
+     */
+    virtual bool ClearAssistData() { return false; }
+
    protected:
     /**
      * @retval The baud rate our UART runs at for this receiver: the GNSS baud setting, or for UbloxMAXM10 the rate its

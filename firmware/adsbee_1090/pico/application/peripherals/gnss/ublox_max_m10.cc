@@ -188,8 +188,9 @@ void UbloxMAXM10::SetLinkBaudrate(uint32_t baudrate) {
 }
 
 void UbloxMAXM10::UpdateLabelDelay() {
-    pps_clock_.set_max_label_delay_us(link_baudrate_ >= kFastLinkMinBaudrate ? kFastLinkMaxLabelDelayUs
-                                                                             : PPSClock::kMaxLabelDelayUs);
+    pps_clock_.set_max_label_delay_us(GnssDiag::NominalBaud(link_baudrate_) >= kFastLinkMinBaudrate
+                                          ? kFastLinkMaxLabelDelayUs
+                                          : PPSClock::kMaxLabelDelayUs);
 }
 
 uint16_t UbloxMAXM10::ProbeBaudrates(uint32_t (&rates)[kMaxProbeBaudrates]) const {
@@ -454,8 +455,40 @@ void UbloxMAXM10::GetDiag(GnssDiag& out) {
     out.full_output = diag_output_on_ ? 1 : 0;
 }
 
+bool UbloxMAXM10::ClearAssistData() {
+    if (!active_ || suspended_ || initializing_) return false;
+    uint8_t frame[UbxDiagParser::kCfgRstFrameLen];
+    UbxDiagParser::BuildCfgRst(UbxDiagParser::kNavBbrAssistData, UbxDiagParser::kResetModeGnssOnly, frame);
+    for (uint8_t b : frame) comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(b));
+    // CFG-RST is not acknowledged (M10 SPG 5.10 3.10.2). A GNSS-only reset leaves the processor, UART and RAM
+    // configuration running; MON-VER shows the module is still there.
+    comms_manager.FlushUARTTx(SettingsManager::kGNSSUART, kUartTxFlushTimeoutMs);
+    sleep_ms(kBaudSwitchSettleMs);
+    const bool answered = PollMonVer(kProbeRounds);
+    // Drop the old solution from the block (identity kept), restore the RAM output config, and send the diagnostics
+    // VALSET again on the next UpdateVendor() (RAM only: belt and braces, the GNSS-only reset keeps the RAM layer).
+    diag_parser_.Clear(false);
+    if (answered) ResendRuntimeConfig();
+    diag_output_on_ = false;
+    diag_last_attempt_ms_ = 0;
+    CONSOLE_INFO("UbloxMAXM10::ClearAssistData", "GNSS assistance data cleared (navBbrMask 0x%04x); module %s.",
+                 UbxDiagParser::kNavBbrAssistData, answered ? "answered" : "did not answer");
+    return answered;
+}
+
 void UbloxMAXM10::UpdateVendor(uint32_t now_ms) {
-    if (!diag_requested_ || diag_output_on_ || !healthy_ || link_baudrate_ < kDiagMinBaudrate) return;
+    // Nominal rate (FullOutputFits): a GNSS baud setting stored before #222 is the hardware-rounded 38399 for 38400
+    // (Winglet board 1); a plain `< 38400` kept the output off there without a word.
+    if (!diag_requested_ || diag_output_on_ || !healthy_) return;
+    if (!GnssDiag::FullOutputFits(link_baudrate_)) {
+        if (!diag_baud_warned_) {
+            diag_baud_warned_ = true;
+            CONSOLE_WARNING("UbloxMAXM10::UpdateVendor",
+                            "GNSS diagnostics need the GNSS UART at %lu baud or faster (now %lu): MON-RF + NAV-SAT only.",
+                            static_cast<unsigned long>(kDiagMinBaudrate), static_cast<unsigned long>(link_baudrate_));
+        }
+        return;
+    }
     if (diag_last_attempt_ms_ != 0 && now_ms - diag_last_attempt_ms_ < kDiagRetryIntervalMs) return;
     diag_last_attempt_ms_ = now_ms;
     // One VALSET into RAM only: the outputs end with a reboot, and the config pass (RAM + BBR defaults) turns them off.

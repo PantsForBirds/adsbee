@@ -64,6 +64,24 @@ class UbxDiagParser {
     static bool ParseMonVer(const uint8_t* p, uint16_t len, GnssDiag::MonVer& out);
     static bool ParseSecUniqId(const uint8_t* p, uint16_t len, uint8_t (&out)[6]);
 
+    // ---- UBX-CFG-RST (0x06 0x04): clear the assistance data (t-0533, AT+GNSS_CLEAR_ASSIST, Winglet GNSS options) ----
+    // navBbrMask bits (M10 SPG 5.10 3.10.2): eph 0, alm 1, health 2, klob 3, pos 4, clkd 5, osc 6, utc 7, rtc 8, aop 15.
+    // Cleared: ephemeris, almanac, health, Klobuchar, last position, clock drift, AssistNow Autonomous orbits. Kept: the
+    // oscillator and RTC calibration and the UTC / leap-second parameters (hardware state, not assistance data), and
+    // all configuration (CFG-RST never touches the configuration layers).
+    static constexpr uint16_t kNavBbrAssistData = 0x803F;
+    // resetMode 0x02 = controlled software reset, GNSS only: the processor does not reset, so the RAM configuration
+    // (UART rate, message output, the RAM-only diagnostics output) stays; only the navigation engine restarts.
+    static constexpr uint8_t kResetModeGnssOnly = 0x02;
+    static constexpr uint8_t kClassCfg = 0x06, kIdCfgRst = 0x04;
+    static constexpr uint16_t kCfgRstFrameLen = 6 + 4 + 2;
+
+    // A UBX frame: sync, class, id, length, payload, Fletcher checksum. @retval Bytes written (0 if cap is too small).
+    static uint16_t BuildFrame(uint8_t msg_class, uint8_t msg_id, const uint8_t* payload, uint16_t len, uint8_t* out,
+                               uint16_t cap);
+    // UBX-CFG-RST with this navBbrMask and resetMode. @retval kCfgRstFrameLen.
+    static uint16_t BuildCfgRst(uint16_t nav_bbr_mask, uint8_t reset_mode, uint8_t (&out)[kCfgRstFrameLen]);
+
    private:
     enum class State : uint8_t { kSync1, kSync2, kClass, kId, kLen1, kLen2, kPayload, kCkA, kCkB };
     void Mark(GnssDiag::Msg m, uint32_t now_ms);
