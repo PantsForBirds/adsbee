@@ -26,6 +26,8 @@ $CXX $INC $G/tools/test_ui_settings.cpp $G/ui_settings_store.cpp $UI -o $W/test_
 run ui_settings $W/test_ui_settings
 $CXX -I$G -I$G/screens $G/tools/test_frame_sources.cpp $G/ui_model.cpp -o $W/test_frame_sources
 run frame_sources $W/test_frame_sources
+$CXX -I$G $G/tools/test_led_state.cpp $G/ui_model.cpp -o $W/test_led_state
+run led_state $W/test_led_state
 if [ -n "$SIM" ]; then
   "$G/tools/parity/build.sh" "$W/parity" >/dev/null
   (cd "$SIM" && node tools/parity/export_fixtures.mjs "$W/fixtures" >/dev/null && node tools/parity/export_fixtures.mjs tools/parity/states_worst.json "$W/fixtures_worst" >/dev/null)

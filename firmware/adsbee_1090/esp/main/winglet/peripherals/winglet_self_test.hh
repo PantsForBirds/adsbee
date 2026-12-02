@@ -12,6 +12,7 @@
 #include "peripherals/sd_card.hh"
 #include "peripherals/sensor_fusion.hh"
 #include "peripherals/winglet_board.hh"
+#include "peripherals/winglet_leds.hh"
 
 // Hardware bring-up tests for Winglet boards, started with AT+WINGLET_TEST=<test>[,<args>] on the RP2040
 // console. Results are printed to that console. See firmware/adsbee_1090/WINGLET_REV_B.md.
@@ -28,6 +29,7 @@ class WingletSelfTest {
         Mp2722& charger;
         DisplayEpdW21& epd;
         SensorFusion& fusion;
+        WingletLeds& leds;
     };
 
     explicit WingletSelfTest(const Peripherals& p) : p_(p) {}
@@ -55,6 +57,7 @@ class WingletSelfTest {
     void Light(uint32_t level_pct, uint32_t duration_s);
     void Buttons(uint32_t duration_s);
     void Epd(char* args[], int num_args);
+    void Leds(char* args[], int num_args);
 
     const Peripherals p_;
 

@@ -97,7 +97,8 @@ WingletApp::Devices::Devices(const WingletBoardConfig& board_config)
                  .fuel_gauge = bq,
                  .charger = mp,
                  .epd = epd,
-                 .fusion = fusion}),
+                 .fusion = fusion,
+                 .leds = leds}),
       ui_store(&ui_nvs, &ui_wifi) {}
 
 void WingletApp::Init(char part_rev) {

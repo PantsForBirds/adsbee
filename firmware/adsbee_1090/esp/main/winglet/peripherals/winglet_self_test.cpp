@@ -81,6 +81,8 @@ void WingletSelfTest::Run(const char* command) {
         Buttons(ArgOr(args, num_args, 0, 15));
     } else if (strcmp(test, "EPD") == 0) {
         Epd(args, num_args);
+    } else if (strcmp(test, "LEDS") == 0) {
+        Leds(args, num_args);
     } else if (strcmp(test, "ALL") == 0) {
         Rev();
         I2cScan();
@@ -92,6 +94,31 @@ void WingletSelfTest::Run(const char* command) {
     } else {
         Help();
     }
+}
+
+void WingletSelfTest::Leds(char* args[], int num_args) {
+    WingletLeds& leds = p_.leds;
+    if (!leds.IsInitialized()) {
+        CONSOLE_PRINTF("LEDS: not initialized\r\n");
+        return;
+    }
+    if (num_args > 0 && strcasecmp(args[0], "RESET") == 0) {
+        leds.ResetStats();
+    } else if (num_args > 1 && strcasecmp(args[0], "BACKEND") == 0) {
+        const bool dma = strcasecmp(args[1], "DMA") == 0;
+        if (!leds.SetBackend(dma)) CONSOLE_PRINTF("LEDS: backend %s failed\r\n", dma ? "DMA" : "RAM");
+        leds.ResetStats();
+    } else if (num_args > 1 && strcasecmp(args[0], "EVERY") == 0) {
+        leds.SetSendEveryFrame(strtoul(args[1], nullptr, 0) != 0);
+        leds.ResetStats();
+    }
+    const WingletLeds::Stats& s = leds.stats();
+    CONSOLE_PRINTF("LEDS: backend=%s every=%d sent=%lu skipped=%lu timeouts=%lu errors=%lu slow(>%lu us)=%lu "
+                   "max_us=%lu rmt_err=%lu dma_dscr_err=%lu\r\n",
+                   leds.UsesDma() ? "DMA" : "RAM", leds.send_every_frame() ? 1 : 0, (unsigned long)s.frames_sent,
+                   (unsigned long)s.frames_skipped, (unsigned long)s.tx_timeouts, (unsigned long)s.tx_errors,
+                   (unsigned long)WingletLeds::kSlowFrameUs, (unsigned long)s.slow_frames,
+                   (unsigned long)s.max_frame_us, (unsigned long)s.rmt_err_flags, (unsigned long)s.dma_dscr_errs);
 }
 
 namespace {
@@ -196,6 +223,9 @@ void WingletSelfTest::Help() {
         "  EPD,<key>,<val>          refresh A/B + tuning, RAM only: STYLE FIX|NEW|OLD, SKIND REDRIVE|HOLD,",
         "                           SETTLE n, PERFULL n (-1 = default), FULL NORMAL|FAST, PCTRL/SCTRL FC|CC|0C,",
         "                           LUT OTP|PLAIN|REINF|FAST5[,frames], DEFAULTS",
+        "  LEDS[,RESET]             status-LED frame counters: sent, skipped, timeouts, slow, RMT/DMA error flags",
+        "  LEDS,BACKEND,RAM|DMA     LED A/B, RAM only: whole frame in RMT RAM (default) | old DMA ping-pong",
+        "  LEDS,EVERY,0|1           1 = send a frame every main-loop pass (stress), 0 = changes + 1 s keep-alive",
         "  ALL                      REV, I2C, BATT, MAG, IMU, SD (256 KB), BUZZER",
     };
     for (const char* line : kLines) {
