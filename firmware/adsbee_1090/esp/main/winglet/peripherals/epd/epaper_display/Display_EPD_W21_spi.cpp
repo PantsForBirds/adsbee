@@ -280,6 +280,7 @@ void DisplayEpdW21::NoteIdle(int64_t now_us) {
   if (push_log_n_ > 0) {
     PushRecord& r = push_log_[(push_log_n_ - 1) % kPushLogLen];
     if (r.busy_ms == 0) r.busy_ms = (uint32_t)((now_us - activation_us_ + 500) / 1000);
+    if (r.flags & 32) abort_stats_.after.Add((uint32_t)(now_us - activation_us_));
   }
   refresh_pending_ = false;
 }
@@ -416,6 +417,7 @@ bool DisplayEpdW21::WaitBusy() {
 }
 
 void DisplayEpdW21::Recover() {
+  abort_stats_.recoveries++;
   // Forget the staged waveform / partial base: the next push re-stages them
   // with a full refresh. InitFast() pulses RST (clearing a wedged controller)
   // and reloads the fast LUT; its waits are bounded.

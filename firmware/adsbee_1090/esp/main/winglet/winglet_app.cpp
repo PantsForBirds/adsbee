@@ -505,17 +505,23 @@ bool WingletApp::HandleKeyTest(const char* command) {
     const auto arg = [&](int i, uint32_t def) { return (i < n && tok[i][0]) ? (uint32_t)strtoul(tok[i], nullptr, 0) : def; };
     Devices& d = *d_;
     if (strcasecmp(tok[0], "KEYLAT") == 0) {
-        CONSOLE_PRINTF("[WINGLET_TEST] %s\r\n", command);
-        for (int i = 0; i < 3; i++) CONSOLE_PRINTF("KEYLAT: ...\r\n");  // the console drops the first lines
+        // Paced: the RP2040 keeps only ObjectDictionary::kLogMessageQueueDepth (10) queued ESP32 messages and drops the
+        // oldest, so a burst of 20 lines loses its start. 50 ms per line blocks the loop ~1 s (diagnostic only).
+#define KEYLAT_PRINTF(...)                     \
+    do {                                       \
+        CONSOLE_PRINTF(__VA_ARGS__);           \
+        vTaskDelay(pdMS_TO_TICKS(50));         \
+    } while (0)
+        KEYLAT_PRINTF("[WINGLET_TEST] %s\r\n", command);
         if (n > 1 && strcasecmp(tok[1], "RESET") == 0) {
             keylat_.Reset();
             d.epd.ResetAbortStats();
-            CONSOLE_PRINTF("KEYLAT: reset\r\n");
+            KEYLAT_PRINTF("KEYLAT: reset\r\n");
             return true;
         }
-        keylat_.Print([](const char* line) { CONSOLE_PRINTF("%s\r\n", line); });
+        keylat_.Print([](const char* line) { KEYLAT_PRINTF("%s\r\n", line); });
         const DisplayEpdW21::AbortStats& a = d.epd.abort_stats();
-        CONSOLE_PRINTF("KEYLAT: abort tried=%lu stopped=%lu not_stopped=%lu skipped(gap)=%lu skipped(full)=%lu "
+        KEYLAT_PRINTF("KEYLAT: abort tried=%lu stopped=%lu not_stopped=%lu skipped(gap)=%lu skipped(full)=%lu "
                        "busy_low_in_reset=%lu; aborted content=%lu settle=%lu clean/full=%lu\r\n",
                        (unsigned long)a.tried, (unsigned long)a.stopped, (unsigned long)a.not_stopped,
                        (unsigned long)a.skipped_gap, (unsigned long)a.skipped_full, (unsigned long)a.busy_low_in_reset,
@@ -523,18 +529,25 @@ bool WingletApp::HandleKeyTest(const char* command) {
                        (unsigned long)a.by_class[(int)DisplayEpdW21::RefreshClass::kSettle],
                        (unsigned long)a.by_class[(int)DisplayEpdW21::RefreshClass::kFull]);
         if (a.stop.n) {
-            CONSOLE_PRINTF("KEYLAT: abort stop (to BUSY low) mean=%lu max=%lu us; re-init total mean=%lu max=%lu us; "
+            KEYLAT_PRINTF("KEYLAT: abort stop (to BUSY low) mean=%lu max=%lu us; re-init total mean=%lu max=%lu us; "
                            "aborted after mean=%lu ms, its remaining mean=%lu ms\r\n",
                            (unsigned long)a.stop.mean_us(), (unsigned long)a.stop.max_us, (unsigned long)a.reinit.mean_us(),
                            (unsigned long)a.reinit.max_us, (unsigned long)(a.elapsed.mean_us() / 1000),
                            (unsigned long)(a.remaining.mean_us() / 1000));
         }
+        if (a.after.n) {
+            KEYLAT_PRINTF("KEYLAT: key partial after an abort: BUSY n=%lu mean=%lu max=%lu ms\r\n", (unsigned long)a.after.n,
+                          (unsigned long)(a.after.mean_us() / 1000), (unsigned long)(a.after.max_us / 1000));
+        }
+        KEYLAT_PRINTF("KEYLAT: e-paper recoveries (BUSY stuck / timed out) since reset: %lu\r\n",
+                      (unsigned long)a.recoveries);
         const DisplayEpdW21::Tuning& t = d.epd.tuning();
-        CONSOLE_PRINTF("KEYLAT: settings PRESSEDGE=%s QUIET=%d SETTLEDLY=%d CLEANIDLE=%d ABORT=%d; injector %lu presses done, "
+        KEYLAT_PRINTF("KEYLAT: settings PRESSEDGE=%s QUIET=%d SETTLEDLY=%d CLEANIDLE=%d ABORT=%d; injector %lu presses done, "
                        "%lu left\r\n",
                        t.key_press_edge ? "ON" : "OFF", t.quiet_ms, t.settle_delay_ms, t.clean_idle_ms, (int)t.abort_mode,
                        (unsigned long)inject_.done, (unsigned long)inject_.left);
         return true;
+#undef KEYLAT_PRINTF
     }
     if (strcasecmp(tok[0], "KEY") == 0 || strcasecmp(tok[0], "KEYS") == 0) {
         CONSOLE_PRINTF("[WINGLET_TEST] %s\r\n", command);

@@ -174,6 +174,8 @@ class DisplayEpdW21 {
     TimingStat elapsed;              // how far into its waveform the aborted update was
     TimingStat remaining;            // its expected remaining time (typical BUSY of its class - elapsed)
     uint32_t by_class[(int)RefreshClass::kCount] = {};
+    TimingStat after;                // BUSY of the key partial pushed right after an abort
+    uint32_t recoveries = 0;         // Recover() calls (BUSY stuck / timed out), any cause
   };
   const AbortStats& abort_stats() const { return abort_stats_; }
   void ResetAbortStats() { abort_stats_ = AbortStats{}; }

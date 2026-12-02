@@ -183,6 +183,8 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
                                r.cls < 4 ? kK[r.cls] : "?", r.ctrl, (unsigned long)r.busy_ms, (r.flags & 1) ? " 26" : "",
                                (r.flags & 2) ? " temp" : "", (r.flags & 4) ? " 3C" : "", (r.flags & 8) ? " rst" : "",
                                (r.flags & 16) ? " ABORTED" : "", (r.flags & 32) ? " after-abort" : "");
+                // paced: the RP2040 keeps only 10 queued ESP32 messages and drops the oldest (t-0569)
+                vTaskDelay(pdMS_TO_TICKS(50));
             }
             CONSOLE_PRINTF("EPD: log end (%d)\r\n", n);
             return;
