@@ -82,6 +82,8 @@ class WingletApp {
     uint32_t current_sps_ = 0;
     int64_t last_sps_update_us_ = 0;
     int64_t last_log_us_ = 0;
+    // A key/Warning frame drawn while the EPD was busy, pushed when it is idle (kNone: none; see Update()).
+    winglet_ui::RefreshKind epd_ahead_ = winglet_ui::RefreshKind::kNone;
 
     // GNSS diagnostics from the RP2040 (kAddrGnssDiag), asked for once a second by UpdateGnssDiag().
     void UpdateGnssDiag(int64_t now_us);

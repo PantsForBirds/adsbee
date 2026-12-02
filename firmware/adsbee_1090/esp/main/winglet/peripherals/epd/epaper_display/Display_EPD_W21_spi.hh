@@ -74,6 +74,33 @@ class DisplayEpdW21 {
     uint16_t canvas_fill   = winglet_ui::kWhite;
   };
 
+  // Refresh timing (t-0531), read with AT+WINGLET_TEST=EPD. BUSY time is measured from the activation (0x20) to the
+  // first IsBusy()/WaitBusy() that reads the panel idle, so it is an upper bound by the caller's polling interval
+  // (poll_gap: the time between two IsBusy() calls while a refresh runs). push: time inside the Display*() call (RAM
+  // write + activation). draw: the caller's render time before a push (RecordDraw()).
+  enum class RefreshClass : uint8_t { kFull, kPartial, kSettle, kOther, kCount };
+  struct TimingStat {
+    uint32_t n = 0, last_us = 0, min_us = 0, max_us = 0;
+    uint64_t sum_us = 0;
+    void Add(uint32_t us) {
+      if (n == 0 || us < min_us) min_us = us;
+      if (us > max_us) max_us = us;
+      last_us = us;
+      sum_us += us;
+      n++;
+    }
+    uint32_t mean_us() const { return n ? (uint32_t)(sum_us / n) : 0; }
+  };
+  struct Timing {
+    TimingStat busy[(int)RefreshClass::kCount];
+    TimingStat push[(int)RefreshClass::kCount];
+    TimingStat poll_gap;
+    TimingStat draw;
+  };
+  const Timing& timing() const { return timing_; }
+  void ResetTiming() { timing_ = Timing{}; }
+  void RecordDraw(uint32_t us) { timing_.draw.Add(us); }
+
   // Selects which custom partial-refresh LUT DisplayFaster() uploads:
   //   kPlain     — pure differential: only changed pixels are driven (fastest).
   //   kReinforce — also re-drives unchanged pixels each refresh (like the OTP
@@ -139,6 +166,8 @@ class DisplayEpdW21 {
   void DisplayBlocking() { DisplayBlocking(canvas_->data()); }
   void DisplayFast() { DisplayFast(canvas_->data()); }
   void DisplayFastRebase() { DisplayFastRebase(canvas_->data()); }
+  // A settle pass: DisplayFast() of the unchanged canvas, timed as RefreshClass::kSettle.
+  void DisplaySettle() { DisplayFast(canvas_->data(), RefreshClass::kSettle); }
   void DisplayFaster(PartialLut lut) { DisplayFaster(canvas_->data(), lut); }
 
   // Full-screen refresh (fast waveform). This FLASHES/inverts the whole panel
@@ -159,7 +188,7 @@ class DisplayEpdW21 {
   // (RAM ping-pong promotes each new frame to the reference). Some ghosting
   // still accumulates over many frames — intersperse a periodic Display() to
   // clear it. Must be called only when !IsBusy() (after the first call).
-  void DisplayFast(uint8_t* image);
+  void DisplayFast(uint8_t* image, RefreshClass cls = RefreshClass::kPartial);
 
   // Full (OTP, flashing) refresh of `image` that also re-stages it as the
   // DisplayFast() base, like DisplayFast()'s first call but NON-BLOCKING (the
@@ -288,6 +317,11 @@ class DisplayEpdW21 {
   // faster_ready_ and active_partial_lut_. Blocking (the base full refresh waits).
   bool InitFaster(const uint8_t* base, PartialLut lut);
 
+  // Timing: call right after an activation (0x20) with the time the Display*() call started.
+  void NoteActivation(RefreshClass cls, int64_t push_start_us);
+  // Timing: the panel was seen idle at now_us; closes the pending refresh's BUSY time.
+  void NoteIdle(int64_t now_us);
+
   // Acquire/release the shared SPI bus around the EPD's manual-CS sequences so
   // the IMU reader task cannot interleave its transactions mid-frame.
   void AcquireBus();
@@ -306,4 +340,10 @@ class DisplayEpdW21 {
   bool                partial_ready_     = false;  // Partial mode staged (ping-pong + base).
   bool                faster_ready_      = false;  // Custom-LUT partial staged (LUT + base).
   PartialLut          active_partial_lut_ = PartialLut::kPlain;  // Which LUT InitFaster uploaded.
+
+  Timing       timing_;
+  RefreshClass pending_class_     = RefreshClass::kOther;
+  bool         refresh_pending_   = false;  // an activation not yet seen finished
+  int64_t      activation_us_     = 0;
+  int64_t      last_busy_poll_us_ = 0;      // last IsBusy() while a refresh was pending (0: none yet)
 };

@@ -134,6 +134,8 @@ class RefreshPolicy {
     void NoteInput() { input_pending_ = true; }
     // A new Warning, or the buzzer started / stopped: push the next frame at once (BUILD_SPEC §7).
     void NoteUrgent() { input_pending_ = true; }
+    // A key press or an urgent change is waiting for its frame (the caller may draw it before the panel is idle).
+    bool input_pending() const { return input_pending_; }
 
     bool WantsFrame(int screen, uint32_t now_ms) const {
         return !have_last_ || input_pending_ || screen != last_screen_ ||
