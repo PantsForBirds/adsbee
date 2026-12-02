@@ -178,6 +178,10 @@ class UbloxMAXM10 : public GNSSReceiver {
     // GnssDiag: the latest diagnostics block; asks for the full diagnostics output (see kDiagOutputs).
     void GetDiag(GnssDiag& out) override;
 
+    // UBX-CFG-RST navBbrMask UbxDiagParser::kNavBbrAssistData, resetMode GNSS only (configuration kept), then checks the
+    // module answers (MON-VER) and re-applies the RAM output config; the diagnostics VALSET follows in UpdateVendor().
+    bool ClearAssistData() override;
+
    protected:
     // The rate the module was last found or commanded at (the GNSS baud setting until a probe says otherwise). A
     // commanded rate persists in the module's RAM/BBR, so this is where it is after an ESP32 flash or our reboot.

@@ -411,3 +411,46 @@ TEST(GnssDiag, WithoutTheFullOutputOnlyMonRfAndNavSatArrive) {
         EXPECT_FALSE(d.Has(m)) << "msg " << static_cast<int>(m);
     }
 }
+
+// t-0533: UBX-CFG-RST for "Clear assist data" (M10 SPG 5.10 3.10.2): payload navBbrMask (X2, LE), resetMode, reserved.
+TEST(UbxCfgRst, ClearAssistDataFrameBytes) {
+    uint8_t f[UbxDiagParser::kCfgRstFrameLen];
+    ASSERT_EQ(UbxDiagParser::BuildCfgRst(UbxDiagParser::kNavBbrAssistData, UbxDiagParser::kResetModeGnssOnly, f), 12);
+    const uint8_t want[12] = {0xB5, 0x62, 0x06, 0x04, 0x04, 0x00, 0x3F, 0x80, 0x02, 0x00, 0xCF, 0xE4};
+    EXPECT_EQ(0, memcmp(f, want, sizeof want));
+}
+
+TEST(UbxCfgRst, MaskClearsAssistanceDataAndKeepsCalibration) {
+    const uint16_t m = UbxDiagParser::kNavBbrAssistData;
+    for (int bit : {0, 1, 2, 3, 4, 5, 15}) EXPECT_TRUE((m >> bit) & 1) << "eph alm health klob pos clkd aop: bit " << bit;
+    for (int bit : {6, 7, 8}) EXPECT_FALSE((m >> bit) & 1) << "osc utc rtc kept: bit " << bit;
+    EXPECT_NE(m, 0xFFFF);  // not the full cold-start set
+    EXPECT_EQ(UbxDiagParser::kResetModeGnssOnly, 0x02);  // controlled software reset, GNSS only: RAM config kept
+}
+
+// The builder against a frame from the interface description family: the cold start every u-blox tool sends.
+TEST(UbxCfgRst, ColdStartFrameMatchesTheKnownBytes) {
+    uint8_t f[UbxDiagParser::kCfgRstFrameLen];
+    UbxDiagParser::BuildCfgRst(0xFFFF, 0x02, f);
+    const uint8_t want[12] = {0xB5, 0x62, 0x06, 0x04, 0x04, 0x00, 0xFF, 0xFF, 0x02, 0x00, 0x0E, 0x61};
+    EXPECT_EQ(0, memcmp(f, want, sizeof want));
+}
+
+TEST(UbxCfgRst, FrameIsParsedBackWithAValidChecksum) {
+    // A frame we build is one our own scanner accepts (checksum and length agree); class 0x06 is not a diagnostics
+    // message, so the parser rejects it as content but not as a broken frame.
+    uint8_t f[UbxDiagParser::kCfgRstFrameLen];
+    UbxDiagParser::BuildCfgRst(UbxDiagParser::kNavBbrAssistData, UbxDiagParser::kResetModeGnssOnly, f);
+    UbxDiagParser parser;
+    for (uint8_t b : f) parser.Ingest(b, 0);
+    EXPECT_EQ(parser.diag().parse_errors, 0);
+    uint8_t small[4];
+    EXPECT_EQ(UbxDiagParser::BuildFrame(0x06, 0x04, f, 4, small, sizeof small), 0);  // too small: nothing written
+}
+
+TEST(GnssDiag, AssistClearFieldsDefaultToNone) {
+    GnssDiag d;
+    EXPECT_EQ(d.assist_clear_id, 0);
+    EXPECT_EQ(d.assist_clear_result, GnssDiag::kAssistClearNone);
+    EXPECT_EQ(sizeof(GnssDiag), 892u);
+}

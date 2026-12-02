@@ -15,7 +15,7 @@
  * receiver rejects a block whose version or size differs from its own.
  */
 struct __attribute__((packed)) GnssDiag {
-    static constexpr uint8_t kVersion = 1;
+    static constexpr uint8_t kVersion = 2;  // 2: assist_clear_id / assist_clear_result (t-0533)
     static constexpr uint8_t kMaxSats = 40;  // NAV-SAT entries kept: used first, then strongest C/N0.
 
     // Bits of `present` and indices of `age_s`: which UBX messages have arrived since the module was (re)configured.
@@ -192,6 +192,13 @@ struct __attribute__((packed)) GnssDiag {
 
     uint8_t unique_id[6];  // UBX-SEC-UNIQID (0x27 0x03), polled once
 
+    // The last "clear assistance data" request (AT+GNSS_CLEAR_ASSIST=<id>, the Winglet's GNSS options; t-0533): its id
+    // (the ESP32's, 0 = from the console or none yet) and how it ended. Kept while GNSS is off, so a request always gets
+    // an answer.
+    enum AssistClearResult : uint8_t { kAssistClearNone = 0, kAssistCleared = 1, kAssistClearNoAnswer = 2 };
+    uint8_t assist_clear_id;
+    uint8_t assist_clear_result;
+
     // All zero (plain data, so one memset instead of a per-field constructor), then the header, ages and protocol ids.
     GnssDiag() {
         memset(static_cast<void*>(this), 0, sizeof(*this));
@@ -224,11 +231,14 @@ struct __attribute__((packed)) GnssDiag {
 static_assert(GnssDiag::kNumMsgs <= 16, "GnssDiag::present is 16 bits.");
 static_assert(sizeof(GnssDiag::Sat) == 12, "GnssDiag::Sat is the UBX-NAV-SAT record.");
 // Both chips must agree on this size; a change bumps GnssDiag::kVersion.
-static_assert(sizeof(GnssDiag) == 890, "GnssDiag layout changed: bump kVersion and update this size.");
+static_assert(sizeof(GnssDiag) == 892, "GnssDiag layout changed: bump kVersion and update this size.");
 
 #ifdef ON_PICO
 // RP2040: the current block (module_present = 0 without a u-blox receiver), in static storage (too big for the 2 KB
 // core stack). Defined with the GNSS receivers. Also asks the receiver to turn its full diagnostics output on (it stays
 // on until the module is reconfigured).
 GnssDiag& GetGnssDiagForCoprocessor();
+// Clears the enabled receiver's assistance data (GNSSReceiver::ClearAssistData) and records id + the result for the
+// block (assist_clear_id / assist_clear_result), also when GNSS is off. @retval True if cleared and answering.
+bool ClearGnssAssistData(uint8_t id);
 #endif

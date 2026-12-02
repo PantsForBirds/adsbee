@@ -455,6 +455,27 @@ void UbloxMAXM10::GetDiag(GnssDiag& out) {
     out.full_output = diag_output_on_ ? 1 : 0;
 }
 
+bool UbloxMAXM10::ClearAssistData() {
+    if (!active_ || suspended_ || initializing_) return false;
+    uint8_t frame[UbxDiagParser::kCfgRstFrameLen];
+    UbxDiagParser::BuildCfgRst(UbxDiagParser::kNavBbrAssistData, UbxDiagParser::kResetModeGnssOnly, frame);
+    for (uint8_t b : frame) comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(b));
+    // CFG-RST is not acknowledged (M10 SPG 5.10 3.10.2). A GNSS-only reset leaves the processor, UART and RAM
+    // configuration running; MON-VER shows the module is still there.
+    comms_manager.FlushUARTTx(SettingsManager::kGNSSUART, kUartTxFlushTimeoutMs);
+    sleep_ms(kBaudSwitchSettleMs);
+    const bool answered = PollMonVer(kProbeRounds);
+    // Drop the old solution from the block (identity kept), restore the RAM output config, and send the diagnostics
+    // VALSET again on the next UpdateVendor() (RAM only: belt and braces, the GNSS-only reset keeps the RAM layer).
+    diag_parser_.Clear(false);
+    if (answered) ResendRuntimeConfig();
+    diag_output_on_ = false;
+    diag_last_attempt_ms_ = 0;
+    CONSOLE_INFO("UbloxMAXM10::ClearAssistData", "GNSS assistance data cleared (navBbrMask 0x%04x); module %s.",
+                 UbxDiagParser::kNavBbrAssistData, answered ? "answered" : "did not answer");
+    return answered;
+}
+
 void UbloxMAXM10::UpdateVendor(uint32_t now_ms) {
     // Nominal rate (FullOutputFits): a GNSS baud setting stored before #222 is the hardware-rounded 38399 for 38400
     // (Winglet board 1); a plain `< 38400` kept the output off there without a word.

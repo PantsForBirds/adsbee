@@ -429,6 +429,10 @@ bool GNSSReceiver::GetAltitudeStdDevCm(int32_t& std_dev_cm) const {
     return true;
 }
 
+// The last clear-assistance-data request (ClearGnssAssistData), stamped on every block.
+static uint8_t assist_clear_id = 0;
+static uint8_t assist_clear_result = GnssDiag::kAssistClearNone;
+
 GnssDiag& GetGnssDiagForCoprocessor() {
     // Without an enabled receiver the block says so (module_present 0); the ESP32 shows "no GNSS diagnostics".
     static GnssDiag diag;
@@ -437,5 +441,14 @@ GnssDiag& GetGnssDiagForCoprocessor() {
     } else {
         gnss->GetDiag(diag);
     }
+    diag.assist_clear_id = assist_clear_id;
+    diag.assist_clear_result = assist_clear_result;
     return diag;
+}
+
+bool ClearGnssAssistData(uint8_t id) {
+    const bool ok = gnss != nullptr && gnss_enabled && gnss->ClearAssistData();
+    assist_clear_id = id;
+    assist_clear_result = ok ? GnssDiag::kAssistCleared : GnssDiag::kAssistClearNoAnswer;
+    return ok;
 }
