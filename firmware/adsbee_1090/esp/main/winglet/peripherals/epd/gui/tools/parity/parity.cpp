@@ -125,6 +125,10 @@ bool LoadFixture(const std::string& path, Fixture& F) {
             else if (name == "gnss.fix") f.gnss.fix = B();
             else if (name == "gnss.num_sats") f.gnss.num_sats = (int)n;
             else if (name == "gnss.hdop") f.gnss.hdop = n;
+            else if (name == "gnss_setting")
+                f.gnss_diag.setting = v.s == "off"     ? UiFrame::GnssDiagFrame::Setting::kOff
+                                      : v.s == "other" ? UiFrame::GnssDiagFrame::Setting::kOther
+                                                       : UiFrame::GnssDiagFrame::Setting::kUblox;
             else if (name == "traffic_metrics.num_mode_s_aircraft") f.traffic_metrics.num_mode_s_aircraft = (int)n;
             else if (name == "traffic_metrics.num_uat_aircraft") f.traffic_metrics.num_uat_aircraft = (int)n;
             else if (name == "traffic_metrics.valid_extended_squitter_frames") f.traffic_metrics.valid_extended_squitter_frames = n;
@@ -174,6 +178,8 @@ bool LoadFixture(const std::string& path, Fixture& F) {
                 F.fr.gnss_diag.age_s = U("age_s");
                 d.module_present = (uint8_t)U("module_present");
                 d.num_svs = (uint8_t)U("num_svs");
+                d.full_output = (uint8_t)U("full_output");
+                d.link_baudrate = (uint32_t)U("link_baudrate");
             } else if (o.IsNull()) {
                 // never received: present bit stays off
             } else if (m == "pvt") {

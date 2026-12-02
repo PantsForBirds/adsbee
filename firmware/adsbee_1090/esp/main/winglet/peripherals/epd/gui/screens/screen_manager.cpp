@@ -142,6 +142,10 @@ void ScreenManager::BuildFrame(const UiSources& src) {
     f.gnss_diag.valid = src.gnss_diag != nullptr;
     f.gnss_diag.age_s = src.gnss_diag != nullptr ? src.gnss_diag_age_s : kNull;
     if (src.gnss_diag != nullptr) f.gnss_diag.d = *src.gnss_diag;
+    f.gnss_diag.setting = !settings_manager.settings.gnss_enabled ? UiFrame::GnssDiagFrame::Setting::kOff
+                          : settings_manager.settings.gnss_receiver_type != SettingsManager::kGNSSReceiverUBXMIA
+                              ? UiFrame::GnssDiagFrame::Setting::kOther
+                              : UiFrame::GnssDiagFrame::Setting::kUblox;
     // traffic (message ages on the dictionary's clock, which is not src.now_ms)
     const uint32_t rx_now_ms = get_time_since_boot_ms();
     int n = 0;

@@ -77,6 +77,8 @@ struct UiFrame {
         bool valid = false;
         double age_s = kNull;
         GnssDiag d;
+        // The GNSS settings (AT+GNSS), so the page can say why there is no block (t-0533; the simulator's gnssSetting).
+        enum class Setting : uint8_t { kUblox, kOff, kOther } setting = Setting::kUblox;
     } gnss_diag;
 
     int num_traffic = 0;

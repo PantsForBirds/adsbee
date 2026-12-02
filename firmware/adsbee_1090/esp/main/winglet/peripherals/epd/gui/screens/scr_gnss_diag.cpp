@@ -102,7 +102,8 @@ struct Facts {
     const Sat* tracked[GnssDiag::kMaxSats];
 };
 
-void FactsOf(const GnssDiag& g, Facts& f) {
+// gs = fr.gnss (the status path, NMEA): the Fix row falls back to it without NAV-PVT and NAV-STATUS (t-0533).
+void FactsOf(const GnssDiag& g, const UiFrame::Gnss& gs, Facts& f) {
     const bool p = Has(g, GnssDiag::kMsgNavPvt), d = Has(g, GnssDiag::kMsgNavDop), s = Has(g, GnssDiag::kMsgNavStatus),
                rf = Has(g, GnssDiag::kMsgMonRf), clk = Has(g, GnssDiag::kMsgNavClock), ver = Has(g, GnssDiag::kMsgMonVer);
     const int n = std::min<int>(g.num_sats, GnssDiag::kMaxSats);
@@ -121,6 +122,7 @@ void FactsOf(const GnssDiag& g, Facts& f) {
     f.fix_type = p ? g.pvt.fix_type : s ? g.status.gps_fix : -1;
     f.fix_ok = p ? (g.pvt.flags & 1) : s ? (g.status.flags & 1) : false;
     if (f.fix_type >= 0) f.fix_short.Set(f.fix_type == 0 ? "None" : f.fix_type < 6 ? kFixWord[f.fix_type] : "?");
+    else f.fix_short.Set(gs.fix ? "Fix" : "None");
     f.num_used = p ? g.pvt.num_sv : used;
     f.num_listed = g.num_svs;
     if (p && f.fix_type >= 2) FmtLen(f.h_acc, g.pvt.h_acc_mm);
@@ -197,10 +199,52 @@ void Row(Canvas& c, int x0, int x1, int y, const char* label, const char* value)
     Text(c, x1, y, s, Role::kXs, kBlack, Align::kRight);
 }
 
-void NoData(Canvas& c, int y, bool block) {
+// No block to show: why, in one line (t-0533; the simulator's noDataReason).
+const char* NoDataReason(const UiFrame::GnssDiagFrame& gd) {
+    using S = UiFrame::GnssDiagFrame::Setting;
+    return gd.setting == S::kOff     ? "GNSS off in settings"
+           : gd.setting == S::kOther ? "Receiver type is not u-blox"
+           : !gd.valid               ? "Waiting for the receiver"
+                                     : "Receiver not answering";
+}
+
+void NoData(Canvas& c, int y, const UiFrame::GnssDiagFrame& gd) {
     const int cx = (kMainX0 + kMainX1) >> 1;
     Text(c, cx, y + 40, "No receiver diagnostics", Role::kS, kBlack, Align::kCenter);
-    Text(c, cx, y + 56, block ? "No u-blox receiver found" : "Waiting for the receiver", Role::kS, kBlack, Align::kCenter);
+    Text(c, cx, y + 56, NoDataReason(gd), Role::kS, kBlack, Align::kCenter);
+}
+
+// With a block: why values are missing (the simulator's gnssFootForms), the first wording that fits, "" = none. Stale
+// first, then the full output off (the RP2040 turns NAV-PVT/DOP/STATUS/CLOCK/... on only at >= 38400 baud), then no fix.
+void FootReason(char* foot, size_t foot_len, const UiFrame::GnssDiagFrame& gd, const Facts& f) {
+    const GnssDiag& g = gd.d;
+    char a[3][48];
+    int n = 0;
+    if (gd.age_s >= kGnssStaleS) {
+        char t[16];
+        snprintf(a[n++], sizeof a[0], "No update for %s", FmtAge(t, sizeof t, gd.age_s));
+    } else if (!g.full_output) {
+        const uint32_t b = GnssDiag::NominalBaud(g.link_baudrate);
+        if (b && b < GnssDiag::kFullOutputMinBaud) {
+            snprintf(a[n++], sizeof a[0], "Diagnostics off: receiver at %lu baud", (unsigned long)b);
+            snprintf(a[n++], sizeof a[0], "Diagnostics off: %lu baud", (unsigned long)b);
+            snprintf(a[n++], sizeof a[0], "Off: %lu baud", (unsigned long)b);
+        } else {
+            snprintf(a[n++], sizeof a[0], "Diagnostics output not on yet");
+            snprintf(a[n++], sizeof a[0], "Diagnostics not on yet");
+            snprintf(a[n++], sizeof a[0], "Not on yet");
+        }
+    } else if (f.fix_type <= 0) {
+        snprintf(a[n++], sizeof a[0], "No fix: accuracy not available");
+        snprintf(a[n++], sizeof a[0], "No fix: no accuracy");
+        snprintf(a[n++], sizeof a[0], "No fix");
+    }
+    if (!n) {
+        if (foot_len) foot[0] = 0;
+        return;
+    }
+    const char* cands[3] = {a[0], a[1], a[2]};
+    FitFirst(foot, foot_len, cands, n, Role::kS, kMainX1 - kMainX0);
 }
 
 // Per-satellite C/N0 bars: tracked satellites by constellation; used = solid, tracked = hatched. 0..50 dBHz.
@@ -269,7 +313,7 @@ void Rows(Canvas& c, int y, int dy, const char* const* k, const char* const* v, 
 // A: every number on one dense page
 void DrawA(Canvas& c, int y, const Facts& f) {
     char fix[48] = "", ant[96] = "", sats[24], hv[96] = "";
-    if (!f.fix_short.null) snprintf(fix, sizeof fix, "%s%s", f.fix_short.s, f.fix_type ? (f.fix_ok ? " ok" : " ?") : "");
+    if (!f.fix_short.null) snprintf(fix, sizeof fix, "%s%s", f.fix_short.s, f.fix_type > 0 ? (f.fix_ok ? " ok" : " ?") : "");
     if (!f.ant.null) snprintf(ant, sizeof ant, "%s %s", f.ant.s, f.ant_pow.s);
     snprintf(sats, sizeof sats, "%d/%d/%d", f.num_used, f.num_tracked, f.num_listed);
     if (!f.h_dop.null) snprintf(hv, sizeof hv, "%s/%s", f.h_dop.s, f.v_dop.null ? "null" : f.v_dop.s);  // JS template of null
@@ -324,17 +368,14 @@ bool GnssDiagHasData(const UiFrame& fr) { return fr.gnss_diag.valid && fr.gnss_d
 void DrawGnssDiag(Canvas& c, int y, const UiFrame& fr, bool detail, char* foot, size_t foot_len) {
     if (foot_len) foot[0] = 0;
     if (!GnssDiagHasData(fr)) {
-        NoData(c, y, fr.gnss_diag.valid);
+        NoData(c, y, fr.gnss_diag);
         return;
     }
     Facts f;  // ~1 KB on the stack (no static internal RAM: every ADSBee 1090 board links this)
-    FactsOf(fr.gnss_diag.d, f);
+    FactsOf(fr.gnss_diag.d, fr.gnss, f);
     if (detail) DrawA(c, y, f);
     else DrawC(c, y, f);
-    if (fr.gnss_diag.age_s >= kGnssStaleS) {
-        char a[16];
-        snprintf(foot, foot_len, "No update for %s", FmtAge(a, sizeof a, fr.gnss_diag.age_s));
-    }
+    FootReason(foot, foot_len, fr.gnss_diag, f);
 }
 
 }  // namespace winglet_ui
