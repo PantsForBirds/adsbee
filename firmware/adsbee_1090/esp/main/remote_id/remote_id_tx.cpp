@@ -77,7 +77,10 @@ void RemoteIDTransmitter::PopulateLocation(bool position_valid) {
     // The Open Drone ID encoder takes degrees and rounds them back to these 1e-7 degree integers.
     loc.Latitude = AWBToDegE7(pos.latitude_awb) / 1e7;
     loc.Longitude = AWBToDegE7(pos.longitude_awb) / 1e7;
-    loc.AltitudeGeo = static_cast<float>(pos.gnss_altitude_ft) * kMetersPerFoot;
+    float geodetic_altitude_m;
+    loc.AltitudeGeo = GeodeticAltitudeM(pos, object_dictionary.composite_device_status.rp2040.gnss, geodetic_altitude_m)
+                          ? geodetic_altitude_m
+                          : INV_ALT;
     loc.AltitudeBaro = static_cast<float>(pos.baro_altitude_ft) * kMetersPerFoot;
     loc.SpeedHorizontal = static_cast<float>(pos.speed_kts) * kMetersPerSecondPerKnot;
     loc.SpeedVertical = 0.0f;  // RxPosition carries no vertical rate.
@@ -109,7 +112,11 @@ void RemoteIDTransmitter::PopulateSystem(bool position_valid) {
     if (position_valid) {
         system.OperatorLatitude = AWBToDegE7(pos.latitude_awb) / 1e7;
         system.OperatorLongitude = AWBToDegE7(pos.longitude_awb) / 1e7;
-        system.OperatorAltitudeGeo = static_cast<float>(pos.gnss_altitude_ft) * kMetersPerFoot;
+        float geodetic_altitude_m;
+        system.OperatorAltitudeGeo =
+            GeodeticAltitudeM(pos, object_dictionary.composite_device_status.rp2040.gnss, geodetic_altitude_m)
+                ? geodetic_altitude_m
+                : INV_ALT;
     } else {
         system.OperatorLatitude = 0.0;
         system.OperatorLongitude = 0.0;

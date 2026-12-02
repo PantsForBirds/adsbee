@@ -209,6 +209,13 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
                     buf_len, offset, sizeof(CompositeDeviceStatus));
                 return false;
             }
+            // Same size but another GNSSFix layout: an RP2040 image newer than this one, which reflashes us next.
+            uint8_t gnss_layout = reinterpret_cast<const CompositeDeviceStatus*>(buf)->rp2040.gnss.layout_version;
+            if (gnss_layout != GNSSFix::kLayoutVersion) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "CompositeDeviceStatus has GNSSFix layout %d, expected %d.",
+                              gnss_layout, GNSSFix::kLayoutVersion);
+                return false;
+            }
             memcpy(&composite_device_status, buf, sizeof(CompositeDeviceStatus));
             // The RP2040 sends its latest sync pulse's count with its status (0: none yet).
             esp32_mlat_sync.HandleSyncPulse(composite_device_status.rp2040.sync_pulse.mlat_48mhz_counts);

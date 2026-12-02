@@ -79,10 +79,6 @@ class ASTERIXReporter {
         uint32_t TimeOfDay(uint32_t local_ms) const;
     };
 
-    static uint32_t UTCMsOfDay(uint8_t hour, uint8_t minute, uint8_t second, uint16_t millisecond) {
-        return ((hour * 60u + minute) * 60u + second) * 1000u + millisecond;
-    }
-
     /**
      * Contents of one CAT021 record. Only the items whose has_ flag is set are written; I021/010, I021/040, I021/080
      * and I021/090 are always written.

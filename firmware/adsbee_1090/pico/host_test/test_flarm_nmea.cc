@@ -66,6 +66,13 @@ FLARMNMEAReporter::Target Jet() {
     return t;
 }
 
+GNSSFix GeoidFix(int32_t geoid_separation_cm) {
+    GNSSFix fix;
+    fix.geoid_separation_valid = true;
+    fix.geoid_separation_cm = geoid_separation_cm;
+    return fix;
+}
+
 }  // namespace
 
 TEST(FLARMNMEA, PFLAUHeartbeatWithoutAlarm) {
@@ -180,7 +187,7 @@ TEST(FLARMNMEA, GNSSOwnshipWithGeoidSeparationGetsPFLAA) {
     char buf[100];
     EXPECT_EQ(FLARMNMEAReporter::WritePFLAA(buf, sizeof(buf), own, t), 0);
     // With it: ownship HAE 893 ft, the target 3000 ft above = 914 m.
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, true, -3250));
+    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, GeoidFix(-3250)));
     ASSERT_TRUE(FLARMNMEAReporter::Relative(own, t, r));
     EXPECT_EQ(r.vertical_m, 914);
     EXPECT_GT(FLARMNMEAReporter::WritePFLAA(buf, sizeof(buf), own, t), 0);
@@ -329,7 +336,7 @@ TEST(FLARMNMEA, OwnshipFromRxPosition) {
     EXPECT_FALSE(own.baro_altitude_valid);
     EXPECT_TRUE(own.airborne);
     // GNSS with a geoid separation: HAE = MSL + separation, as GDL90's ID 11 (-32.5 m = -106.6 ft).
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, true, -3250));
+    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, GeoidFix(-3250)));
     EXPECT_TRUE(own.msl_altitude_valid);
     EXPECT_EQ(own.msl_altitude_ft, 1000);
     EXPECT_TRUE(own.geometric_altitude_valid);
@@ -338,13 +345,13 @@ TEST(FLARMNMEA, OwnshipFromRxPosition) {
     EXPECT_EQ(own.geoid_separation_cm, -3250);
     EXPECT_FALSE(own.baro_altitude_valid);
     // A bad separation (beyond 1 km) gives none.
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, true, 200000));
+    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, GeoidFix(200000)));
     EXPECT_FALSE(own.geometric_altitude_valid);
     EXPECT_FALSE(own.geoid_separation_valid);
     // Tracked aircraft: RxPosition's altitudes have no validity flags, so none until the aircraft's own are set.
     rx.source = SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO;
     rx.speed_kts = 10;
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, true, -3250));  // Separation ignored.
+    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, GeoidFix(-3250)));  // Separation ignored.
     EXPECT_FALSE(own.geoid_separation_valid);
     EXPECT_FALSE(own.msl_altitude_valid);
     EXPECT_FALSE(own.geometric_altitude_valid);
