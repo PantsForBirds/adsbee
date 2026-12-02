@@ -16,6 +16,8 @@ fail=0
 run() { name=$1; shift; printf '%-16s ' "$name"; if "$@" > "$W/$name.log" 2>&1; then tail -1 "$W/$name.log"; else echo "FAIL (see $W/$name.log)"; fail=1; fi; }
 $CXX -I$G $G/tools/test_ui_input.cpp -o $W/test_ui_input
 run ui_input $W/test_ui_input
+$CXX -I$E/epaper_display $G/tools/test_epd_plan.cpp -o $W/test_epd_plan
+run epd_plan $W/test_epd_plan
 $CXX -I$G $G/tools/test_ui_history.cpp $G/ui_model.cpp -o $W/test_ui_history
 run ui_history $W/test_ui_history
 $CXX $INC $G/tools/test_ui_scope.cpp $UI -o $W/test_ui_scope

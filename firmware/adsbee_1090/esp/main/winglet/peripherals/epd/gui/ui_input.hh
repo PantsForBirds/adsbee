@@ -89,12 +89,14 @@ class ButtonDebouncer {
     uint32_t down_ms_[kNumKeys] = {};
 };
 
-enum class RefreshKind { kNone, kPartial, kFull };
+// kSettle: a settle pass for the last pushed frame (no new content; DisplayEpdW21::DisplaySettle()).
+enum class RefreshKind { kNone, kPartial, kFull, kSettle };
 
 // Decides how to push a newly drawn frame to the e-paper panel:
-//   - kFull on the first frame and on a screen change;
-//   - kPartial right away for the first frame after a key press (NoteInput()) or a new Warning /
-//     buzzer change (NoteUrgent(), t-0473): such redraws bypass the rate cap and the dirty check;
+//   - kFull on the first frame (and on a screen change only with set_full_on_screen_change(true), the
+//     t-0465..t-0532 behaviour; by default a screen change is a partial, as in the original loop, t-0543);
+//   - kPartial right away for the first frame after a key press (NoteInput()), a screen change or a new
+//     Warning / buzzer change (NoteUrgent(), t-0473): such redraws bypass the rate cap and the dirty check;
 //   - for data-driven redraws: kNone when the last pushed change was less than
 //     kMinRefreshIntervalMs ago (new content at most ~1 Hz); kFull once kPartialsPerFull partials
 //     have accumulated (clears ghosting; input-driven partials count too), but never while a
@@ -104,24 +106,25 @@ enum class RefreshKind { kNone, kPartial, kFull };
 // WantsFrame() tells the caller whether drawing a frame now is worthwhile, so the
 // screen is drawn (and hashed) at about the refresh cap rather than every loop.
 //
-// Settle passes (t-0528): a partial refresh leaves ghosting that shrinks with every further partial
-// refresh of the same image. After every pushed frame (partial or full) the same framebuffer is
-// re-pushed as a partial kSettlePasses more times, back to back (as fast as the panel allows): the
-// caller asks TakeSettlePass() whenever the panel is idle and it is not drawing a frame, and pushes
-// the unchanged canvas (no redraw) on true. A new pushed frame restarts the count; once it runs out
-// a static screen goes quiet. A screen whose content keeps changing (>= every ~2 s) therefore keeps
-// the panel refreshing continuously: new content at the ~1 Hz cap, settle passes in between.
-// Settle passes do not count toward kPartialsPerFull (they add no new content, so no ghost-clearing
-// full refresh is owed for them, and the full-refresh cadence stays one per kPartialsPerFull content
-// changes), and an owed full refresh waits until settling ends unless new content arrives first.
+// Settle passes (t-0528, reworked t-0543): after a pushed partial, kSettlePasses more refreshes run
+// back to back (as fast as the panel allows): the caller asks TakeSettlePass() whenever the panel is
+// idle and it is not drawing a frame, and on true calls DisplaySettle(), which re-drives the pixels
+// the last partial changed (old RAM = the frame before it). A partial whose old RAM is right already
+// gives those pixels the full transition waveform, so one pass is enough to deepen them; the t-0528
+// passes re-pushed the same image as old and new, which drives only the weak "unchanged" waveforms.
+// No settle passes follow a full refresh (it ends at full contrast) unless set_settle_after_full(true)
+// (t-0528 behaviour, for the A/B hook). A new pushed frame restarts the count; once it runs out a
+// static screen goes quiet. Settle passes do not count toward kPartialsPerFull, and an owed full
+// refresh waits until settling ends unless new content arrives first.
 class RefreshPolicy {
    public:
     static constexpr uint32_t kMinRefreshIntervalMs = 1000;  // new content at most ~1 Hz (keys exempt)
     static constexpr int kPartialsPerFull = 25;               // full refresh every N content partials
-    // Re-pushes of an unchanged frame after each pushed frame. Ghosting shrinks asymptotically, most
-    // on the first re-push; 6 back-to-back partials (~2-3 s) catch the visible part and then stop, so
-    // a static screen does not refresh forever.
-    static constexpr int kSettlePasses = 6;
+    // Settle passes after each pushed partial: each re-drives that partial's changed pixels once more.
+    // t-0528 had 6 passes of the unchanged image (weak "hold" drive, visible as six refreshes).
+    static constexpr int kSettlePasses = 1;
+    // Screen changes as partials (the original loop; with the old image right they reach full contrast).
+    static constexpr bool kFullOnScreenChange = false;
 
     // FNV-1a over the framebuffer: the dirty check without a second frame copy.
     static uint32_t HashFrame(const uint8_t* data, size_t len) {
@@ -134,6 +137,8 @@ class RefreshPolicy {
     void NoteInput() { input_pending_ = true; }
     // A new Warning, or the buzzer started / stopped: push the next frame at once (BUILD_SPEC §7).
     void NoteUrgent() { input_pending_ = true; }
+    // A key press or an urgent change is waiting for its frame (the caller may draw it before the panel is idle).
+    bool input_pending() const { return input_pending_; }
 
     bool WantsFrame(int screen, uint32_t now_ms) const {
         return !have_last_ || input_pending_ || screen != last_screen_ ||
@@ -148,22 +153,30 @@ class RefreshPolicy {
         return true;
     }
     int settle_passes_left() const { return settle_left_; }
+    // EXPERIMENTAL (t-0531 tuning hook): settle passes per pushed frame, 0..12; default kSettlePasses.
+    void set_settle_passes(int n) { settle_passes_ = n < 0 ? 0 : (n > 12 ? 12 : n); }
+    int settle_passes() const { return settle_passes_; }
+    // A/B hook (t-0543): the t-0465..t-0532 behaviour is full on screen change + settle passes after a full.
+    void set_full_on_screen_change(bool on) { full_on_screen_change_ = on; }
+    void set_settle_after_full(bool on) { settle_after_full_ = on; }
+    // Content partials per ghost-clearing full (<= 0: never; the original loop had none).
+    void set_partials_per_full(int n) { partials_per_full_ = n; }
 
     RefreshKind Decide(uint32_t frame_hash, int screen, uint32_t now_ms, bool warning_up = false) {
         last_draw_ms_ = now_ms;
         canvas_is_last_ = have_last_ && frame_hash == last_hash_;
         RefreshKind kind;
-        if (!have_last_ || screen != last_screen_) {
+        if (!have_last_ || (screen != last_screen_ && full_on_screen_change_)) {
             kind = RefreshKind::kFull;
-        } else if (input_pending_) {
+        } else if (input_pending_ || screen != last_screen_) {
             kind = RefreshKind::kPartial;
         } else if (now_ms - last_refresh_ms_ < kMinRefreshIntervalMs) {
-            return TakeSettlePass() ? RefreshKind::kPartial : RefreshKind::kNone;
-        } else if (partials_since_full_ >= kPartialsPerFull && !warning_up &&
+            return TakeSettlePass() ? RefreshKind::kSettle : RefreshKind::kNone;
+        } else if (partials_per_full_ > 0 && partials_since_full_ >= partials_per_full_ && !warning_up &&
                    (frame_hash != last_hash_ || settle_left_ <= 0)) {
             kind = RefreshKind::kFull;  // owed full: with new content, or once settling has ended
         } else if (frame_hash == last_hash_) {
-            return TakeSettlePass() ? RefreshKind::kPartial : RefreshKind::kNone;
+            return TakeSettlePass() ? RefreshKind::kSettle : RefreshKind::kNone;
         } else {
             kind = RefreshKind::kPartial;
         }
@@ -171,7 +184,7 @@ class RefreshPolicy {
         partials_since_full_ = (kind == RefreshKind::kFull) ? 0 : partials_since_full_ + 1;
         have_last_ = true;
         canvas_is_last_ = true;
-        settle_left_ = kSettlePasses;
+        settle_left_ = (kind == RefreshKind::kFull && !settle_after_full_) ? 0 : settle_passes_;
         last_hash_ = frame_hash;
         last_screen_ = screen;
         last_refresh_ms_ = now_ms;
@@ -188,6 +201,10 @@ class RefreshPolicy {
     uint32_t last_draw_ms_ = 0;
     int partials_since_full_ = 0;
     int settle_left_ = 0;
+    int settle_passes_ = kSettlePasses;
+    bool full_on_screen_change_ = kFullOnScreenChange;
+    bool settle_after_full_ = false;
+    int partials_per_full_ = kPartialsPerFull;
 };
 
 }  // namespace winglet_ui

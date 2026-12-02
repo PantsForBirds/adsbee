@@ -86,6 +86,10 @@ class WingletApp {
     // e-paper recovery (t-0532): BUSY high since (0 = not busy), last Recover() (0 = never).
     uint32_t epd_busy_since_ms_ = 0;
     uint32_t epd_recover_ms_ = 0;
+    // A key/Warning frame drawn while the EPD was busy, pushed when it is idle (kNone: none; see Update()).
+    winglet_ui::RefreshKind epd_ahead_ = winglet_ui::RefreshKind::kNone;
+    // The e-paper A/B style last seen (AT+WINGLET_TEST=EPD,STYLE; t-0543).
+    epd::Style epd_style_ = epd::Style::kFix;
 
     // GNSS diagnostics from the RP2040 (kAddrGnssDiag), asked for once a second by UpdateGnssDiag().
     void UpdateGnssDiag(int64_t now_us);

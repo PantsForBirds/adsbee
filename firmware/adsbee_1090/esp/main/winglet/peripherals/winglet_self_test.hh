@@ -54,6 +54,7 @@ class WingletSelfTest {
     void Siren(uint32_t duration_ms);
     void Light(uint32_t level_pct, uint32_t duration_s);
     void Buttons(uint32_t duration_s);
+    void Epd(char* args[], int num_args);
 
     const Peripherals p_;
 
