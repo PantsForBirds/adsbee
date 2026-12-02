@@ -278,7 +278,7 @@ class ADSBeeAT:
         HEADER_SIZE_BYTES = 5*4
         APP_OFFSET_BYTES = 4 * 1024
         FLASH_PAGE_SIZE_BYTES = 256
-        WRITE_CHUNK_BYTES = 3840*4 # Needs to be multiple of sector size 256 Bytes.
+        WRITE_CHUNK_BYTES = 4096 # Firmware maximum for AT+OTA=WRITE (one flash sector); larger writes are refused.
 
         self.silence_console()
         partition = self.ota_get_flash_partition()

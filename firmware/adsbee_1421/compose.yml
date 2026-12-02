@@ -22,4 +22,6 @@ services:
       # The programmer bakes in ../ti/build/Release/adsbee_1421.hex, so it needs the
       # whole product directory, not just programmer/.
       - .:/firmware/adsbee_1421
+      # common/cmake/fw_version.cmake names the version-stamped adsbee_1421_programmer-fw<version>.uf2.
+      - ../common:/firmware/common:ro
     command: tail -f /dev/null

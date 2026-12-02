@@ -670,7 +670,8 @@ bool ADSBeeServer::ReportGDL90() {
     return true;
 }
 
-// UTC for GPRMC / GPGGA: GNSS time of day, else the ESP32 clock once NTP has set it. The date comes from the clock.
+// UTC for GPRMC / GPGGA: GNSS time of day, else the ESP32 clock once NTP has set it. The date comes from the clock,
+// else from the last GNSS PPS edge.
 static FLARMNMEAReporter::UTCTime FLARMNMEAUTCTime(const ObjectDictionary::RP2040DeviceStatus& rp2040_status) {
     FLARMNMEAReporter::UTCTime utc;
     struct timeval tv;
@@ -696,6 +697,16 @@ static FLARMNMEAReporter::UTCTime FLARMNMEAUTCTime(const ObjectDictionary::RP204
         utc.hour = static_cast<uint8_t>(tm_utc.tm_hour);
         utc.minute = static_cast<uint8_t>(tm_utc.tm_min);
         utc.second = static_cast<uint8_t>(tm_utc.tm_sec);
+    }
+    if (!utc.date_valid) {
+        // The SPI task writes pps_time: use a copy whose seq didn't change meanwhile (0 = no edge yet).
+        const volatile uint8_t& seq = rp2040_status.pps_time.seq;
+        const uint8_t seq_before = seq;
+        ObjectDictionary::PPSTime pps_time;
+        memcpy(&pps_time, &rp2040_status.pps_time, sizeof(pps_time));
+        if (seq_before != 0 && pps_time.seq == seq_before && seq == seq_before) {
+            FLARMNMEAReporter::SetDateFromUnixSeconds(utc, pps_time.utc_seconds);
+        }
     }
     return utc;
 }
@@ -764,7 +775,10 @@ void ADSBeeServer::ReportFLARMNMEA(const SettingsManager::RxPosition& rx_positio
         const FLARMNMEAReporter::UTCTime utc = FLARMNMEAUTCTime(rp2040_status);
         send(FLARMNMEAReporter::WriteGPRMC(sentence, sizeof(sentence), own, utc));
         send(FLARMNMEAReporter::WritePGRMZ(sentence, sizeof(sentence), own));
-        send(FLARMNMEAReporter::WriteGPGGA(sentence, sizeof(sentence), own, utc));
+        // GPGSA follows GPGGA, as from a FLARM.
+        if (send(FLARMNMEAReporter::WriteGPGGA(sentence, sizeof(sentence), own, utc)) && utc.time_valid) {
+            send(FLARMNMEAReporter::WriteGPGSA(sentence, sizeof(sentence), own));
+        }
     }
     // The heartbeat goes before traffic so a full queue never drops it.
     const uint8_t gps = !have_ownship ? 0 : (own.airborne ? 2 : 1);
