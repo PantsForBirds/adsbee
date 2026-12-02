@@ -157,6 +157,15 @@ class CommsManager {
     inline uint16_t GetNumWiFiClients() { return num_wifi_clients_; }
 
     /**
+     * Returns whether the socket of a feed is connected. Safe to read from another task: a plain bool, at worst one loop
+     * stale.
+     * @param[in] feed_index Feed index, 0 .. SettingsManager::Settings::kMaxNumFeeds - 1.
+     */
+    inline bool FeedIsConnected(uint16_t feed_index) const {
+        return feed_index < SettingsManager::Settings::kMaxNumFeeds && feed_sock_is_connected_[feed_index];
+    }
+
+    /**
      * Returns whether the ESP32 is connected to an external network via either Ethernet or WiFi, with an IPv4 address
      * or a global (or unique local) IPv6 address.
      */

@@ -491,9 +491,9 @@ class SettingsManager {
 
 #ifdef ON_PICO
             DeviceInfo device_info;
-            if (GetDeviceInfo(device_info)) {
-                // If able to load device info from EEPROM, use the last 16 characters in the part code as part of the
-                // WiFi SSID.
+            if (GetDeviceInfo(device_info) && device_info.PartCodeIsValid()) {
+                // If able to load a valid part code from EEPROM, use the last 16 characters in the part code as part
+                // of the WiFi SSID.
                 device_info.GetDefaultSSID(core_network_settings.wifi_ap_ssid);
                 // Reuse the WiFi SSID as the hostname.
                 strncpy(core_network_settings.hostname, core_network_settings.wifi_ap_ssid, 32);
@@ -593,6 +593,22 @@ class SettingsManager {
             }
         }
 
+        /**
+         * Checks that the part code looks like NNNNNNNNNR-YYYYMMDD-VVXXXX. A blank (erased, 0xFF) or partly
+         * written part code must not be used to build names.
+         */
+        bool PartCodeIsValid() const {
+            for (uint16_t i = 0; i < kPartCodeLen; i++) {
+                const char c = part_code[i];
+                const bool ok = (i == 10 || i == 19) ? c == '-'
+                                : (i == kPartCodePartNumberLen) ? (c >= 'A' && c <= 'Z')
+                                : (i >= 20) ? ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z'))
+                                            : (c >= '0' && c <= '9');
+                if (!ok) return false;
+            }
+            return true;
+        }
+
         static constexpr uint16_t kDefaultSSIDLenChars = 24;  // ADSBee1090-YYYMMDDVVXXXX
         /**
          * Writes a default value for a network SSID to a buffer. The buffer must be at least kDefaultSSIDLenChars+1 so
@@ -629,6 +645,46 @@ class SettingsManager {
             for (uint16_t i = 0; i < 6; i++) {
                 buf[2 + i] = (uid_value >> (8 * (5 - i))) & 0xFF;
             }
+        }
+
+        static constexpr uint64_t kSerialNumberInvalid = UINT64_MAX;
+        /**
+         * Device serial number: the integer YYYMMDDVVXXXX from the part code, the same value as the last 6 Bytes of the
+         * default feed receiver ID (GetDefaultFeedReceiverID()).
+         * @retval Serial number, or kSerialNumberInvalid if the part code is not valid (unprovisioned board).
+         */
+        uint64_t GetSerialNumber() {
+            if (!PartCodeIsValid()) return kSerialNumberInvalid;
+            uint8_t uid[8];
+            GetDefaultFeedReceiverID(uid);
+            uint64_t serial = 0;
+            for (uint16_t i = 2; i < 8; i++) serial = (serial << 8) | uid[i];
+            return serial;
+        }
+
+        /**
+         * Product name for a part number, at most 16 characters (the ForeFlight ID message's long device name).
+         * @param[in] part_number Part number from GetPartNumber().
+         * @retval Product name, or "ADSBee" for an unknown part number.
+         */
+        static const char* ProductName(uint32_t part_number) {
+            switch (part_number) {
+                case kPNADSBee1090:
+                    return "ADSBee 1090";
+                case kPNADSBee1090U:
+                    return "ADSBee 1090U";
+                case kPNADSBee1090UIndoorPoEFeeder:
+                    return "ADSBee 1090U PoE";
+                case kPNADSBeem1090:
+                    return "ADSBee m1090";
+                case kPNADSBeem1090EvalBoard:
+                    return "ADSBee m1090 EVB";
+                case kPNGS3MPoE:
+                    return "GS3M PoE";
+                case kPNADSBeeWinglet:
+                    return "ADSBee Winglet";
+            }
+            return "ADSBee";
         }
 
         /**
