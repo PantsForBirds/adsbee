@@ -157,6 +157,12 @@ NMEAParser::SentenceType NMEAParser::IngestByte(char c) {
         return kSentenceNone;  // Junk before a '$'; ignore.
     }
 
+    if (c != '\r' && c != '\n' && (c < 0x20 || c > 0x7E)) {
+        // NMEA sentences are printable ASCII: this '$' was inside a binary (UBX) frame. Drop it.
+        in_sentence_ = false;
+        return kSentenceNone;
+    }
+
     if (c == '\r' || c == '\n') {
         // End of sentence. Validate checksum (if one was provided) then parse.
         bool complete = in_sentence_ && line_len_ > 0;

@@ -251,3 +251,27 @@ TEST(NMEAParser, RMCUnixSecondsNeedsFixDateAndWholeSecond) {
     EXPECT_FALSE(parser.GetRMCUnixSeconds(unix_seconds));
     EXPECT_TRUE(parser.RMCIsLeapSecond());
 }
+
+TEST(NMEAParser, IgnoresBinaryFrameBetweenSentences) {
+    // A UBX frame (as interleaved by a u-blox receiver) whose payload happens to contain '$', '*', two hex-looking
+    // characters and a CR: it must not be counted as an NMEA sentence with a bad checksum, and the sentence after
+    // it must still parse.
+    NMEAParser parser;
+    const uint8_t ubx[] = {0xB5, 0x62, 0x01, 0x35, 0x0C, 0x00, '$', 'G', 0x9C, 0xFF, '*', '4', '1', '\r', 0x00,
+                           0x01, 0x02, 0x03, 0x5A, 0xA5};
+    for (uint8_t b : ubx) {
+        auto r = parser.IngestByte(static_cast<char>(b));
+        EXPECT_NE(r, NMEAParser::kSentenceChecksumFail);
+        EXPECT_NE(r, NMEAParser::kSentenceMalformed);
+    }
+    auto type = FeedSentence(
+        parser, "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A\r\n");
+    EXPECT_EQ(type, NMEAParser::kSentenceRMC);
+}
+
+TEST(NMEAParser, StillReportsRealChecksumFailure) {
+    NMEAParser parser;
+    auto type = FeedSentence(
+        parser, "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6B\r\n");
+    EXPECT_EQ(type, NMEAParser::kSentenceChecksumFail);
+}

@@ -272,8 +272,9 @@ void GNSSReceiver::ResumeAfterUartHandover() {
     ClaimUart();
     EnableRxInterrupt();
     // The module kept running throughout, so no re-power/boot delay is needed. Re-assert only the
-    // runtime message-output config (cheap, non-destructive) so NMEA output resumes.
-    ResendRuntimeConfig();
+    // runtime message-output config (cheap, non-destructive) so NMEA output resumes. An unhealthy module would only
+    // time out on every command; the unhealthy-retry path configures it once it answers.
+    if (healthy_) ResendRuntimeConfig();
     suspended_ = false;
 }
 
