@@ -1,48 +1,43 @@
-// ESP32-S3 + PSRAM + CONFIG_SPI_FLASH_ROM_IMPL (t-0532): after a flash write/erase, invalidate only the
-// cache pages that map the written flash range, as ESP-IDF's own driver does (spi_flash/flash_mmap.c
-// spi_flash_check_and_flush_cache), instead of the ROM's memspi_host_flush_cache. Linked with
-// -Wl,--wrap=memspi_host_flush_cache: IDF's host driver table (memspi_host_driver.h) refers to it by symbol.
+// ESP32-S3 with PSRAM and CONFIG_SPI_FLASH_ROM_IMPL: after a flash write or erase, invalidate the cache only where the
+// written flash pages are really mapped (t-0532, t-0542).
 //
-// Why (worker-1, S3 ROM disassembly; t-0532 bisect on board 1): the ROM's spi_flash_check_and_flush_cache looks up the
-// cache address of the written flash page by comparing only the MMU entry's page number, ignoring its PSRAM and invalid
-// bits. The NVS partition is in flash page 0, which also matches PSRAM page 0 when PSRAM is mapped, so every NVS
-// write/erase invalidated the first 64 KB of PSRAM in the data cache WITHOUT writing it back: dirty PSRAM data was lost
-// (heap headers, FreeRTOS queues, stdio), and stale values came back (0xaaaaaaaa is the PSRAM memtest's last pattern).
-// Every ADSBee Winglet has PSRAM; the shipped ADSBee 1090U (no PSRAM) only matched an invalid entry, harmlessly. ESP-IDF's
-// own driver (CONFIG_SPI_FLASH_ROM_IMPL=n) does it right but costs ~8.4 KB of internal RAM; this hook costs ~150 B.
+// The chip ROM's memspi_host_flush_cache -> spi_flash_check_and_flush_cache -> spi_flash_phys2cache looks the written
+// flash page up in the MMU table comparing only the low 14 bits of each entry: the PSRAM bit (15) and the invalid bit
+// (14) are ignored, so PSRAM page N matches flash page N. NVS (0x9000) and phy_init (0xF000) are in flash page 0, so
+// on a board with PSRAM every NVS write or erase invalidated the first 64 KB of PSRAM in the data cache without writing
+// it back: dirty PSRAM data was lost and stale values came back (0xaaaaaaaa is the boot PSRAM memtest's pattern).
+// Boards without PSRAM only matched an invalid entry, which caches nothing.
+//
+// Same lookup with the full entry compared: on the S3 a valid flash entry is exactly the page number (SOC_MMU_VALID and
+// SOC_MMU_ACCESS_FLASH are 0), and entry i maps 64 KB at DBUS 0x3C000000 and IBUS 0x42000000 + i * 64 KB. Both are
+// invalidated with the ROM's Cache_Invalidate_Addr, which is what ESP-IDF's cache_hal_invalidate_addr calls on the S3.
+// Runs inside the flash operation (caches suspended, other core stalled), so it is IRAM and calls only ROM code.
+// Linked with -Wl,--wrap=memspi_host_flush_cache (CMakeLists.txt): ESP-IDF's SPI1 host driver table names it.
 #include <cstdint>
 
 #include "esp_attr.h"
 #include "esp_err.h"
-#include "esp_mmu_map.h"
-#include "esp_private/esp_cache_private.h"
-#include "hal/cache_hal.h"
-#include "hal/mmu_hal.h"
-#include "hal/mmu_types.h"
-#include "hal/spi_flash_ll.h"
-#include "memspi_host_driver.h"
 #include "sdkconfig.h"
 
 #if CONFIG_SPI_FLASH_ROM_IMPL && CONFIG_IDF_TARGET_ESP32S3
-extern "C" {
-esp_err_t IRAM_ATTR __wrap_memspi_host_flush_cache(spi_flash_host_inst_t* host, uint32_t addr, uint32_t size) {
-    if ((void*)((memspi_host_inst_t*)host)->spi != (void*)spi_flash_ll_get_hw(SPI1_HOST)) return ESP_OK;
-    const uint32_t page = CONFIG_MMU_PAGE_SIZE;
-    const uint32_t start = addr & ~(page - 1);
-    const uint32_t end = (addr + size + page - 1) & ~(page - 1);
-    for (uint32_t a = start; a < end; a += page) {
-        mmu_mem_caps_t caps = (mmu_mem_caps_t)0;
-        if (esp_mmu_paddr_find_caps(a, &caps) != ESP_OK) continue;  // not mapped: nothing cached
-        uint32_t vaddr = 0;
-        mmu_hal_paddr_to_vaddr(0, a, MMU_TARGET_FLASH0,
-                               (caps & MMU_MEM_CAP_EXEC) ? MMU_VADDR_INSTRUCTION : MMU_VADDR_DATA, &vaddr);
-        if (vaddr) {
-            esp_cache_sync_ops_enter_critical_section();
-            cache_hal_invalidate_addr(vaddr, page);
-            esp_cache_sync_ops_exit_critical_section();
+#include "esp32s3/rom/cache.h"
+#include "hal/spi_flash_ll.h"
+#include "memspi_host_driver.h"
+#include "soc/ext_mem_defs.h"
+#include "soc/soc.h"
+
+extern "C" esp_err_t IRAM_ATTR __wrap_memspi_host_flush_cache(spi_flash_host_inst_t* host, uint32_t addr, uint32_t size) {
+    // Like the ROM: only the main flash (SPI1) is behind the cache.
+    if (size == 0 || (void*)((memspi_host_inst_t*)host)->spi != (void*)spi_flash_ll_get_hw(SPI1_HOST)) return ESP_OK;
+    const volatile uint32_t* mmu = reinterpret_cast<const volatile uint32_t*>(DR_REG_MMU_TABLE);
+    for (uint32_t page = addr >> 16; page <= (addr + size - 1) >> 16; page++) {
+        for (uint32_t i = 0; i < SOC_MMU_ENTRY_NUM; i++) {
+            if (mmu[i] == page) {
+                Cache_Invalidate_Addr(SOC_MMU_DBUS_VADDR_BASE | (i << 16), 0x10000);
+                Cache_Invalidate_Addr(SOC_MMU_IBUS_VADDR_BASE | (i << 16), 0x10000);
+            }
         }
     }
     return ESP_OK;
-}
 }
 #endif
