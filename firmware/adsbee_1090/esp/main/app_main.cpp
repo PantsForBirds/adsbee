@@ -103,7 +103,6 @@ extern "C" void app_main(void) {
                 kDeviceStatusUpdateTaskPriority, NULL);
     esp32_mlat_sync.Init();  // Before the RP2040 starts sending sync pulses.
     adsbee_server.Init();
-    Esp32HealthMonitor::OnNvsReady();  // NVS is up (CommsManager::Init): boot count, last panic record.
     BoardIdentity::Detect();  // Part number from the RP2040, over the SPI link adsbee_server.Init() started.
     if (BoardIdentity::IsWinglet()) Winglet::Start();  // ADSBee Winglet peripherals and UI (winglet/winglet.hh).
     HeapDiagnostics::Mark("init_done");

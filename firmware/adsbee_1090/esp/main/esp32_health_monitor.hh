@@ -8,10 +8,9 @@
 
 namespace Esp32HealthMonitor {
 
-// app_main, first thing: remembers the main task.
+// app_main, first thing: remembers the main task and takes a panic record left in RTC memory by the last reset (RAM
+// only). The boot count and keeping the record in NVS are done from PassDone() 60 s after boot, never during start-up.
 void Init();
-// After nvs_flash_init(): counts the boot and moves a panic record left in RTC memory by the last reset into NVS.
-void OnNvsReady();
 
 // Main task: the step about to run (ESP32Health::Stage). Cheap: two stores and a timer read.
 void SetStage(uint8_t stage);

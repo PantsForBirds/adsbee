@@ -69,6 +69,9 @@ volatile uint8_t stall_stage = ESP32Health::kStageBoot;
 uint16_t boot_count = 0;
 
 PanicRecord last_panic = {};  // this boot's reset or the one kept in NVS
+bool rtc_panic_pending = false;  // last_panic came from RTC memory and is not in NVS yet
+bool nvs_done = false;
+constexpr int64_t kNvsDelayUs = 60LL * 1000000;  // NVS work this long after boot (not during start-up)
 
 uint32_t NowMs() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
@@ -150,34 +153,52 @@ void Init() {
     const int64_t now = esp_timer_get_time();
     stage_since_us = now;
     pass_start_us = now;
+    // A panic record the last reset left in RTC memory: readable right away, from RAM. NVS is not touched at boot: an
+    // NVS write during start-up (Wi-Fi / lwIP coming up) left the heap corrupted and the ESP32 in a panic loop on
+    // board 1 (t-0532 bisect, v-nonvs). PersistToNvs() does it from the main loop once start-up is long over.
+    const esp_reset_reason_t reason = esp_reset_reason();
+    const bool panic_reset = reason == ESP_RST_PANIC || reason == ESP_RST_INT_WDT || reason == ESP_RST_TASK_WDT ||
+                             reason == ESP_RST_WDT;
+    if (rtc_panic.magic == kRtcMagic && rtc_panic.sum == Sum(rtc_panic.rec) && panic_reset) {
+        last_panic = rtc_panic.rec;
+        last_panic.this_boot = 1;
+        rtc_panic_pending = true;
+    }
+    rtc_panic.magic = 0;  // consumed (or stale); a new panic writes a new record
 }
 
-void OnNvsReady() {
-    const esp_reset_reason_t reason = esp_reset_reason();
+namespace {
+
+// Main task, once, kNvsDelayMs after boot: count the boot, keep this boot's panic record (if any) in NVS, or load the
+// last one kept there.
+void PersistToNvs() {
     nvs_handle_t h;
     if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return;
     uint16_t boots = 0;
     nvs_get_u16(h, "boots", &boots);
     boot_count = boots < UINT16_MAX ? boots + 1 : boots;
     nvs_set_u16(h, "boots", boot_count);
-    size_t len = sizeof(last_panic);
-    if (nvs_get_blob(h, "panic", &last_panic, &len) != ESP_OK || len != sizeof(last_panic)) {
-        memset(&last_panic, 0, sizeof(last_panic));
+    PanicRecord stored = {};
+    size_t len = sizeof(stored);
+    if (nvs_get_blob(h, "panic", &stored, &len) != ESP_OK || len != sizeof(stored)) {
+        memset(&stored, 0, sizeof(stored));
     }
-    last_panic.this_boot = 0;
-    const bool panic_reset = reason == ESP_RST_PANIC || reason == ESP_RST_INT_WDT || reason == ESP_RST_TASK_WDT ||
-                             reason == ESP_RST_WDT;
-    if (rtc_panic.magic == kRtcMagic && rtc_panic.sum == Sum(rtc_panic.rec) && panic_reset) {
-        const uint16_t count = last_panic.count < UINT16_MAX ? last_panic.count + 1 : last_panic.count;
-        last_panic = rtc_panic.rec;
-        last_panic.count = count;
-        nvs_set_blob(h, "panic", &last_panic, sizeof(last_panic));
-        last_panic.this_boot = 1;
+    if (rtc_panic_pending) {
+        PanicRecord rec = last_panic;
+        rec.count = stored.count < UINT16_MAX ? stored.count + 1 : stored.count;
+        rec.this_boot = 0;
+        nvs_set_blob(h, "panic", &rec, sizeof(rec));
+        rec.this_boot = 1;
+        last_panic = rec;
+    } else {
+        stored.this_boot = 0;
+        last_panic = stored;
     }
-    rtc_panic.magic = 0;  // consumed (or stale)
     nvs_commit(h);
     nvs_close(h);
 }
+
+}  // namespace
 
 void SetStage(uint8_t s) {
     const int64_t now = esp_timer_get_time();
@@ -201,6 +222,10 @@ void PassDone() {
     const int64_t now = esp_timer_get_time();
     last_pass_done_us = now;
     pass_start_us = now;
+    if (!nvs_done && now >= kNvsDelayUs) {
+        nvs_done = true;
+        PersistToNvs();
+    }
     pass_longest_step_ms = 0;
     // The main loop on the task watchdog from its first pass (init may take longer): a stuck loop is reported
     // (release: warning + record) or reset (CONFIG_ESP_TASK_WDT_PANIC, the diagnosis build) instead of freezing
