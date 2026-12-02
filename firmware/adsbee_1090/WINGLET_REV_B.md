@@ -16,6 +16,10 @@ falls back to Rev A.
 - Check with `AT+DEVICE_INFO?`. Set the part code with `AT+DEVICE_INFO=DEDBEEF,,<part code>` if the letter is
   wrong (this form leaves the OTA keys empty; pass the device info version as the second argument to keep
   existing keys), then `AT+REBOOT`.
+- GNSS is a factory setting: the firmware doesn't turn it on at boot. `ADSBeeAT.write_device_info()` (`software/adsbee`) turns it
+  on for a Winglet part code. When setting a part code by hand, do it too: `AT+GNSS=1,UBX_MIA`,
+  `AT+RX_POSITION=GNSS`, `AT+SETTINGS=SAVE`. (For now `AT+SETTINGS=RESET` after the part code is written also sets
+  them, from the Winglet case in `ResetToDefaults()`, and resets every other setting.)
 - `AT+WINGLET_TEST=REV` prints what the ESP32 detected.
 
 ## Hardware changes and firmware impact
