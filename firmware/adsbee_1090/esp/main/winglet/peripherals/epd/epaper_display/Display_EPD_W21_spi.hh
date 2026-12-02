@@ -111,9 +111,26 @@ class DisplayEpdW21 {
     // CC / 0C are used only right after another partial (the LUT and analog state are then known); otherwise FC.
     uint8_t partial_ctrl = 0xFC;
     uint8_t settle_ctrl  = 0xFC;
-    // Full refresh with the forced-temperature fast waveform (0x1A = 100 C, 0x22 = 0xD4, as GxEPD2's GDEY027T91
-    // useFastFullUpdate: ~1.6 s, one flash) instead of the sensed-temperature full waveform (0xF4, ~3 s).
-    bool fast_full = false;
+    // Full refresh kind (t-0550; FULL key). kNormal: sensed temperature, OTP Display Mode 1 (0x22 = 0xF4/0xF7).
+    // kFast: forced temperature full_temp_c via 0x1A, then 0xD4/0xD7 (GxEPD2 GDEY027T91 useFastFullUpdate and Good
+    // Display's fast mode use 100 C). kInverse: the periodic full as two OTP partials (to the inverse of the new frame,
+    // then to the new frame); a re-stage with unknown panel content is still a kNormal full.
+    enum class FullMode : uint8_t { kNormal = 0, kFast = 1, kInverse = 2 };
+    FullMode full_mode = kDefaultFullMode;
+    int full_temp_c = kDefaultFullTempC;  // kFast only, 0..127 C
+    // Analog + oscillator off at the end of each full (0x22 bits 1:0 = 11: 0xF7 / 0xD7, as GxEPD2, Waveshare and Good
+    // Display do): the first partial after a full then powers up with its own Display Mode 2 voltages. false = the
+    // t-0531..t-0547 behaviour (0xF4 / 0xD4: the full's rails stay up into the next partial). AFTERFULL key.
+    bool full_poweroff = true;
+    // Analog + oscillator off at the end of every partial / settle pass as well (0xFF; vendor sample style; each
+    // partial then pays the booster soft-start). PWROFF key.
+    bool part_poweroff = false;
+    // Hardware reset + init (Good Display EPD_Dis_Part style) before the first partial after a full. AFTERFULL RESET.
+    bool reset_after_full = false;
+    // 0x3C border waveform on fulls / on partials (STYLE FIX writes it on every push). 0x80 = VBD at VCOM (not driven);
+    // 0x05 = follows LUT1 (white), GxEPD2's value. BORDER key.
+    uint8_t full_border = 0x80;
+    uint8_t part_border = 0x80;
     // Settle passes after each pushed frame (-1: RefreshPolicy::kSettlePasses). Read by WingletApp.
     int settle_passes = -1;
     // Partial waveform: -1 = OTP (shipped); else a register LUT (PartialLut index: 0 plain, 1 reinforce, 2 fast5hz).
@@ -129,7 +146,35 @@ class DisplayEpdW21 {
     // Content partials between two ghost-clearing full refreshes (-1: RefreshPolicy::kPartialsPerFull).
     int partials_per_full = -1;
   };
+  static constexpr Tuning::FullMode kDefaultFullMode = Tuning::FullMode::kNormal;
+  static constexpr int kDefaultFullTempC = 100;
   const Tuning& tuning() const { return tuning_; }
+  // Bumped whenever a tuning change (or ForceFull()) makes the next push a full re-stage; WingletApp asks for a frame.
+  uint32_t restage_seq() const { return restage_seq_; }
+  // The next push is a full refresh (OTP, current FULL settings) of whatever is drawn. RAM only, for A/B and timing.
+  void ForceFull() {
+    plan_.Invalidate();
+    reuse_ok_ = false;
+    restage_seq_++;
+  }
+  // The inverse clean (FullMode::kInverse) owes its second push: call PushFollowUp() when the panel is idle.
+  bool FollowUpPending() const { return plan_.clean_pending(); }
+  void PushFollowUp();
+  // Per-push log (t-0550), newest last: activation time, kind, 0x22 byte, BUSY. AT+WINGLET_TEST=EPD,LOG.
+  struct PushRecord {
+    uint32_t t_ms = 0;     // activation, ms since boot
+    uint32_t busy_ms = 0;  // 0 while still running
+    uint8_t cls = 0;       // RefreshClass
+    uint8_t ctrl = 0;      // 0x22 byte
+    uint8_t flags = 0;     // bit0: 0x26 written, bit1: forced temperature, bit2: border written, bit3: hw reset before
+  };
+  static constexpr int kPushLogLen = 48;
+  int push_log_count() const { return push_log_n_ < kPushLogLen ? push_log_n_ : kPushLogLen; }
+  // i = 0: oldest kept.
+  const PushRecord& push_log(int i) const {
+    const int n = push_log_count();
+    return push_log_[(push_log_n_ - n + i) % kPushLogLen];
+  }
   // Applies new tuning; a waveform-path change makes the next push a (non-blocking) full re-stage.
   void SetTuning(const Tuning& t);
 
@@ -369,15 +414,21 @@ class DisplayEpdW21 {
   void UploadTunedLut();
   // EXPERIMENTAL: register-LUT partial of `image` (Tuning::lut >= 0).
   void DisplayTunedLut(uint8_t* image, RefreshClass cls);
-  // The 0x22 byte for a full refresh (0xF4, or 0xD4 after forcing 100 C with Tuning::fast_full).
+  // The 0x22 byte for a full refresh: 0xF4 / 0xD4 (fast) plus bits 1:0 when Tuning::full_poweroff (FIX only), and the
+  // forced temperature for it (-1: sensed).
   uint8_t FullCtrlByte() const;
+  int FullForcedTemp() const;
+  // The 0x22 byte for a partial / settle pass given the last state (reuse_ok_) and Tuning (part_poweroff).
+  uint8_t PartialCtrlByte(RefreshClass cls) const;
+  // Hardware reset + SWRESET + panel config + internal temperature sensor, without a LUT load (AFTERFULL RESET).
+  void ReinitForPartial();
   // Sends one planned push (0x37 if legacy, 0x3C on a full, 0x26, 0x24, 0x1A on a fast full, 0x22, 0x20).
   void Execute(const epd::Step& step, RefreshClass cls, int64_t start_us);
   // Hardware reset before an OTP refresh when 0x37 may have been overwritten (style change, register LUT).
   void PrepareOtpPath();
 
   // Timing: call right after an activation (0x20) with the time the Display*() call started.
-  void NoteActivation(RefreshClass cls, int64_t push_start_us);
+  void NoteActivation(RefreshClass cls, int64_t push_start_us, uint8_t ctrl = 0, uint8_t flags = 0);
   // Timing: the panel was seen idle at now_us; closes the pending refresh's BUSY time.
   void NoteIdle(int64_t now_us);
 
@@ -410,6 +461,12 @@ class DisplayEpdW21 {
   bool         reuse_ok_         = false;  // last activation was a partial: its LUT is loaded, clock + analog on
   bool         tuned_lut_ready_  = false;  // RebaseTunedLut() staged the base for the register-LUT path
   bool         tuned_lut_pending_ = false; // ...and its LUT still has to be uploaded
+
+  uint32_t     restage_seq_      = 0;
+  bool         reset_before_partial_ = false;  // AFTERFULL RESET: a full ran since the last partial
+  uint8_t      next_flags_       = 0;          // extra PushRecord flags for the next activation
+  PushRecord   push_log_[kPushLogLen];
+  int          push_log_n_       = 0;
 
   Timing       timing_;
   RefreshClass pending_class_     = RefreshClass::kOther;

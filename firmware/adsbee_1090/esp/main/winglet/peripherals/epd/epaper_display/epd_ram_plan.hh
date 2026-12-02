@@ -27,6 +27,15 @@
 //   kOld: same panel commands as kNew (the original jason/winglet driver); WingletApp drives it like the original
 //         loop (back-to-back partials, no full refreshes after the first, screen changes as partials).
 //
+// t-0550 additions (kFix only; the legacy styles keep their exact bytes):
+//   - 0x3C (border) is written on every push: Options::full_border on a full, Options::part_border otherwise, so a
+//     hardware reset between pushes (POR 0x3C = 0xC0, HiZ) cannot leave the border floating.
+//   - A full may force the temperature register (0x1A) for the OTP waveform search: Rebase(..., forced_temp_c).
+//   - Inverse clean ("flash" clean in two Display Mode 2 pushes, ~2 partials long): CleanStart() drives every pixel
+//     to the inverse of the new frame (0x26 = the frame on the panel, 0x24 = ~new), CleanFinish() drives every pixel
+//     to the new frame (0x26 = ~new, 0x24 = new). Unchanged pixels make a full round trip (X -> ~X -> X, DC balanced);
+//     changed pixels hold in the first push and make one transition in the second. No settle pass follows.
+//
 // Header-only and free of ESP-IDF so the host test (gui/tools/test_epd_plan.cpp) can check every push.
 
 #include <cstddef>
@@ -42,6 +51,11 @@ enum class SettleKind : uint8_t { kRedrive = 0, kHold = 1 };
 // The 0x37 payload the legacy styles write before a full refresh (copied from the Waveshare 2.9" V2 LUT routine).
 inline constexpr uint8_t kLegacyDisplayOption[10] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00};
 
+struct Options {
+    uint8_t full_border = 0x80;  // 0x3C on a full refresh (0x80: VBD = VCOM, border not driven)
+    uint8_t part_border = 0x80;  // 0x3C on partials, settle passes and the inverse clean
+};
+
 struct Step {
     bool push = false;                   // false: nothing to send (e.g. a redrive settle right after a full)
     bool full = false;                   // Display Mode 1 full refresh (else a Display Mode 2 partial)
@@ -49,6 +63,8 @@ struct Step {
     const uint8_t* ram24 = nullptr;      // written to 0x24 (new image)
     const uint8_t* ram26 = nullptr;      // written to 0x26 (old image); nullptr = not written
     uint8_t ctrl = 0;                    // 0x22 byte
+    int16_t border = -1;                 // 0x3C value; -1 = not written
+    int16_t temp = -1;                   // 0x1A value in deg C (forced temperature for the OTP search); -1 = not written
 };
 
 class RamPlan {
@@ -65,21 +81,28 @@ class RamPlan {
     void set_style(Style s) { style_ = s; }
     Style style() const { return style_; }
     bool legacy() const { return style_ != Style::kFix; }
+    void set_options(const Options& o) { opt_ = o; }
+    const Options& options() const { return opt_; }
 
     // The panel content is unknown (boot, Display(), recovery, style change): the next push must be a full.
     void Invalidate() {
         staged_ = false;
         redrive_ = false;
+        clean_pending_ = false;
     }
     bool staged() const { return staged_; }
 
-    // Full refresh of `image` that also becomes the partial base.
-    Step Rebase(const uint8_t* image, uint8_t full_ctrl) {
+    // Full refresh of `image` that also becomes the partial base. forced_temp_c >= 0: write 0x1A first (the ctrl
+    // byte must then not load the sensed temperature, bit 5 clear, e.g. 0xD4/0xD7).
+    Step Rebase(const uint8_t* image, uint8_t full_ctrl, int forced_temp_c = -1) {
         Step s;
         s.push = true;
         s.full = true;
         s.ctrl = full_ctrl;
         s.write_display_option = legacy();
+        s.border = legacy() ? 0x80 : opt_.full_border;
+        if (forced_temp_c >= 0) s.temp = (int16_t)(forced_temp_c > 127 ? 127 : forced_temp_c);
+        clean_pending_ = false;
         if (has_history()) {
             memcpy(cur_, image, len_);
             memcpy(prev_, image, len_);
@@ -97,15 +120,18 @@ class RamPlan {
         Step s;
         s.push = true;
         s.ctrl = ctrl;
+        if (!legacy()) s.border = opt_.part_border;
         if (!has_history()) {
             s.ram24 = image;
             return s;
         }
-        std::swap(cur_, prev_);  // the frame on the panel becomes the old image
+        // The frame on the panel becomes the old image (after an unfinished CleanStart() the panel shows prev_).
+        if (!clean_pending_) std::swap(cur_, prev_);
         memcpy(cur_, image, len_);
         s.ram24 = cur_;
         if (!legacy()) s.ram26 = prev_;
         redrive_ = true;
+        clean_pending_ = false;
         return s;
     }
 
@@ -113,7 +139,8 @@ class RamPlan {
     Step Settle(const uint8_t* canvas, uint8_t ctrl, SettleKind kind) {
         Step s;
         s.ctrl = ctrl;
-        if (!staged_) return s;
+        if (!legacy()) s.border = opt_.part_border;
+        if (!staged_ || clean_pending_) return s;
         if (!has_history()) {
             s.push = true;
             s.ram24 = canvas;
@@ -136,6 +163,36 @@ class RamPlan {
         return s;
     }
 
+    // Inverse clean, first push (FIX with history only; else falls back to Rebase-free partial semantics: nothing).
+    Step CleanStart(const uint8_t* image, uint8_t ctrl) {
+        Step s;
+        s.ctrl = ctrl;
+        if (legacy() || !has_history() || !staged_) return s;
+        s.push = true;
+        s.border = opt_.part_border;
+        for (size_t i = 0; i < len_; i++) prev_[i] = (uint8_t)~image[i];  // prev_ = ~new; cur_ = the frame shown
+        s.ram26 = cur_;
+        s.ram24 = prev_;
+        clean_pending_ = true;
+        redrive_ = false;
+        return s;
+    }
+    // Inverse clean, second push: from ~new to new. Nothing (push = false) unless CleanStart() was the last push.
+    Step CleanFinish(uint8_t ctrl) {
+        Step s;
+        s.ctrl = ctrl;
+        if (!clean_pending_) return s;
+        s.push = true;
+        s.border = opt_.part_border;
+        for (size_t i = 0; i < len_; i++) cur_[i] = (uint8_t)~prev_[i];
+        s.ram26 = prev_;
+        s.ram24 = cur_;
+        clean_pending_ = false;
+        redrive_ = false;  // every pixel was just driven: nothing to re-drive
+        return s;
+    }
+    bool clean_pending() const { return clean_pending_; }
+
     const uint8_t* shown() const { return has_history() ? cur_ : nullptr; }      // the last pushed frame
     const uint8_t* before() const { return has_history() ? prev_ : nullptr; }    // the frame before it
 
@@ -146,12 +203,31 @@ class RamPlan {
     size_t len_ = 0;
     bool staged_ = false;
     bool redrive_ = false;  // the last push was a partial: cur_ != prev_ is a change that a settle pass may re-drive
+    bool clean_pending_ = false;  // CleanStart() was pushed; CleanFinish() owes the second push
+    Options opt_;
 };
+
+// 0x22 bytes (t-0550). Bits: 7 clock on, 6 analog on, 5 load temperature, 4 load LUT, 3 Display Mode 2, 2 display,
+// 1 analog off, 0 clock/OSC off (ds 0x22; bit 3 = mode 2, see SSD1680_LUT_FORMAT.md 5 note).
+//   full:    0xF4 sensed / 0xD4 forced temperature (0x1A first); | 0x03 = power off after (0xF7 / 0xD7: GxEPD2,
+//            Waveshare, Good Display). The legacy styles keep 0xF4 / 0xD4.
+//   partial: base (0xFC, or a tuning CC/0C right after a partial); | 0x03 when every partial powers off (0xFF).
+enum class FullKind : uint8_t { kSensed = 0, kForcedTemp = 1 };
+inline uint8_t FullCtrl(FullKind k, bool power_off, bool legacy) {
+    uint8_t c = k == FullKind::kForcedTemp ? 0xD4 : 0xF4;
+    if (power_off && !legacy) c |= 0x03;
+    return c;
+}
+inline uint8_t PartialCtrl(uint8_t base, bool power_off, bool legacy) {
+    return (power_off && !legacy) ? (uint8_t)(base | 0x03) : base;
+}
+// After an activation with this byte, are clock + analog still on (and the LUT it loaded still in place)?
+inline bool LeavesAnalogOn(uint8_t ctrl) { return (ctrl & 0x03) == 0; }  // bits 1:0 = the power-off stages
 
 // Sends one planned push to the controller. Sink: Cmd(uint8_t), Data(uint8_t), Ram(uint8_t bank, const uint8_t*)
 // (RAM address counter to (0,0), then the bank command and the whole frame). The driver's Execute() runs this with
-// the SPI bus held; the host test records it. Order: 0x37 (legacy, full only), 0x3C (full), 0x26 old, 0x24 new,
-// 0x1A = 100 C (fast full 0xD4 only), 0x22, 0x20.
+// the SPI bus held; the host test records it. Order: 0x37 (legacy, full only), 0x3C (Step::border), 0x26 old,
+// 0x24 new, 0x1A (Step::temp: forced temperature for a fast full), 0x22, 0x20.
 template <typename Sink>
 void EmitStep(const Step& step, Sink& sink) {
     if (!step.push) return;
@@ -159,15 +235,15 @@ void EmitStep(const Step& step, Sink& sink) {
         sink.Cmd(0x37);
         for (uint8_t v : kLegacyDisplayOption) sink.Data(v);
     }
-    if (step.full) {  // border static during partials (vendor 0x3C = 0x80), set with every base refresh
+    if (step.border >= 0) {  // legacy: 0x80 with every full; FIX: Options::full_border / part_border on every push
         sink.Cmd(0x3C);
-        sink.Data(0x80);
+        sink.Data((uint8_t)step.border);
     }
     if (step.ram26 != nullptr) sink.Ram(0x26, step.ram26);
     sink.Ram(0x24, step.ram24);
-    if (step.full && step.ctrl == 0xD4) {  // fast full: force 100 C; 0xD4 loads the LUT without re-sensing
+    if (step.temp >= 0) {  // forced temperature (12-bit, 1/16 C: A = whole degrees, B = 0); ctrl must not re-sense
         sink.Cmd(0x1A);
-        sink.Data(0x64);
+        sink.Data((uint8_t)step.temp);
         sink.Data(0x00);
     }
     sink.Cmd(0x22);

@@ -80,32 +80,32 @@ static void TestFix() {
     // No change to re-drive right after a full.
     CHECK(!P.p.Settle(A.data(), 0xFC, SettleKind::kRedrive).push);
     // Hold settle after a full: same frame as old and new.
-    CHECK(Emit(P.p.Settle(A.data(), 0xFC, SettleKind::kHold)) == "RAM26:A0 RAM24:A0 C22 DFC C20");
+    CHECK(Emit(P.p.Settle(A.data(), 0xFC, SettleKind::kHold)) == "C3C D80 RAM26:A0 RAM24:A0 C22 DFC C20");
 
     // A -> B: old = A (what the panel shows), new = B.
     s = P.p.Partial(B.data(), 0xFC);
     CHECK(s.push && !s.full && !s.write_display_option);
-    CHECK(Emit(s) == "RAM26:A0 RAM24:B0 C22 DFC C20");
+    CHECK(Emit(s) == "C3C D80 RAM26:A0 RAM24:B0 C22 DFC C20");
     // Settle, re-drive: the same transition again (A -> B); hold: B -> B.
-    CHECK(Emit(P.p.Settle(B.data(), 0xFC, SettleKind::kRedrive)) == "RAM26:A0 RAM24:B0 C22 DFC C20");
-    CHECK(Emit(P.p.Settle(B.data(), 0xCC, SettleKind::kHold)) == "RAM26:B0 RAM24:B0 C22 DCC C20");
+    CHECK(Emit(P.p.Settle(B.data(), 0xFC, SettleKind::kRedrive)) == "C3C D80 RAM26:A0 RAM24:B0 C22 DFC C20");
+    CHECK(Emit(P.p.Settle(B.data(), 0xCC, SettleKind::kHold)) == "C3C D80 RAM26:B0 RAM24:B0 C22 DCC C20");
     // ...and the settle passes do not move the history: the next partial is B -> C.
-    CHECK(Emit(P.p.Partial(C.data(), 0xFC)) == "RAM26:B0 RAM24:C0 C22 DFC C20");
-    CHECK(Emit(P.p.Settle(C.data(), 0xFC, SettleKind::kRedrive)) == "RAM26:B0 RAM24:C0 C22 DFC C20");
+    CHECK(Emit(P.p.Partial(C.data(), 0xFC)) == "C3C D80 RAM26:B0 RAM24:C0 C22 DFC C20");
+    CHECK(Emit(P.p.Settle(C.data(), 0xFC, SettleKind::kRedrive)) == "C3C D80 RAM26:B0 RAM24:C0 C22 DFC C20");
     // A partial of the frame already shown: old == new.
-    CHECK(Emit(P.p.Partial(C.data(), 0xFC)) == "RAM26:C0 RAM24:C0 C22 DFC C20");
+    CHECK(Emit(P.p.Partial(C.data(), 0xFC)) == "C3C D80 RAM26:C0 RAM24:C0 C22 DFC C20");
 
     // The plan keeps copies: the caller may redraw its canvas (draw-ahead) without changing the old image.
     Frame D(0xD0);
     P.p.Partial(D.data(), 0xFC);
     memset(D.data(), 0xEE, kLen);
     CHECK(P.p.shown()[0] == 0xD0 && P.p.before()[0] == 0xC0);
-    CHECK(Emit(P.p.Settle(D.data(), 0xFC, SettleKind::kRedrive)) == "RAM26:C0 RAM24:D0 C22 DFC C20");
+    CHECK(Emit(P.p.Settle(D.data(), 0xFC, SettleKind::kRedrive)) == "C3C D80 RAM26:C0 RAM24:D0 C22 DFC C20");
 
     // A rebase restarts: no re-drive afterwards, next partial from the rebased frame.
     CHECK(Emit(P.p.Rebase(A.data(), 0xF4)) == "C3C D80 RAM26:A0 RAM24:A0 C22 DF4 C20");
     CHECK(!P.p.Settle(A.data(), 0xFC, SettleKind::kRedrive).push);
-    CHECK(Emit(P.p.Partial(B.data(), 0xFC)) == "RAM26:A0 RAM24:B0 C22 DFC C20");
+    CHECK(Emit(P.p.Partial(B.data(), 0xFC)) == "C3C D80 RAM26:A0 RAM24:B0 C22 DFC C20");
 
     // Invalidate (Display(), Recover(), style change): not staged, no settle.
     P.p.Invalidate();
@@ -113,7 +113,7 @@ static void TestFix() {
     CHECK(!P.p.Settle(B.data(), 0xFC, SettleKind::kHold).push);
 
     // Fast full: 100 C forced right before 0x22 = 0xD4.
-    CHECK(Emit(P.p.Rebase(C.data(), 0xD4)) == "C3C D80 RAM26:C0 RAM24:C0 C1A D64 D00 C22 DD4 C20");
+    CHECK(Emit(P.p.Rebase(C.data(), 0xD4, 100)) == "C3C D80 RAM26:C0 RAM24:C0 C1A D64 D00 C22 DD4 C20");
 }
 
 static void TestLegacy() {
@@ -136,7 +136,11 @@ static void TestLegacy() {
     P.p.Rebase(A.data(), 0xF4);
     P.p.set_style(Style::kFix);
     CHECK(!P.p.Rebase(A.data(), 0xF4).write_display_option);
-    CHECK(Emit(P.p.Partial(B.data(), 0xFC)) == "RAM26:A0 RAM24:B0 C22 DFC C20");
+    CHECK(Emit(P.p.Partial(B.data(), 0xFC)) == "C3C D80 RAM26:A0 RAM24:B0 C22 DFC C20");
+    // Legacy fast full keeps its bytes (100 C forced, 0xD4).
+    Plan L(Style::kNew);
+    CHECK(Emit(L.p.Rebase(A.data(), FullCtrl(FullKind::kForcedTemp, true, true), 100)) ==
+          "C37 D00 D00 D00 D00 D00 D40 D00 D00 D00 D00 C3C D80 RAM26:A0 RAM24:A0 C1A D64 D00 C22 DD4 C20");
 }
 
 static void TestNoHistory() {
@@ -145,8 +149,9 @@ static void TestNoHistory() {
     Plan P(Style::kFix, /*history=*/false);
     CHECK(!P.p.has_history());
     CHECK(Emit(P.p.Rebase(A.data(), 0xF4)) == "C3C D80 RAM26:A0 RAM24:A0 C22 DF4 C20");
-    CHECK(Emit(P.p.Partial(B.data(), 0xFC)) == "RAM24:B0 C22 DFC C20");
-    CHECK(Emit(P.p.Settle(B.data(), 0xFC, SettleKind::kRedrive)) == "RAM24:B0 C22 DFC C20");
+    CHECK(Emit(P.p.Partial(B.data(), 0xFC)) == "C3C D80 RAM24:B0 C22 DFC C20");
+    CHECK(Emit(P.p.Settle(B.data(), 0xFC, SettleKind::kRedrive)) == "C3C D80 RAM24:B0 C22 DFC C20");
+    CHECK(!P.p.CleanStart(A.data(), 0xFC).push);  // the inverse clean needs the history
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -165,7 +170,17 @@ struct PanelModel {
     bool ping_pong;                             // copy new -> old after a Display Mode 2 update
     std::vector<uint8_t> ram24, ram26;
     std::vector<double> v;
-    PanelModel(size_t n, bool pp) : ping_pong(pp), ram24(n, 1), ram26(n, 1), v(n, 1.0) {}
+    std::vector<int> transitions;               // transition waveforms per pixel in the last Display Mode 2 update
+    std::vector<int> dc;                        // sum over transitions: +1 to white, -1 to black (0 = balanced)
+    // t-0550: 0x26 after a Display Mode 1 update is not guaranteed by the datasheet (ping-pong is Mode 2 only);
+    // scramble it to show that a plan never depends on it.
+    bool scramble_26_after_full = false;
+    // Analog rails: 0 off, 1 = up from a Display Mode 1 activation, 2 = from a Mode 2 one. A Mode 2 activation that
+    // starts on Mode 1 rails (the full left analog on) is counted: the after-full flicker hypothesis (t-0550).
+    int rails = 0;
+    int partials_on_full_rails = 0;
+    PanelModel(size_t n, bool pp)
+        : ping_pong(pp), ram24(n, 1), ram26(n, 1), v(n, 1.0), transitions(n, 0), dc(n, 0) {}
     void Cmd(uint8_t c) { last_cmd = c; if (c == 0x20) Activate(); }
     void Data(uint8_t d) { if (last_cmd == 0x22) ctrl = d; }
     void Ram(uint8_t bank, const uint8_t* img) {
@@ -179,7 +194,10 @@ struct PanelModel {
     static void Drive(double& v, double target, double f) { v += (target - v) * f; }
     void Activate() {
         const bool mode2 = (ctrl & 0x08) != 0;
+        if (mode2 && rails == 1) partials_on_full_rails++;
+        rails = LeavesAnalogOn(ctrl) ? (mode2 ? 2 : 1) : 0;
         for (size_t i = 0; i < v.size(); i++) {
+            transitions[i] = 0;
             const double target = ram24[i] ? 1.0 : 0.0;
             if (!mode2) {
                 if (full_runs_partial_ws) Drive(v[i], target, ram24[i] ? kTransition : kHold);
@@ -188,8 +206,14 @@ struct PanelModel {
             }
             const bool transition = ram26[i] != ram24[i];
             Drive(v[i], target, transition ? kTransition : kHold);
+            if (transition) {
+                transitions[i] = 1;
+                dc[i] += ram24[i] ? 1 : -1;
+            }
         }
         if (mode2 && ping_pong) ram26 = ram24;
+        if (!mode2 && scramble_26_after_full)
+            for (size_t i = 0; i < ram26.size(); i++) ram26[i] = (uint8_t)((i * 7 + 3) % 2);
     }
     // Contrast of the pixels that should be black: 1 - mean v over them (1 = full black).
     double BlackDepth(const uint8_t* img) const {
@@ -252,7 +276,144 @@ static void TestPanelModel() {
     }
 }
 
+// t-0550: the 0x22 bytes per style and option, border / forced temperature bytes.
+static void TestCtrlBytes() {
+    CHECK(FullCtrl(FullKind::kSensed, true, false) == 0xF7);      // FIX default: power off after the full
+    CHECK(FullCtrl(FullKind::kForcedTemp, true, false) == 0xD7);
+    CHECK(FullCtrl(FullKind::kSensed, false, false) == 0xF4);     // AFTERFULL KEEP = t-0531..t-0547
+    CHECK(FullCtrl(FullKind::kForcedTemp, false, false) == 0xD4);
+    CHECK(FullCtrl(FullKind::kSensed, true, true) == 0xF4);       // legacy styles keep their bytes
+    CHECK(FullCtrl(FullKind::kForcedTemp, true, true) == 0xD4);
+    CHECK(PartialCtrl(0xFC, false, false) == 0xFC);
+    CHECK(PartialCtrl(0xFC, true, false) == 0xFF);
+    CHECK(PartialCtrl(0x0C, true, false) == 0x0F);
+    CHECK(PartialCtrl(0xFC, true, true) == 0xFC);
+    CHECK(LeavesAnalogOn(0xFC) && LeavesAnalogOn(0xF4) && LeavesAnalogOn(0xD4) && LeavesAnalogOn(0x0C));
+    CHECK(!LeavesAnalogOn(0xF7) && !LeavesAnalogOn(0xD7) && !LeavesAnalogOn(0xFF) && !LeavesAnalogOn(0xC7));
+
+    Frame A(0xA0), B(0xB0);
+    Plan P;
+    P.p.set_options(Options{0x05, 0x80});  // BORDER WHITE
+    CHECK(Emit(P.p.Rebase(A.data(), 0xD7, 100)) == "C3C D05 RAM26:A0 RAM24:A0 C1A D64 D00 C22 DD7 C20");
+    CHECK(Emit(P.p.Partial(B.data(), 0xFF)) == "C3C D80 RAM26:A0 RAM24:B0 C22 DFF C20");
+    CHECK(Emit(P.p.Settle(B.data(), 0xFC, SettleKind::kRedrive)) == "C3C D80 RAM26:A0 RAM24:B0 C22 DFC C20");
+    CHECK(Emit(P.p.Rebase(A.data(), 0xF7)) == "C3C D05 RAM26:A0 RAM24:A0 C22 DF7 C20");  // sensed: no 0x1A
+    CHECK(Emit(P.p.Rebase(A.data(), 0xD7, 90)) == "C3C D05 RAM26:A0 RAM24:A0 C1A D5A D00 C22 DD7 C20");
+    CHECK(Emit(P.p.Rebase(A.data(), 0xD7, 300)) == "C3C D05 RAM26:A0 RAM24:A0 C1A D7F D00 C22 DD7 C20");  // clamped
+    P.p.set_options(Options{});
+    CHECK(Emit(P.p.Rebase(A.data(), 0xF7)) == "C3C D80 RAM26:A0 RAM24:A0 C22 DF7 C20");
+}
+
+// t-0550: the controller state after our full, and what the first partials after it do.
+static void TestStateAfterFull() {
+    uint8_t pa[kLen], pb[kLen], pc[kLen];
+    for (size_t i = 0; i < kLen; i++) {
+        pa[i] = (i % 3) != 0;
+        pb[i] = (i % 4) != 0;
+        pc[i] = (i % 5) != 0;
+    }
+    for (bool pp : {true, false}) {
+        for (uint8_t full : {(uint8_t)0xF7, (uint8_t)0xD7, (uint8_t)0xF4}) {
+            Plan P;
+            PanelModel m(kLen, pp);
+            m.scramble_26_after_full = true;
+            EmitStep(P.p.Rebase(pa, full, full == 0xD7 ? 100 : -1), m);
+            // After the full the glass shows A (Mode 1 is exact in the model); the plan's history is A in both.
+            bool glass_a = true;
+            for (size_t i = 0; i < kLen; i++) glass_a &= (m.v[i] > 0.5) == (pa[i] != 0);
+            CHECK(glass_a);
+            CHECK(memcmp(P.p.shown(), pa, kLen) == 0 && memcmp(P.p.before(), pa, kLen) == 0);
+            // Nothing to settle after a full.
+            CHECK(!P.p.Settle(pa, 0xFC, SettleKind::kRedrive).push);
+            // First partial: 0x26 = A = the glass, so exactly the pixels that change get a transition, whatever the
+            // controller left in 0x26 after the Mode 1 update (scrambled here).
+            EmitStep(P.p.Partial(pb, 0xFC), m);
+            int wrong = 0;
+            for (size_t i = 0; i < kLen; i++) wrong += m.transitions[i] != ((pa[i] != 0) != (pb[i] != 0));
+            CHECK(wrong == 0);
+            // Rails: a full that powers off (F7/D7) never hands its rails to the partial; F4 (the old way) does.
+            CHECK(m.partials_on_full_rails == (full == 0xF4 ? 1 : 0));
+            // Settle re-drives A->B again, the next partial is B->C.
+            EmitStep(P.p.Settle(pb, 0xFC, SettleKind::kRedrive), m);
+            for (size_t i = 0; i < kLen; i++) wrong += m.transitions[i] != ((pa[i] != 0) != (pb[i] != 0));
+            EmitStep(P.p.Partial(pc, 0xFC), m);
+            for (size_t i = 0; i < kLen; i++) wrong += m.transitions[i] != ((pb[i] != 0) != (pc[i] != 0));
+            CHECK(wrong == 0);
+            CHECK(m.partials_on_full_rails == (full == 0xF4 ? 1 : 0));  // only the first partial after the full
+        }
+    }
+    // Every partial powering off (PWROFF 1): never on full rails either.
+    {
+        Plan P;
+        PanelModel m(kLen, true);
+        EmitStep(P.p.Rebase(pa, 0xF4), m);
+        EmitStep(P.p.Partial(pb, PartialCtrl(0xFC, true, false)), m);
+        CHECK(m.partials_on_full_rails == 1);  // F4 left them on: PWROFF alone does not fix the first one
+        EmitStep(P.p.Rebase(pa, 0xF7), m);
+        EmitStep(P.p.Partial(pb, 0xFF), m);
+        CHECK(m.partials_on_full_rails == 1 && m.rails == 0);
+    }
+}
+
+// t-0550: inverse clean (FULL INV): two Display Mode 2 pushes; every pixel is driven, DC balanced, exact end state.
+static void TestInverseClean() {
+    Frame A(0x0F), B(0x3C);
+    Plan P;
+    P.p.Rebase(A.data(), 0xF7);
+    Step s1 = P.p.CleanStart(B.data(), 0xFC);
+    CHECK(s1.push && !s1.full && P.p.clean_pending());
+    CHECK(Emit(s1) == "C3C D80 RAM26:0F RAM24:C3 C22 DFC C20");  // old = A (glass), new = ~B
+    CHECK(!P.p.Settle(B.data(), 0xFC, SettleKind::kRedrive).push);  // no settle between the two pushes
+    Step s2 = P.p.CleanFinish(0xFC);
+    CHECK(Emit(s2) == "C3C D80 RAM26:C3 RAM24:3C C22 DFC C20");  // ~B -> B
+    CHECK(!P.p.clean_pending() && !P.p.CleanFinish(0xFC).push);
+    CHECK(!P.p.Settle(B.data(), 0xFC, SettleKind::kRedrive).push);  // nothing to re-drive after a clean
+    CHECK(Emit(P.p.Partial(A.data(), 0xFC)) == "C3C D80 RAM26:3C RAM24:0F C22 DFC C20");  // next partial from B
+    // Legacy / unstaged: no clean.
+    Plan L(Style::kNew);
+    L.p.Rebase(A.data(), 0xF4);
+    CHECK(!L.p.CleanStart(B.data(), 0xFC).push);
+    Plan U;
+    CHECK(!U.p.CleanStart(B.data(), 0xFC).push);
+
+    // Panel model, per pixel (0/1 bytes): unchanged pixels make a round trip (2 transitions, DC 0), changed pixels
+    // one transition, all end exactly at B.
+    uint8_t pa[kLen], pb[kLen];
+    // Whole bytes per model pixel (0x00 black / 0xFF white) so the plan's bitwise inverse is a pixel inverse.
+    for (size_t i = 0; i < kLen; i++) { pa[i] = (i % 3) ? 0xFF : 0x00; pb[i] = (i % 4) ? 0xFF : 0x00; }
+    for (bool pp : {true, false}) {
+        Plan Q;
+        PanelModel m(kLen, pp);
+        EmitStep(Q.p.Rebase(pa, 0xF7), m);
+        std::vector<int> dc0 = m.dc, tr(kLen, 0);
+        EmitStep(Q.p.CleanStart(pb, 0xFC), m);
+        for (size_t i = 0; i < kLen; i++) tr[i] += m.transitions[i];
+        EmitStep(Q.p.CleanFinish(0xFC), m);
+        int bad = 0;
+        for (size_t i = 0; i < kLen; i++) {
+            tr[i] += m.transitions[i];
+            const bool changed = (pa[i] != 0) != (pb[i] != 0);
+            bad += tr[i] != (changed ? 1 : 2);
+            if (!changed) bad += m.dc[i] != dc0[i];
+            bad += (m.v[i] > 0.5) != (pb[i] != 0);
+        }
+        CHECK(bad == 0);
+        // An interrupted clean (a partial before CleanFinish) still diffs against the glass (~B).
+        Plan R;
+        PanelModel r(kLen, pp);
+        EmitStep(R.p.Rebase(pa, 0xF7), r);
+        EmitStep(R.p.CleanStart(pb, 0xFC), r);
+        EmitStep(R.p.Partial(pa, 0xFC), r);
+        int bad2 = 0;
+        for (size_t i = 0; i < kLen; i++) bad2 += r.transitions[i] != ((pb[i] == 0) != (pa[i] != 0));
+        CHECK(bad2 == 0);
+    }
+}
+
 int main() {
+    TestCtrlBytes();
+    TestStateAfterFull();
+    TestInverseClean();
     TestFix();
     TestLegacy();
     TestNoHistory();

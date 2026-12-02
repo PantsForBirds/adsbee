@@ -257,8 +257,16 @@ bool DisplayEpdW21::IsBusy() {
   return busy;
 }
 
-void DisplayEpdW21::NoteActivation(RefreshClass cls, int64_t push_start_us) {
+void DisplayEpdW21::NoteActivation(RefreshClass cls, int64_t push_start_us, uint8_t ctrl, uint8_t flags) {
   const int64_t now = esp_timer_get_time();
+  PushRecord& r = push_log_[push_log_n_ % kPushLogLen];
+  r = PushRecord{};
+  r.t_ms  = (uint32_t)(now / 1000);
+  r.cls   = (uint8_t)cls;
+  r.ctrl  = ctrl;
+  r.flags = flags | next_flags_;
+  next_flags_ = 0;
+  push_log_n_++;
   timing_.push[(int)cls].Add((uint32_t)(now - push_start_us));
   pending_class_     = cls;
   refresh_pending_   = true;
@@ -269,6 +277,10 @@ void DisplayEpdW21::NoteActivation(RefreshClass cls, int64_t push_start_us) {
 void DisplayEpdW21::NoteIdle(int64_t now_us) {
   if (!refresh_pending_) return;
   timing_.busy[(int)pending_class_].Add((uint32_t)(now_us - activation_us_));
+  if (push_log_n_ > 0) {
+    PushRecord& r = push_log_[(push_log_n_ - 1) % kPushLogLen];
+    if (r.busy_ms == 0) r.busy_ms = (uint32_t)((now_us - activation_us_ + 500) / 1000);
+  }
   refresh_pending_ = false;
 }
 
@@ -306,7 +318,7 @@ void DisplayEpdW21::Display(uint8_t* image) {
   gpio_set_level(config_.cs_pin, 1);
 
   TriggerFastUpdate();
-  NoteActivation(RefreshClass::kOther, start);
+  NoteActivation(RefreshClass::kOther, start, 0xC4);
 
   // Release and return without waiting; the caller polls IsBusy(). A full
   // refresh disturbs the partial baseline, so the next DisplayFast() must
@@ -670,9 +682,61 @@ void DisplayEpdW21::Execute(const epd::Step& step, RefreshClass cls, int64_t sta
   } sink{this};
   AcquireBus();
   epd::EmitStep(step, sink);
-  NoteActivation(cls, start_us);
+  const uint8_t flags = (step.ram26 ? 1 : 0) | (step.temp >= 0 ? 2 : 0) | (step.border >= 0 ? 4 : 0);
+  NoteActivation(cls, start_us, step.ctrl, flags);
   ReleaseBus();
-  reuse_ok_ = !step.full;  // after a partial its Display Mode 2 LUT is loaded and clock + analog are on
+  // After a partial that left clock + analog on, its Display Mode 2 LUT is loaded and the rails are up (CC/0C ok).
+  reuse_ok_ = !step.full && epd::LeavesAnalogOn(step.ctrl);
+  if (step.full) reset_before_partial_ = tuning_.reset_after_full && tuning_.style == epd::Style::kFix;
+}
+
+void DisplayEpdW21::ReinitForPartial() {
+  // Good Display EPD_Dis_Part / Waveshare EPD_2IN7_V2_Display_Partial pulse RST before a partial. RAM content is
+  // kept (FIX writes both banks anyway); registers return to POR, so restore the panel config and the internal
+  // temperature sensor (0x18 = 0x80); 0x22 = 0xFC of the partial loads temperature + the Display Mode 2 LUT.
+  HwReset();
+  WaitBusy();
+  AcquireBus();
+  WriteCommand(0x12);  // SWRESET
+  ReleaseBus();
+  WaitBusy();
+  AcquireBus();
+  WriteCommand(0x18);
+  WriteData(0x80);
+  WriteCommand(0x01);
+  WriteData(0x07);
+  WriteData(0x01);
+  WriteData(0x00);
+  WriteCommand(0x11);
+  WriteData(0x03);
+  WriteCommand(0x44);
+  WriteData(0x00);
+  WriteData(0x15);
+  WriteCommand(0x45);
+  WriteData(0x00);
+  WriteData(0x00);
+  WriteData(0x07);
+  WriteData(0x01);
+  ReleaseBus();
+  reset_before_partial_ = false;
+  next_flags_ |= 8;
+}
+
+uint8_t DisplayEpdW21::PartialCtrlByte(RefreshClass cls) const {
+  // 0xFC: load temperature + the OTP Display Mode 2 LUT, enable clock + analog, display, leave them on. EXPERIMENTAL
+  // tuning may reuse the loaded LUT (0xCC / 0x0C), but only right after another partial that left analog on.
+  uint8_t ctrl = 0xFC;
+  if (reuse_ok_) ctrl = (cls == RefreshClass::kSettle) ? tuning_.settle_ctrl : tuning_.partial_ctrl;
+  return epd::PartialCtrl(ctrl, tuning_.part_poweroff, tuning_.style != epd::Style::kFix);
+}
+
+void DisplayEpdW21::PushFollowUp() {
+  if (!plan_.clean_pending()) return;
+  if (tuning_.lut >= 0 || reinit_pending_ || !plan_.staged()) {
+    plan_.Invalidate();
+    return;
+  }
+  Execute(plan_.CleanFinish(PartialCtrlByte(RefreshClass::kFull)), RefreshClass::kFull, esp_timer_get_time());
 }
 
 void DisplayEpdW21::PrepareOtpPath() {
@@ -691,7 +755,8 @@ bool DisplayEpdW21::InitPartial(const uint8_t* base, bool wait) {
   // EPD_SetRAMValue_BaseMap), Display Mode 1. 0x37 only in the legacy styles (epd_ram_plan.hh).
   PrepareOtpPath();
   const int64_t start = esp_timer_get_time();
-  Execute(plan_.Rebase(base, FullCtrlByte()), RefreshClass::kFull, start);
+  plan_.set_options(epd::Options{tuning_.full_border, tuning_.part_border});
+  Execute(plan_.Rebase(base, FullCtrlByte(), FullForcedTemp()), RefreshClass::kFull, start);
   if (wait) WaitBusy();
   return true;
 }
@@ -708,12 +773,10 @@ void DisplayEpdW21::DisplayFast(uint8_t* image, RefreshClass cls) {
     InitPartial(image, /*wait=*/false);
     return;
   }
-  // 0x22 = 0xFC: load temperature + the OTP Display Mode 2 LUT, enable clock + analog, display. EXPERIMENTAL tuning
-  // may reuse the loaded LUT (0xCC / 0x0C), but only right after another partial.
-  uint8_t ctrl = 0xFC;
-  if (reuse_ok_) ctrl = (cls == RefreshClass::kSettle) ? tuning_.settle_ctrl : tuning_.partial_ctrl;
   const int64_t start = esp_timer_get_time();
-  Execute(plan_.Partial(image, ctrl), cls, start);
+  if (reset_before_partial_) ReinitForPartial();
+  plan_.set_options(epd::Options{tuning_.full_border, tuning_.part_border});
+  Execute(plan_.Partial(image, PartialCtrlByte(cls)), cls, start);
 }
 
 bool DisplayEpdW21::DisplaySettle() {
@@ -722,9 +785,9 @@ bool DisplayEpdW21::DisplaySettle() {
     return true;
   }
   if (reinit_pending_ || !plan_.staged()) return false;
-  const uint8_t ctrl = reuse_ok_ ? tuning_.settle_ctrl : 0xFC;
-  const epd::Step step = plan_.Settle(canvas_->data(), ctrl, tuning_.settle_kind);
+  const epd::Step step = plan_.Settle(canvas_->data(), PartialCtrlByte(RefreshClass::kSettle), tuning_.settle_kind);
   if (!step.push) return false;
+  if (reset_before_partial_) ReinitForPartial();
   Execute(step, RefreshClass::kSettle, esp_timer_get_time());
   return true;
 }
@@ -732,6 +795,15 @@ bool DisplayEpdW21::DisplaySettle() {
 void DisplayEpdW21::DisplayFastRebase(uint8_t* image) {
   if (tuning_.lut >= 0) {
     RebaseTunedLut(image);  // EXPERIMENTAL register-LUT path (t-0531 tuning)
+    return;
+  }
+  if (tuning_.full_mode == Tuning::FullMode::kInverse && tuning_.style == epd::Style::kFix && plan_.staged() &&
+      plan_.has_history() && !reinit_pending_) {
+    // Inverse clean: two OTP partials, the second from PushFollowUp() when the panel is idle again.
+    const int64_t start = esp_timer_get_time();
+    if (reset_before_partial_) ReinitForPartial();
+    plan_.set_options(epd::Options{tuning_.full_border, tuning_.part_border});
+    Execute(plan_.CleanStart(image, PartialCtrlByte(RefreshClass::kFull)), RefreshClass::kFull, start);
     return;
   }
   InitPartial(image, /*wait=*/false);  // full refresh + new partial base; caller polls IsBusy()
@@ -754,8 +826,14 @@ void DisplayEpdW21::SetTuning(const Tuning& t) {
   if (n.settle_passes > 12) n.settle_passes = 12;
   if ((int)n.style > (int)epd::Style::kOld) n.style = epd::Style::kFix;
   if ((int)n.settle_kind > (int)epd::SettleKind::kHold) n.settle_kind = epd::SettleKind::kRedrive;
+  if ((int)n.full_mode > (int)Tuning::FullMode::kInverse) n.full_mode = kDefaultFullMode;
+  if (n.full_temp_c < 0 || n.full_temp_c > 127) n.full_temp_c = kDefaultFullTempC;
   const bool path_changed = n.lut != tuning_.lut || (n.lut >= 0 && n.lut_frames != tuning_.lut_frames) ||
                             n.style != tuning_.style;
+  // A change of the full refresh shows itself at once: the next push is a full with the new settings.
+  const bool full_changed = n.full_mode != tuning_.full_mode || n.full_temp_c != tuning_.full_temp_c ||
+                            n.full_poweroff != tuning_.full_poweroff || n.full_border != tuning_.full_border;
+  if (!n.reset_after_full) reset_before_partial_ = false;
   const bool leaves_lut = tuning_.lut >= 0 && n.lut < 0;
   tuning_ = n;
   plan_.set_style(n.style);
@@ -766,12 +844,19 @@ void DisplayEpdW21::SetTuning(const Tuning& t) {
     // Back to the OTP path, or to FIX, after 0x37 may have been overwritten: hardware-reset the controller first.
     if (leaves_lut || n.style == epd::Style::kFix) reinit_pending_ = true;
   }
+  if (path_changed || full_changed) ForceFull();
 }
 
 uint8_t DisplayEpdW21::FullCtrlByte() const {
-  // 0xF4 (0xF7 & ~0x03): sensed temperature, OTP full LUT, display, analog stays on. 0xD4: the fast full after
-  // forcing 100 C (Execute() and RebaseTunedLut() write 0x1A first).
-  return tuning_.fast_full ? 0xD4 : 0xF4;
+  // 0xF4: sensed temperature, OTP Display Mode 1 LUT, display. 0xD4: the same without re-sensing, after 0x1A forced
+  // the temperature (FullForcedTemp()). Bits 1:0 (FIX + full_poweroff): then disable analog + OSC (0xF7 / 0xD7).
+  const bool fast = tuning_.full_mode == Tuning::FullMode::kFast;
+  return epd::FullCtrl(fast ? epd::FullKind::kForcedTemp : epd::FullKind::kSensed, tuning_.full_poweroff,
+                       tuning_.style != epd::Style::kFix);
+}
+
+int DisplayEpdW21::FullForcedTemp() const {
+  return tuning_.full_mode == Tuning::FullMode::kFast ? tuning_.full_temp_c : -1;
 }
 
 void DisplayEpdW21::RebaseTunedLut(const uint8_t* base) {
@@ -789,9 +874,9 @@ void DisplayEpdW21::RebaseTunedLut(const uint8_t* base) {
   WriteRamFull(0x24, base);
   WriteRamFull(0x26, base);
   const uint8_t full_ctrl = FullCtrlByte();
-  if (full_ctrl == 0xD4) {  // fast full: force 100 C first
+  if (FullForcedTemp() >= 0) {  // fast full: force the temperature first
     WriteCommand(0x1A);
-    WriteData(0x64);
+    WriteData((uint8_t)FullForcedTemp());
     WriteData(0x00);
   }
   WriteCommand(0x22);

@@ -322,8 +322,10 @@ void WingletApp::Update() {
         // loop (full on screen change, 6 settle passes of the unchanged image, also after a full).
         const DisplayEpdW21::Tuning& tune = d.epd.tuning();
         const bool style_new = tune.style == epd::Style::kNew;
-        if (tune.style != epd_style_) {  // the driver re-stages on its next push: make there be one
+        if (tune.style != epd_style_ || d.epd.restage_seq() != epd_restage_seq_) {
+            // the driver re-stages (full refresh) on its next push: make there be one
             epd_style_ = tune.style;
+            epd_restage_seq_ = d.epd.restage_seq();
             d.epd_refresh.NoteUrgent();
         }
         {
@@ -367,7 +369,9 @@ void WingletApp::Update() {
                 d.epd.DisplaySettle();  // re-drive the last change, non-blocking
             }
         };
-        if (!epd_busy) {
+        if (!epd_busy && d.epd.FollowUpPending()) {
+            d.epd.PushFollowUp();  // second half of an inverse clean (FULL,INV); a key frame drawn ahead waits for it
+        } else if (!epd_busy) {
             if (epd_ahead_ != winglet_ui::RefreshKind::kNone) {
                 push(epd_ahead_);  // drawn ahead while the panel was busy
                 epd_ahead_ = winglet_ui::RefreshKind::kNone;

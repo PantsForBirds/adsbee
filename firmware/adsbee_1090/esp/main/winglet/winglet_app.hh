@@ -90,6 +90,7 @@ class WingletApp {
     winglet_ui::RefreshKind epd_ahead_ = winglet_ui::RefreshKind::kNone;
     // The e-paper A/B style last seen (AT+WINGLET_TEST=EPD,STYLE; t-0543).
     epd::Style epd_style_ = epd::Style::kFix;
+    uint32_t epd_restage_seq_ = 0;  // DisplayEpdW21::restage_seq() seen (t-0550: a FULL/AFTERFULL change re-stages)
 
     // GNSS diagnostics from the RP2040 (kAddrGnssDiag), asked for once a second by UpdateGnssDiag().
     void UpdateGnssDiag(int64_t now_us);
