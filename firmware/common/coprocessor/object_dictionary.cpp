@@ -8,6 +8,7 @@
 #include "device_info.hh"
 #include "esp32_firmware_check.hh"
 #include "esp32_health_monitor.hh"
+#include "esp32_self_test.hh"
 #include "esp_app_desc.h"
 #include "esp32_mlat_sync.hh"
 #include "esp_system.h"
@@ -273,7 +274,7 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             ESP32TestRequest request;
             memcpy(&request, buf, sizeof(request));
             request.command[ESP32TestRequest::kCommandMaxLen] = '\0';
-            if (xQueueSend(esp32_test_request_queue, &request, 0) != pdTRUE) {
+            if (!Esp32SelfTest::Submit(request)) {
                 CONSOLE_ERROR("ObjectDictionary::SetBytes", "ESP32 test busy, dropped '%s'.", request.command);
                 return false;
             }

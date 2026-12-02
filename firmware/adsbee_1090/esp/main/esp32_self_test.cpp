@@ -244,12 +244,22 @@ void TestTask(void*) {
 namespace Esp32SelfTest {
 
 void Init() {
+    // Only the request queue at boot: the task (4 KB of internal RAM) is created by the first request (Submit()).
     object_dictionary.esp32_test_request_queue = xQueueCreate(1, sizeof(ObjectDictionary::ESP32TestRequest));
-    if (object_dictionary.esp32_test_request_queue == nullptr ||
-        xTaskCreatePinnedToCoreWithCaps(TestTask, "esp32_test", kTaskStackBytes, nullptr, kTaskPriority, nullptr,
+    if (object_dictionary.esp32_test_request_queue == nullptr) CONSOLE_ERROR(kTag, "Self-test queue not created.");
+}
+
+bool Submit(const ObjectDictionary::ESP32TestRequest& request) {
+    static TaskHandle_t task = nullptr;
+    if (object_dictionary.esp32_test_request_queue == nullptr) return false;
+    if (task == nullptr &&
+        xTaskCreatePinnedToCoreWithCaps(TestTask, "esp32_test", kTaskStackBytes, nullptr, kTaskPriority, &task,
                                         tskNO_AFFINITY, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) != pdPASS) {
-        CONSOLE_ERROR(kTag, "Self-test task not started.");
+        task = nullptr;
+        CONSOLE_ERROR(kTag, "Self-test task not started (internal RAM).");
+        return false;
     }
+    return xQueueSend(object_dictionary.esp32_test_request_queue, &request, 0) == pdTRUE;
 }
 
 }  // namespace Esp32SelfTest

@@ -8,9 +8,14 @@
 // and re-checks the pattern after each one. FAIL names the cycle, the first changed address and value, and whether the
 // changed bytes look like text (flash content showing up in RAM). t-0532: a flash write corrupted RAM on the Winglet.
 
+#include "object_dictionary.hh"
+
 namespace Esp32SelfTest {
 
-// app_main: creates the request queue (ObjectDictionary::esp32_test_request_queue) and the test task.
+// app_main: creates the request queue (ObjectDictionary::esp32_test_request_queue).
 void Init();
+// SPI task (ObjectDictionary kAddrESP32Test): queues a request, creating the test task on first use (so a board that
+// never runs a test doesn't spend its 4 KB stack). False if busy or out of memory.
+bool Submit(const ObjectDictionary::ESP32TestRequest& request);
 
 }  // namespace Esp32SelfTest
