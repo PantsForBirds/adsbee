@@ -1,4 +1,5 @@
 #include "bq27427.hh"
+#include "winglet_i2c.hh"  // bounded transactions (t-0532)
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -248,13 +249,13 @@ esp_err_t Bq27427::WriteSubCmd(uint16_t subcmd) {
     static_cast<uint8_t>(subcmd & 0xFF),
     static_cast<uint8_t>(subcmd >> 8),
   };
-  return i2c_master_transmit(i2c_handle_, buf, sizeof(buf), -1);
+  return WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
 }
 
 esp_err_t Bq27427::ReadWord(uint8_t cmd, uint16_t* out) {
   uint8_t buf[2] = {};
-  esp_err_t ret = i2c_master_transmit_receive(i2c_handle_, &cmd, 1,
-                                               buf, sizeof(buf), -1);
+  esp_err_t ret = WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &cmd, 1,
+                                               buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
   if (ret != ESP_OK) return ret;
   *out = static_cast<uint16_t>(buf[0]) | (static_cast<uint16_t>(buf[1]) << 8);
   return ESP_OK;
@@ -271,11 +272,11 @@ esp_err_t Bq27427::ReadWordSigned(uint8_t cmd, int16_t* out) {
 
 esp_err_t Bq27427::WriteByte(uint8_t cmd, uint8_t value) {
   uint8_t buf[2] = {cmd, value};
-  return i2c_master_transmit(i2c_handle_, buf, sizeof(buf), -1);
+  return WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
 }
 
 esp_err_t Bq27427::ReadByte(uint8_t cmd, uint8_t* out) {
-  return i2c_master_transmit_receive(i2c_handle_, &cmd, 1, out, 1, -1);
+  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &cmd, 1, out, 1, WingletI2c::kXferTimeoutMs));
 }
 
 esp_err_t Bq27427::WaitFlag(uint16_t mask, bool set, uint32_t timeout_ms) {

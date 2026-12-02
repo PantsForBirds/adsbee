@@ -1,4 +1,5 @@
 #include "fxl6408.hh"
+#include "winglet_i2c.hh"  // bounded transactions (t-0532)
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -376,7 +377,7 @@ bool Fxl6408::ReadPin(fxl6408_pin_t pin, bool* level) {
 
 esp_err_t Fxl6408::WriteReg(uint8_t reg, uint8_t value) {
   uint8_t buf[2] = {reg, value};
-  esp_err_t ret = i2c_master_transmit(i2c_handle_, buf, sizeof(buf), -1);
+  esp_err_t ret = WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
   if (ret != ESP_OK) {
     ESP_LOGE(kTag, "WriteReg 0x%02X failed: %s", reg, esp_err_to_name(ret));
   }
@@ -384,7 +385,7 @@ esp_err_t Fxl6408::WriteReg(uint8_t reg, uint8_t value) {
 }
 
 esp_err_t Fxl6408::ReadReg(uint8_t reg, uint8_t* value) {
-  esp_err_t ret = i2c_master_transmit_receive(i2c_handle_, &reg, 1, value, 1, -1);
+  esp_err_t ret = WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &reg, 1, value, 1, WingletI2c::kXferTimeoutMs));
   if (ret != ESP_OK) {
     ESP_LOGE(kTag, "ReadReg 0x%02X failed: %s", reg, esp_err_to_name(ret));
   }

@@ -1,4 +1,5 @@
 #include "spa06_003.hh"
+#include "winglet_i2c.hh"  // bounded transactions (t-0532)
 
 #include <cmath>
 #include "esp_log.h"
@@ -382,16 +383,16 @@ int32_t Spl06003::GetScaleFactor(uint8_t osr) {
 
 esp_err_t Spl06003::WriteRegister(Register reg, uint8_t value) {
   uint8_t buf[2] = {static_cast<uint8_t>(reg), value};
-  return i2c_master_transmit(i2c_handle_, buf, sizeof(buf), -1);
+  return WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
 }
 
 esp_err_t Spl06003::ReadRegister(Register reg, uint8_t* value) {
   uint8_t reg_addr = static_cast<uint8_t>(reg);
-  return i2c_master_transmit_receive(i2c_handle_, &reg_addr, 1, value, 1, -1);
+  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &reg_addr, 1, value, 1, WingletI2c::kXferTimeoutMs));
 }
 
 esp_err_t Spl06003::ReadRegisters(Register start_reg, uint8_t* buf,
                                    size_t len) {
   uint8_t reg_addr = static_cast<uint8_t>(start_reg);
-  return i2c_master_transmit_receive(i2c_handle_, &reg_addr, 1, buf, len, -1);
+  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &reg_addr, 1, buf, len, WingletI2c::kXferTimeoutMs));
 }

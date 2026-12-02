@@ -1,4 +1,5 @@
 #include "mp2722.hh"
+#include "winglet_i2c.hh"  // bounded transactions (t-0532)
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -178,11 +179,11 @@ bool Mp2722::KickWatchdog() {
 
 esp_err_t Mp2722::WriteReg(uint8_t reg, uint8_t value) {
   uint8_t buf[2] = {reg, value};
-  return i2c_master_transmit(i2c_handle_, buf, sizeof(buf), -1);
+  return WingletI2c::Check(i2c_master_transmit(i2c_handle_, buf, sizeof(buf), WingletI2c::kXferTimeoutMs));
 }
 
 esp_err_t Mp2722::ReadReg(uint8_t reg, uint8_t* value) {
-  return i2c_master_transmit_receive(i2c_handle_, &reg, 1, value, 1, -1);
+  return WingletI2c::Check(i2c_master_transmit_receive(i2c_handle_, &reg, 1, value, 1, WingletI2c::kXferTimeoutMs));
 }
 
 esp_err_t Mp2722::ModifyReg(uint8_t reg, uint8_t mask, uint8_t value) {

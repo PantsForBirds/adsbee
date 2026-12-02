@@ -15,6 +15,7 @@
 #include "peripherals/epd/gui/ui_settings_store.hh"  // UI settings in NVS, front light
 #include "settings.hh"
 #include "winglet_gdl90.hh"
+#include "winglet_i2c.hh"
 
 namespace {
 
@@ -164,6 +165,7 @@ void WingletApp::Update() {
     Devices& d = *d_;
     const WingletBoardConfig& board = d.board;
 
+    WingletI2c::RecoverIfNeeded();  // a timed-out I2C transaction since the last pass: reset the bus first
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWLight);
     d.ltr.Update();
     const float ambient = d.ltr.GetAmbientLevel();
