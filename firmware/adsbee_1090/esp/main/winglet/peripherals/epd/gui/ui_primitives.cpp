@@ -1,5 +1,6 @@
 #include "ui_primitives.hh"
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -107,16 +108,55 @@ bool LineTriviallyOffscreen(const Canvas& c, int x0, int y0, int x1, int y1) {
            (y0 < 0 && y1 < 0) || (y0 >= c.height() && y1 >= c.height());
 }
 
+// Endpoints farther than this from the origin (an aircraft or a map point far off-scope at a short range, or a
+// NaN / overflowed projection) are clipped to a box of this half-size before the walk (t-0532): the walk costs one
+// step per pixel of length, and a segment to such a point used to take minutes (or, near INT_MIN, never end) on
+// the main task. On-screen pixels of segments within the box are unchanged.
+constexpr int kFarPx = 1 << 14;
+
+// Liang-Barsky clip of a segment to [-kFarPx, kFarPx]^2; false if it misses the box.
+bool ClipToFarBox(int& x0, int& y0, int& x1, int& y1) {
+    const double ax = x0, ay = y0, dx = (double)x1 - x0, dy = (double)y1 - y0;
+    double t0 = 0, t1 = 1;
+    const double p[4] = {-dx, dx, -dy, dy};
+    const double q[4] = {ax + kFarPx, kFarPx - ax, ay + kFarPx, kFarPx - ay};
+    for (int k = 0; k < 4; k++) {
+        if (p[k] == 0) {
+            if (q[k] < 0) return false;
+            continue;
+        }
+        const double r = q[k] / p[k];
+        if (p[k] < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+        else          { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    x1 = (int)lround(ax + t1 * dx); y1 = (int)lround(ay + t1 * dy);
+    x0 = (int)lround(ax + t0 * dx); y0 = (int)lround(ay + t0 * dy);
+    return true;
+}
+
+bool IsFar(int v) { return v > kFarPx || v < -kFarPx; }
+
 // Shared Bresenham. If on<=0, draws solid; else dashes with the given phase and
 // returns the ending phase (for continuous dashing across chained segments).
 int BresenhamLine(Canvas& c, int x0, int y0, int x1, int y1, int on, int off, uint16_t color,
                   int phase) {
+    if (IsFar(x0) || IsFar(y0) || IsFar(x1) || IsFar(y1)) {
+        if (!ClipToFarBox(x0, y0, x1, y1)) return phase;
+    }
     int dx = abs(x1 - x0), dy = abs(y1 - y0);
     int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
     int err = dx - dy;
     int period = (on > 0) ? (on + off) : 1;
     int i = phase % period;
+    const int w = c.width(), h = c.height();
     while (true) {
+        // Off the canvas and moving away from it: no pixel left to draw. Count the remaining steps (Chebyshev
+        // length + 1) so the dash phase comes out as if walked (t-0532).
+        // (sx is -1 when x never moves: x0 < 0 then stays off; x0 >= w then is caught by the trivial check.)
+        if ((sx > 0 ? x0 >= w : x0 < 0) || (sy > 0 ? y0 >= h : y0 < 0)) {
+            i += std::max(abs(x1 - x0), abs(y1 - y0)) + 1;
+            break;
+        }
         if (on <= 0 || (i % period) < on) SetPixelSafe(c, x0, y0, color);
         i++;
         if (x0 == x1 && y0 == y1) break;
@@ -208,9 +248,8 @@ void FillPolygon(Canvas& c, const float* xs, const float* ys, int n, uint16_t co
         if (ys[i] < min_yf) min_yf = ys[i];
         if (ys[i] > max_yf) max_yf = ys[i];
     }
-    int y0 = (int)floorf(min_yf), y1 = (int)ceilf(max_yf);
-    if (y0 < 0) y0 = 0;
-    if (y1 >= c.height()) y1 = c.height() - 1;
+    if (!(min_yf < c.height()) || !(max_yf >= 0)) return;  // off-canvas or NaN
+    int y0 = min_yf < 0 ? 0 : (int)floorf(min_yf), y1 = max_yf >= c.height() ? c.height() - 1 : (int)ceilf(max_yf);
 
     for (int y = y0; y <= y1; y++) {
         float yc = y + 0.5f;  // sample at pixel center
@@ -237,8 +276,10 @@ void FillPolygon(Canvas& c, const float* xs, const float* ys, int n, uint16_t co
         }
         // Fill spans between crossing pairs.
         for (int i = 0; i + 1 < nc; i += 2) {
-            int xa = (int)ceilf(xcross[i] - 0.5f);
-            int xb = (int)floorf(xcross[i + 1] - 0.5f);
+            // Clipped to the canvas (t-0532): a crossing far off-canvas used to cost one call per pixel of span.
+            const float fa = std::max(xcross[i] - 0.5f, -1.0f), fb = std::min(xcross[i + 1] - 0.5f, (float)c.width());
+            if (!(fa <= fb)) continue;
+            const int xa = (int)ceilf(fa), xb = (int)floorf(fb);
             for (int x = xa; x <= xb; x++) SetPixelSafe(c, x, y, color);
         }
     }

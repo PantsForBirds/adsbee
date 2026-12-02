@@ -94,6 +94,12 @@ void DrawBlockWater(Canvas& canvas, const ParsedBlock& b, const BlockProjection&
             if (xb < 0 || xa >= canvas.width() || yb < 0 || ya >= canvas.height()) continue;
             bool boundary = land_neighbor(lx - 1, ly) || land_neighbor(lx + 1, ly) ||
                             land_neighbor(lx, ly - 1) || land_neighbor(lx, ly + 1);
+            // Clipped to the canvas (t-0532): zoomed far in, a sample's rect can be much larger than the screen.
+            // The interior dot pattern is in screen space, so clipping changes no pixel.
+            if (xa < 0) xa = 0;
+            if (ya < 0) ya = 0;
+            if (xb > canvas.width()) xb = canvas.width();
+            if (yb > canvas.height()) yb = canvas.height();
             for (int sy = ya; sy < yb; sy++) {
                 for (int sx = xa; sx < xb; sx++) {
                     if (boundary) {

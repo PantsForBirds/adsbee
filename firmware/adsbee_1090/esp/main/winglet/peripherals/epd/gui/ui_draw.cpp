@@ -47,9 +47,8 @@ void FillPolygonD(Canvas& c, const double* xs, const double* ys, int n, uint16_t
     if (n < 3) return;
     double mn = ys[0], mx = ys[0];
     for (int i = 1; i < n; i++) { mn = std::min(mn, ys[i]); mx = std::max(mx, ys[i]); }
-    int y0 = (int)std::floor(mn), y1 = (int)std::ceil(mx);
-    if (y0 < 0) y0 = 0;
-    if (y1 >= c.height()) y1 = c.height() - 1;
+    if (!(mn < c.height()) || !(mx >= 0)) return;  // off-canvas or NaN
+    int y0 = mn < 0 ? 0 : (int)std::floor(mn), y1 = mx >= c.height() ? c.height() - 1 : (int)std::ceil(mx);
     for (int y = y0; y <= y1; y++) {
         const double yc = (double)(float)(y + 0.5);
         double xc[8];
@@ -64,7 +63,10 @@ void FillPolygonD(Canvas& c, const double* xs, const double* ys, int n, uint16_t
         }
         std::sort(xc, xc + nx);
         for (int i = 0; i + 1 < nx; i += 2) {
-            const int xa = (int)std::ceil(xc[i] - 0.5), xb = (int)std::floor(xc[i + 1] - 0.5);
+            // Clipped to the canvas (t-0532): a crossing far off-canvas used to cost one call per pixel of span.
+            const double fa = std::max(xc[i] - 0.5, -1.0), fb = std::min(xc[i + 1] - 0.5, (double)c.width());
+            if (!(fa <= fb)) continue;
+            const int xa = (int)std::ceil(fa), xb = (int)std::floor(fb);
             for (int x = xa; x <= xb; x++) SetPixelSafe(c, x, y, color);
         }
     }
