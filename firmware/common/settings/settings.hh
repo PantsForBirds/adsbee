@@ -759,12 +759,6 @@ class SettingsManager {
         char part_code[DeviceInfo::kPartCodeLen + 1] = {0};
         char ota_keys[DeviceInfo::kNumOTAKeys][DeviceInfo::kOTAKeyMaxLen + 1] = {{0}};
     };
-    // A request for this many bytes gets the identity without the OTA keys (unique ID and part code only).
-    static constexpr uint16_t kDeviceIdentityNoKeysLen = offsetof(DeviceIdentity, ota_keys);
-    // The two lengths a device identity request or reply may have.
-    static bool DeviceIdentityLenIsValid(uint16_t len) {
-        return len == sizeof(DeviceIdentity) || len == kDeviceIdentityNoKeysLen;
-    }
 
 #ifdef ON_PICO
     /**

@@ -8,54 +8,33 @@
 
 static constexpr char kWingletPartCode[] = "010260008B-20251201-000042";
 
-static SettingsManager::DeviceIdentity FullIdentity() {
-    SettingsManager::DeviceIdentity identity;
-    for (uint16_t i = 0; i < SettingsManager::DeviceIdentity::kUniqueIDNumBytes; i++) identity.unique_id[i] = 0xA0 + i;
-    strncpy(identity.part_code, kWingletPartCode, sizeof(identity.part_code) - 1);
-    for (uint16_t i = 0; i < SettingsManager::DeviceInfo::kNumOTAKeys; i++) memset(identity.ota_keys[i], 'K', 16);
-    return identity;
-}
-
-TEST(DeviceIdentity, KeyFreeLengthIsUniqueIDAndPartCode) {
-    EXPECT_EQ(SettingsManager::kDeviceIdentityNoKeysLen,
-              SettingsManager::DeviceIdentity::kUniqueIDNumBytes + SettingsManager::DeviceInfo::kPartCodeLen + 1);
-    EXPECT_TRUE(SettingsManager::DeviceIdentityLenIsValid(sizeof(SettingsManager::DeviceIdentity)));
-    EXPECT_TRUE(SettingsManager::DeviceIdentityLenIsValid(SettingsManager::kDeviceIdentityNoKeysLen));
-    EXPECT_FALSE(SettingsManager::DeviceIdentityLenIsValid(0));
-    EXPECT_FALSE(SettingsManager::DeviceIdentityLenIsValid(SettingsManager::kDeviceIdentityNoKeysLen - 1));
-    EXPECT_FALSE(SettingsManager::DeviceIdentityLenIsValid(SettingsManager::kDeviceIdentityNoKeysLen + 1));
-    EXPECT_FALSE(SettingsManager::DeviceIdentityLenIsValid(sizeof(SettingsManager::DeviceIdentity) - 1));
-}
-
-// What the RP2040 sends for a key-free request (SPICoprocessor::Write with request.len), decoded as the ESP32 does.
-TEST(DeviceIdentity, KeyFreeWriteCarriesNoKeys) {
-    SettingsManager::DeviceIdentity sent = FullIdentity();
+// The board info as the RP2040 writes it (SPICoprocessor::Write of a BoardInfo), received as the ESP32 does.
+static SPICoprocessorPacket::SCWritePacket BoardInfoOnTheWire(const char* part_code) {
+    ObjectDictionary::BoardInfo sent;
+    strncpy(sent.part_code, part_code, sizeof(sent.part_code) - 1);
     SPICoprocessorPacket::SCWritePacket packet;
-    packet.cmd = ObjectDictionary::SCCommand::kCmdWriteToSlave;
-    packet.addr = ObjectDictionary::Address::kAddrDeviceIdentity;
+    packet.cmd = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck;
+    packet.addr = ObjectDictionary::Address::kAddrBoardInfo;
     packet.offset = 0;
-    packet.len = SettingsManager::kDeviceIdentityNoKeysLen;
+    packet.len = sizeof(sent);
     memcpy(packet.data, &sent, packet.len);
     packet.PopulateCRC();
-
-    SPICoprocessorPacket::SCWritePacket received_packet(packet.GetBuf(), packet.GetBufLenBytes());
-    ASSERT_TRUE(received_packet.IsValid());
-    ASSERT_TRUE(SettingsManager::DeviceIdentityLenIsValid(received_packet.offset + received_packet.len));
-    // No key byte is on the wire.
-    for (uint16_t i = 0; i < received_packet.len; i++) EXPECT_NE(received_packet.data[i], 'K');
-    SettingsManager::DeviceIdentity received;
-    memcpy(&received, received_packet.data, received_packet.len);
-    EXPECT_EQ(memcmp(received.unique_id, sent.unique_id, sizeof(sent.unique_id)), 0);
-    EXPECT_STREQ(received.part_code, kWingletPartCode);
-    for (uint16_t i = 0; i < SettingsManager::DeviceInfo::kNumOTAKeys; i++) EXPECT_STREQ(received.ota_keys[i], "");
+    return SPICoprocessorPacket::SCWritePacket(packet.GetBuf(), packet.GetBufLenBytes());
 }
 
-TEST(BoardIdentity, FromKeyFreeIdentity) {
-    SettingsManager::DeviceIdentity received;  // Keys stay zero, as in a key-free reply.
-    SettingsManager::DeviceIdentity full = FullIdentity();
-    memcpy(&received, &full, SettingsManager::kDeviceIdentityNoKeysLen);
+static void ResetBoardIdentity() { BoardIdentity::Set(0, '\0', SettingsManager::DeviceInfo::kSerialNumberInvalid); }
 
-    ASSERT_TRUE(BoardIdentity::SetFromPartCode(received.part_code));
+TEST(BoardInfo, IsThePartCodeOnly) {
+    EXPECT_EQ(sizeof(ObjectDictionary::BoardInfo), SettingsManager::DeviceInfo::kPartCodeLen + 1u);
+    // One write, no multi-packet transfer.
+    EXPECT_LT(sizeof(ObjectDictionary::BoardInfo), SPICoprocessorPacket::SCWritePacket::kDataMaxLenBytes);
+}
+
+TEST(BoardIdentity, FromBoardInfoWrite) {
+    SPICoprocessorPacket::SCWritePacket received = BoardInfoOnTheWire(kWingletPartCode);
+    ASSERT_TRUE(received.IsValid());
+    ASSERT_TRUE(BoardIdentity::SetFromBoardInfo(received.data, received.len, received.offset));
+
     SettingsManager::DeviceInfo device_info;
     strncpy(device_info.part_code, kWingletPartCode, SettingsManager::DeviceInfo::kPartCodeLen);
     EXPECT_TRUE(BoardIdentity::IsKnown());
@@ -65,13 +44,27 @@ TEST(BoardIdentity, FromKeyFreeIdentity) {
     EXPECT_EQ(BoardIdentity::SerialNumber(), device_info.GetSerialNumber());
     EXPECT_STREQ(BoardIdentity::PartCode(), kWingletPartCode);
     EXPECT_STREQ(BoardIdentity::ProductName(), "ADSBee Winglet");
+    ResetBoardIdentity();
+}
 
-    // An erased part code changes nothing.
-    char erased[SettingsManager::DeviceInfo::kPartCodeLen + 1];
-    memset(erased, 0xFF, SettingsManager::DeviceInfo::kPartCodeLen);
-    erased[SettingsManager::DeviceInfo::kPartCodeLen] = '\0';
-    EXPECT_FALSE(BoardIdentity::SetFromPartCode(erased));
-    EXPECT_TRUE(BoardIdentity::IsWinglet());
+TEST(BoardIdentity, UnprovisionedBoardStaysUnknown) {
+    // An RP2040 without device info sends an empty part code: accepted (the ESP32 acks it), board unknown.
+    SPICoprocessorPacket::SCWritePacket received = BoardInfoOnTheWire("");
+    ASSERT_TRUE(BoardIdentity::SetFromBoardInfo(received.data, received.len, received.offset));
+    EXPECT_FALSE(BoardIdentity::IsKnown());
+    EXPECT_FALSE(BoardIdentity::IsWinglet());
+    EXPECT_STREQ(BoardIdentity::ProductName(), "ADSBee");
 
-    BoardIdentity::Set(0, '\0', SettingsManager::DeviceInfo::kSerialNumberInvalid);
+    // Erased flash (0xFF) is no part code either.
+    ObjectDictionary::BoardInfo erased;
+    memset(erased.part_code, 0xFF, sizeof(erased.part_code));
+    ASSERT_TRUE(BoardIdentity::SetFromBoardInfo((uint8_t*)&erased, sizeof(erased), 0));
+    EXPECT_FALSE(BoardIdentity::IsKnown());
+}
+
+TEST(BoardIdentity, RejectsPartialBoardInfo) {
+    SPICoprocessorPacket::SCWritePacket received = BoardInfoOnTheWire(kWingletPartCode);
+    EXPECT_FALSE(BoardIdentity::SetFromBoardInfo(received.data, received.len - 1, 0));
+    EXPECT_FALSE(BoardIdentity::SetFromBoardInfo(received.data, received.len, 1));
+    EXPECT_FALSE(BoardIdentity::IsKnown());
 }

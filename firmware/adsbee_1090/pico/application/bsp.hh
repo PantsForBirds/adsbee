@@ -41,6 +41,7 @@ class BSP {
         // Board-specific value overrides based on part number stored in flash or EEPROM.
         SettingsManager::DeviceInfo device_info;
         if (settings_manager.GetDeviceInfo(device_info)) {
+            strncpy(part_code, device_info.part_code, SettingsManager::DeviceInfo::kPartCodeLen);
             part_number = device_info.GetPartNumber();
             part_rev = device_info.GetPartRev();
             switch (part_number) {
@@ -72,7 +73,9 @@ class BSP {
 
     bool has_eeprom = false;
 
-    // From the device info, read once at boot (0 and '\0' without device info). The RP2040's answer to "which board".
+    // From the device info, read once at boot (empty, 0 and '\0' without device info). The RP2040's answer to "which
+    // board"; the ESP32 gets the part code at its start (ObjectDictionary::BoardInfo).
+    char part_code[SettingsManager::DeviceInfo::kPartCodeLen + 1] = {0};
     uint32_t part_number = 0;
     char part_rev = '\0';
     bool IsWinglet() const { return part_number == SettingsManager::DeviceInfo::kPNADSBeeWinglet; }

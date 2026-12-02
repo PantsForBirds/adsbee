@@ -3,7 +3,6 @@
 #include <cstring>
 #include <new>
 
-#include "board_identity.hh"
 #include "comms.hh"
 #include "device_info.hh"
 #include "esp_random.h"
@@ -212,9 +211,32 @@ bool AutoUpdateManager::Enabled() { return settings_manager.settings.auto_update
 bool AutoUpdateManager::Online() { return comms_manager.HasIP(); }
 
 bool AutoUpdateManager::GetIdentity(Identity& identity) {
-    // The only request with the OTA keys.
+    // The ESP32's only request for the device identity: it carries the OTA keys, so the shared reply buffer is wiped
+    // right after the copy. One request at a time (the swarm borrows this).
     SettingsManager::DeviceIdentity id;
-    if (!BoardIdentity::Request(id, /*with_keys=*/true)) return false;
+    xSemaphoreTake(identity_mutex_, portMAX_DELAY);
+    object_dictionary.device_identity_valid = false;
+    bool ok = object_dictionary.RequestSCCommand(ObjectDictionary::SCCommandRequest{
+        .command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
+        .addr = ObjectDictionary::Address::kAddrDeviceIdentity,
+        .offset = 0,
+        .len = sizeof(SettingsManager::DeviceIdentity)});
+    uint32_t start_ms = NowMs();
+    while (ok && !object_dictionary.device_identity_valid) {
+        if (NowMs() - start_ms > kIdentityTimeoutMs) {
+            ok = false;
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+    }
+    if (ok) id = object_dictionary.device_identity;
+    object_dictionary.device_identity_valid = false;
+    memset(&object_dictionary.device_identity, 0, sizeof(object_dictionary.device_identity));
+    xSemaphoreGive(identity_mutex_);
+    if (!ok) {
+        CONSOLE_ERROR("AutoUpdateManager::GetIdentity", "No device identity from the RP2040.");  // Two statements.
+        return false;
+    }
     snprintf(identity.unique_id, sizeof(identity.unique_id), "%02X%02X%02X%02X%02X%02X%02X%02X", id.unique_id[0],
              id.unique_id[1], id.unique_id[2], id.unique_id[3], id.unique_id[4], id.unique_id[5], id.unique_id[6],
              id.unique_id[7]);

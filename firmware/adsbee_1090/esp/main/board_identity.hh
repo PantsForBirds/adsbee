@@ -3,40 +3,32 @@
 #include <cstdint>
 #include <cstring>
 
+#include "object_dictionary.hh"
 #include "settings.hh"
 
 /**
- * Which ADSBee 1090 family board this is, from the part code in the RP2040's device info. Read once at boot. The same
- * ESP32 image runs on every board of the family; board-specific behavior checks these at run time (see also
- * HardwareCapabilities for the PSRAM check).
+ * Which ADSBee 1090 family board this is, from the part code in the RP2040's device info. The RP2040 sends it once
+ * per ESP32 start (ObjectDictionary::BoardInfo), right before the settings ADSBeeServer::Init() waits for, so it is
+ * set before anything reads it. The same ESP32 image runs on every board of the family; board-specific behavior
+ * checks these at run time (see also HardwareCapabilities for the PSRAM check).
  */
 class BoardIdentity {
    public:
-    static constexpr uint32_t kRequestTimeoutMs = 5000;
-
     /**
-     * Asks the RP2040 for the key-free device identity and keeps the part code, part number, revision and serial
-     * number. Call from app_main(), after adsbee_server.Init() (the SPI link). Without an answer the board is unknown and
-     * IsWinglet() stays false.
-     * @retval False if the RP2040 didn't answer (true for an answer without a valid part code: unprovisioned board).
+     * Sets the identity from the board info the RP2040 wrote (kAddrBoardInfo). An empty or invalid part code
+     * (unprovisioned board) leaves the board unknown.
+     * @retval False if the write isn't one whole BoardInfo.
      */
-    static bool Detect();
-    /**
-     * Detect(), and while the RP2040 doesn't answer, Detect() again every kRetryIntervalMs from a background task. A
-     * failed request blocks for up to 5 s, so the retries stay out of the main loop.
-     */
-    static void DetectWithRetry();
-    static constexpr uint32_t kRetryIntervalMs = 5000;
+    static bool SetFromBoardInfo(const uint8_t* buf, uint16_t len, uint16_t offset) {
+        if (len != sizeof(ObjectDictionary::BoardInfo) || offset != 0) return false;
+        ObjectDictionary::BoardInfo board_info;
+        memcpy(&board_info, buf, sizeof(board_info));
+        board_info.part_code[SettingsManager::DeviceInfo::kPartCodeLen] = '\0';
+        SetFromPartCode(board_info.part_code);
+        return true;
+    }
 
-    /**
-     * Asks the RP2040 for the device identity and copies it to `identity`. Without keys only the unique ID and part
-     * code are sent. The shared reply buffer in the object dictionary is wiped before this returns, so the OTA keys
-     * are held only by the caller (the auto-updater). One request at a time (Detect() may retry from its own task).
-     * Blocks for up to kRequestTimeoutMs.
-     */
-    static bool Request(SettingsManager::DeviceIdentity& identity, bool with_keys);
-
-    // Sets the identity from a part code (Detect(); host tests). False, and nothing changes, if the code is invalid.
+    // Sets the identity from a part code. False, and nothing changes, if the code is invalid.
     static bool SetFromPartCode(const char* part_code) {
         SettingsManager::DeviceInfo device_info;
         strncpy(device_info.part_code, part_code, SettingsManager::DeviceInfo::kPartCodeLen);

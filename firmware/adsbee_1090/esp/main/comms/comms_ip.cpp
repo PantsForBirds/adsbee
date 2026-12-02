@@ -166,7 +166,7 @@ bool CommsManager::IPInit() {
                       settings_manager.settings.core_network_settings.hostname, err);
         return false;
     }
-    // Instance name: the product, e.g. "ADSBee 1090U" (BoardIdentity::Detect() sets it again once the board is known).
+    // Instance name: the product, e.g. "ADSBee 1090U" (known since the settings arrived).
     mdns_instance_name_set(BoardIdentity::ProductName());
     HeapDiagnostics::Mark("ip_mdns");
 
