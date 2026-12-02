@@ -121,6 +121,8 @@ extern "C" void app_main(void) {
         adsbee_server.Update();
         Esp32HealthMonitor::SetStage(ESP32Health::kStageMlat);
         esp32_mlat_sync.Update();  // Logs for the SPI task's sync pulse handler.
+        // A part code the RP2040 sent late (or not at boot): start the board's code now (t-0532).
+        if (BoardIdentity::Poll(get_time_since_boot_ms()) && BoardIdentity::IsWinglet()) Winglet::Start();
         if (BoardIdentity::IsWinglet()) Winglet::Update();  // sets its own stages
 
         // Yield to the idle task to avoid a watchdog trigger. Note: Delay must be >= 10ms since 100Hz tick is typical.
