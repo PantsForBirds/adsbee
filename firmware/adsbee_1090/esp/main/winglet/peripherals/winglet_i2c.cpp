@@ -4,7 +4,7 @@
 #include <cstring>
 
 #include "esp32_health_monitor.hh"
-#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -14,17 +14,33 @@ namespace WingletI2c {
 
 namespace {
 
-// Internal RAM (.bss): what the driver and its ISR read and write.
-uint8_t tx_bounce[kMaxXferBytes];
-uint8_t rx_bounce[kMaxXferBytes];
+// Allocated on first use (only a Winglet gets here): a board without one keeps only this pointer. PSRAM is fine: the
+// ISR is not IRAM-safe, so it never runs while the cache is off.
+struct State {
+    uint8_t tx_bounce[kMaxXferBytes];
+    uint8_t rx_bounce[kMaxXferBytes];
+    SemaphoreHandle_t mutex;
+};
+State* state = nullptr;
 std::atomic<bool> disabled{false};
-SemaphoreHandle_t mutex = nullptr;
-StaticSemaphore_t mutex_storage;
 
+// First use is on the main task (sensor init), before any other task uses the bus.
 bool Lock() {
-    if (mutex == nullptr) mutex = xSemaphoreCreateMutexStatic(&mutex_storage);  // first use is on the main task
-    return xSemaphoreTake(mutex, portMAX_DELAY) == pdTRUE;
+    if (state == nullptr) {
+        State* s = static_cast<State*>(heap_caps_calloc(1, sizeof(State), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (s == nullptr) s = static_cast<State*>(heap_caps_calloc(1, sizeof(State), MALLOC_CAP_8BIT));
+        if (s == nullptr) return false;
+        s->mutex = xSemaphoreCreateMutex();
+        if (s->mutex == nullptr) {
+            heap_caps_free(s);
+            return false;
+        }
+        state = s;
+    }
+    return xSemaphoreTake(state->mutex, portMAX_DELAY) == pdTRUE;
 }
+
+void Unlock() { xSemaphoreGive(state->mutex); }
 
 esp_err_t Finish(esp_err_t ret) {
     if (ret == ESP_ERR_TIMEOUT) {
@@ -49,31 +65,31 @@ bool Disabled() { return disabled; }
 esp_err_t Transmit(i2c_master_dev_handle_t dev, const uint8_t* tx, size_t tx_len) {
     if (tx_len == 0 || tx_len > kMaxXferBytes) return ESP_ERR_INVALID_SIZE;
     if (disabled) return ESP_ERR_INVALID_STATE;
-    if (!Lock()) return ESP_ERR_TIMEOUT;
-    memcpy(tx_bounce, tx, tx_len);
-    const esp_err_t ret = Finish(i2c_master_transmit(dev, tx_bounce, tx_len, kXferTimeoutMs));
-    xSemaphoreGive(mutex);
+    if (!Lock()) return ESP_ERR_NO_MEM;
+    memcpy(state->tx_bounce, tx, tx_len);
+    const esp_err_t ret = Finish(i2c_master_transmit(dev, state->tx_bounce, tx_len, kXferTimeoutMs));
+    Unlock();
     return ret;
 }
 
 esp_err_t Receive(i2c_master_dev_handle_t dev, uint8_t* rx, size_t rx_len) {
     if (rx_len == 0 || rx_len > kMaxXferBytes) return ESP_ERR_INVALID_SIZE;
     if (disabled) return ESP_ERR_INVALID_STATE;
-    if (!Lock()) return ESP_ERR_TIMEOUT;
-    const esp_err_t ret = Finish(i2c_master_receive(dev, rx_bounce, rx_len, kXferTimeoutMs));
-    if (ret == ESP_OK) memcpy(rx, rx_bounce, rx_len);
-    xSemaphoreGive(mutex);
+    if (!Lock()) return ESP_ERR_NO_MEM;
+    const esp_err_t ret = Finish(i2c_master_receive(dev, state->rx_bounce, rx_len, kXferTimeoutMs));
+    if (ret == ESP_OK) memcpy(rx, state->rx_bounce, rx_len);
+    Unlock();
     return ret;
 }
 
 esp_err_t TransmitReceive(i2c_master_dev_handle_t dev, const uint8_t* tx, size_t tx_len, uint8_t* rx, size_t rx_len) {
     if (tx_len == 0 || tx_len > kMaxXferBytes || rx_len == 0 || rx_len > kMaxXferBytes) return ESP_ERR_INVALID_SIZE;
     if (disabled) return ESP_ERR_INVALID_STATE;
-    if (!Lock()) return ESP_ERR_TIMEOUT;
-    memcpy(tx_bounce, tx, tx_len);
-    const esp_err_t ret = Finish(i2c_master_transmit_receive(dev, tx_bounce, tx_len, rx_bounce, rx_len, kXferTimeoutMs));
-    if (ret == ESP_OK) memcpy(rx, rx_bounce, rx_len);
-    xSemaphoreGive(mutex);
+    if (!Lock()) return ESP_ERR_NO_MEM;
+    memcpy(state->tx_bounce, tx, tx_len);
+    const esp_err_t ret = Finish(i2c_master_transmit_receive(dev, state->tx_bounce, tx_len, state->rx_bounce, rx_len, kXferTimeoutMs));
+    if (ret == ESP_OK) memcpy(rx, state->rx_bounce, rx_len);
+    Unlock();
     return ret;
 }
 

@@ -7,9 +7,12 @@
 //   late DONE event stays queued and completes the next transaction early. Continuing after that corrupted memory
 //   (driver lists, stacks). So after a timeout the controller is reset at once and the bus is not used again until
 //   the ESP32 restarts; the timeout is counted (ESP32Health kSiteI2c) and callers see ESP_ERR_INVALID_STATE.
-// - Flash-safe: the I2C ISR is IRAM-safe (CONFIG_I2C_ISR_IRAM_SAFE), so a flash write (NVS commit, page erase) no
-//   longer holds it off long enough to time a transaction out. The driver then may only touch internal RAM: data is
-//   copied through static internal bounce buffers here (callers' buffers may be in PSRAM, e.g. in WingletApp).
+// - Flash writes: the I2C ISR stays out of internal RAM (as for the other Winglet-only drivers, linker.lf), so while the
+//   flash cache is off (NVS commit / sector erase, ~40 ms max measured; a 64 KB block erase, 2 s max per flash datasheet)
+//   it is held off and runs afterwards. The timeout is longer than any flash operation, so a flash write delays a
+//   transaction but never times it out (t-0545: an IRAM-safe ISR cost every ADSBee 1090 ~2.4 KB of internal RAM).
+// - Costs a board without a Winglet nothing but a pointer: the bounce buffers and the mutex are allocated (PSRAM) on
+//   first use. The bounce buffers keep a transaction the driver gave up on from writing into a caller's stack.
 #include <cstddef>
 #include <cstdint>
 
@@ -18,8 +21,9 @@
 
 namespace WingletI2c {
 
-// Per transaction. The longest Winglet transfer takes < 5 ms; with an IRAM-safe ISR nothing legitimate comes close.
-constexpr int kXferTimeoutMs = 1000;
+// Per transaction. The longest Winglet transfer takes < 5 ms; the margin is for the ISR being held off by a flash
+// operation (a 64 KB block erase takes up to 2 s by datasheet).
+constexpr int kXferTimeoutMs = 3000;
 constexpr size_t kMaxXferBytes = 64;
 
 esp_err_t Transmit(i2c_master_dev_handle_t dev, const uint8_t* tx, size_t tx_len);

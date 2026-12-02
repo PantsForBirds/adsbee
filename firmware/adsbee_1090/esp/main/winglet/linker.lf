@@ -1,12 +1,12 @@
 # ADSBee Winglet: interrupt code of the drivers only the Winglet uses goes to flash instead of internal RAM.
-# Not I2C (t-0532): its ISR is IRAM-safe (CONFIG_I2C_ISR_IRAM_SAFE), so a flash write can't hold it off past a
-# transaction's timeout; see peripherals/winglet_i2c.hh.
 #
-# The ADSBee 1090 image links these drivers for the Winglet (LEDs on RMT, buzzer on I2S/LEDC), and
+# The ADSBee 1090 image links these drivers for the Winglet (LEDs on RMT, sensors on I2C, buzzer on I2S/LEDC), and
 # ESP-IDF 5.4 marks their interrupt handlers IRAM_ATTR, which would cost every ADSBee 1090 about 3.7 KB of internal RAM.
-# Their interrupts are allocated without ESP_INTR_FLAG_IRAM (CONFIG_RMT_ISR_IRAM_SAFE and
+# Their interrupts are allocated without ESP_INTR_FLAG_IRAM (CONFIG_RMT_ISR_IRAM_SAFE, CONFIG_I2C_ISR_IRAM_SAFE and
 # CONFIG_I2S_ISR_IRAM_SAFE are off; the GDMA channels they use follow those options), so they are already held off
 # while the flash cache is disabled and can run from flash. If one of those options is ever turned on, remove its entry.
+# I2C (t-0545): a transaction may be held off by a flash operation, so its timeout (peripherals/winglet_i2c.hh) is
+# longer than the longest one.
 # Same mechanism as the BT controller's bt_iram_text -> flash_text (components/bt/linker_esp_ble_controller.lf).
 
 [sections:winglet_driver_iram_text]
@@ -22,6 +22,11 @@ archive: libesp_driver_rmt.a
 entries:
     rmt_tx (winglet_driver_isr_in_flash)
     rmt_encoder (winglet_driver_isr_in_flash)
+
+[mapping:winglet_driver_i2c]
+archive: libesp_driver_i2c.a
+entries:
+    i2c_master (winglet_driver_isr_in_flash)
 
 [mapping:winglet_driver_i2s]
 archive: libesp_driver_i2s.a
