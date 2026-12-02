@@ -296,3 +296,27 @@ TEST(CSBeeUtils, SquawkLeadingZeros) {
     GetNextToken();
     EXPECT_EQ(GetNextToken().compare("0356"), 0);
 }
+
+// The flags field carries the validity bits as they are: a TC=0 message clears position valid and the last position
+// stays in the sentence (issue #470).
+TEST(CSBeeUtils, NoPositionMessageClearsPositionValidFlag) {
+    AircraftDictionary dictionary;
+    DecodedModeSPacket packet((char*)"8DBEE001001F00000000007564DC");  // TC=0, barometric altitude 5000ft.
+    ASSERT_TRUE(dictionary.IngestDecodedModeSPacket(packet));
+    ModeSAircraft* aircraft =
+        dictionary.GetAircraftPtr<ModeSAircraft>(Aircraft::ICAOToUID(0xBEE001, Aircraft::kAircraftTypeModeS), false);
+    ASSERT_NE(aircraft, nullptr);
+    aircraft->latitude_awb = DegToAWB(10.0);
+    aircraft->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    ASSERT_TRUE(dictionary.IngestDecodedModeSPacket(packet));
+
+    char message[kCSBeeMessageStrMaxLen];
+    WriteCSBeeModeSAircraftMessageStr(message, *aircraft);
+    std::string_view message_view(message);
+    GetNextToken(&message_view);  // ICAO address.
+    uint32_t flags = strtoul(std::string(GetNextToken()).c_str(), nullptr, 16);
+    EXPECT_FALSE(flags & (1 << ModeSAircraft::kBitFlagPositionValid));
+    EXPECT_TRUE(flags & (1 << ModeSAircraft::kBitFlagBaroAltitudeValid));
+    for (int i = 0; i < 3; i++) GetNextToken();        // Callsign, squawk, emitter category.
+    EXPECT_EQ(GetNextToken().compare("10.00000"), 0);  // Latitude [deg]
+}

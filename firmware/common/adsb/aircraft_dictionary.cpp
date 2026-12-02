@@ -534,15 +534,31 @@ bool ModeSAircraft::ApplySurfacePositionMessage(const ModeSADSBPacket& packet, u
     return true;
 }
 
-bool ModeSAircraft::ApplyNoPositionMessage(const ModeSADSBPacket& packet) {
-    // ME[8-19] - Barometric altitude, all zeros when not available. The position subfields carry no information.
-    int32_t altitude_ft = AC12ToAltitudeFt(static_cast<uint16_t>(packet.GetNBitWordFromMessage(12, 8)));
-    if (altitude_ft > kAltitudeDecodeErrorInvalid) {
+void ModeSAircraft::SetBaroAltitude(int32_t altitude_ft) {
+    bool valid = altitude_ft > kAltitudeDecodeErrorInvalid;
+    if (valid) {
         baro_altitude_ft = altitude_ft;
-        altitude_source = ADSBTypes::kAltitudeSourceBaro;
-        WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid, true);
-        WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagUpdatedBaroAltitude, true);
+    } else if (altitude_source != ADSBTypes::kAltitudeSourceGNSS) {
+        // The GNSS altitude was derived from the barometric altitude.
+        WriteBitFlag(kBitFlagGNSSAltitudeValid, false);
+        WriteBitFlag(kBitFlagUpdatedGNSSAltitude, true);
     }
+    WriteBitFlag(kBitFlagBaroAltitudeValid, valid);
+    WriteBitFlag(kBitFlagUpdatedBaroAltitude, true);
+}
+
+void ModeSAircraft::ApplyADSBBaroAltitude(const ModeSADSBPacket& packet) {
+    // ME[8-19] - Barometric altitude with a Q bit or Gillham coded, all zeros when not available.
+    // DO-260C 2.2.3.2.3.4.3.
+    int32_t altitude_ft = AC12ToAltitudeFt(static_cast<uint16_t>(packet.GetNBitWordFromMessage(12, 8)));
+    altitude_source = altitude_ft > kAltitudeDecodeErrorInvalid ? ADSBTypes::kAltitudeSourceBaro
+                                                                : ADSBTypes::kAltitudeSourceNotAvailable;
+    SetBaroAltitude(altitude_ft);
+}
+
+bool ModeSAircraft::ApplyNoPositionMessage(const ModeSADSBPacket& packet) {
+    WriteBitFlag(kBitFlagPositionValid, false);  // The position subfields carry no information.
+    ApplyADSBBaroAltitude(packet);
     return true;
 }
 
@@ -678,68 +694,10 @@ bool ModeSAircraft::ApplyAirbornePositionMessage(const ModeSADSBPacket& packet, 
     }
 
     // ME[8-19] - Encoded Altitude
-    // DO-260C 2.2.3.2.3.4.3 "Altitude Encoding" in ADS-B Airborne Position Messages
     switch (packet.GetTypeCodeEnum()) {
-        case ModeSADSBPacket::TypeCode::kTypeCodeAirbornePositionBaroAlt: {
-            uint16_t encoded_altitude_ft_with_q_bit = static_cast<uint16_t>(packet.GetNBitWordFromMessage(12, 8));
-            if (encoded_altitude_ft_with_q_bit == 0) {
-                altitude_source = ADSBTypes::kAltitudeSourceNotAvailable;
-                WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid, false);
-                WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagGNSSAltitudeValid, false);
-                WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagUpdatedBaroAltitude, true);
-                WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagUpdatedGNSSAltitude, true);
-#ifdef ADSB_VERBOSE_PACKET_WARNINGS
-                CONSOLE_WARNING("AircraftDictionary::ApplyAirbornePositionMessage",
-                                "Altitude information not available for ICAO 0x%lx.", icao_address);
-#endif  // ADSB_VERBOSE_PACKET_WARNINGS
-                decode_successful = true;
-            } else {
-                altitude_source = ADSBTypes::kAltitudeSourceBaro;
-                bool q_bit = (encoded_altitude_ft_with_q_bit & (0b000000010000)) ? true : false;
-
-                int32_t temp_baro_altitude_ft = kAltitudeDecodeErrorInvalid;
-
-                if (q_bit) {
-                    // Q bit is set; altitude is encoded as 25N - 1000ft, where N is the value of the bits with the Q
-                    // bit removed.
-                    // Remove Q bit.
-                    uint16_t encoded_altitude_ft = ((encoded_altitude_ft_with_q_bit & 0b111111100000) >> 1) |
-                                                   (encoded_altitude_ft_with_q_bit & 0b1111);
-                    // 25N - 1000ft
-                    temp_baro_altitude_ft = (encoded_altitude_ft * 25) - 1000;
-                } else {
-                    // Q bit is cleared; altitude is Gillham-coded with the following sequence.
-                    // MSG Bit  | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49 | 50 | 51 | 52
-                    // ---------+----+----+----+----+----+----+----+----+----+----+----+----
-                    // "ME" Bit |  9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20
-                    // ---------+----+----+----+----+----+----+----+----+----+----+----+----
-                    // Code Bit | C1 | A1 | C2 | A2 | C4 | A4 | B1 | "Q"| B2 | D2 | B4 | D4
-
-                    // Convert the gillham code to a Mode C reply by inserting a 0 "M" bit to the left of B1.
-                    // Code Bit | C1 | A1 | C2 | A2 | C4 | A4 | "M"| B1 | "Q"| B2 | D2 | B4 | D4
-                    uint16_t altitude_code = ((encoded_altitude_ft_with_q_bit & 0b111111000000) << 1) | (0b0 << 6) |
-                                             (encoded_altitude_ft_with_q_bit & 0b111111);
-                    temp_baro_altitude_ft = GillhamToAltitudeFt(AltitudeCodeToGillham(altitude_code));
-                }
-
-                if (temp_baro_altitude_ft > kAltitudeDecodeErrorInvalid) {
-                    baro_altitude_ft = temp_baro_altitude_ft;
-                    altitude_source = ADSBTypes::kAltitudeSourceBaro;
-                    WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid, true);
-                    WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagUpdatedBaroAltitude, true);
-                } else {
-                    // We already handle the case where altitude is unavailable at the beginning of the function, so
-                    // this is just Gillham decode issues.
-#ifdef ADSB_VERBOSE_PACKET_WARNINGS
-                    CONSOLE_WARNING("AircraftDictionary::ApplyAirbornePositionMessage",
-                                    "Gillham decode failed for ICAO 0x%lx with altitude code 0x%x.", icao_address,
-                                    encoded_altitude_ft_with_q_bit);
-#endif  // ADSB_VERBOSE_PACKET_WARNINGS
-                    WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid, false);
-                }
-            }
+        case ModeSADSBPacket::TypeCode::kTypeCodeAirbornePositionBaroAlt:
+            ApplyADSBBaroAltitude(packet);
             break;
-        }
         case ModeSADSBPacket::TypeCode::kTypeCodeAirbornePositionGNSSAlt: {
             // GNSS height (HAE) uses the same Q bit / Gillham encoding as barometric altitude, not meters.
             // DO-260B 2.2.3.2.3.4.2.
@@ -889,69 +847,45 @@ bool ModeSAircraft::ApplyAirborneVelocitiesMessage(const ModeSADSBPacket& packet
     WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagUpdatedHorizontalSpeed, true);
     last_velocity_update_ms = get_time_since_boot_ms();
 
-    // Decode vertical rate.
+    // Decode vertical rate. All zeros: not available, which marks the last rate of either source invalid.
     int vertical_rate_magnitude_fpm = packet.GetNBitWordFromMessage(9, 37);
-    if (vertical_rate_magnitude_fpm == 0) {
-#ifdef ADSB_VERBOSE_PACKET_WARNINGS
-        CONSOLE_WARNING("AircraftDictionary::ApplyAirborneVelocitiesMessage",
-                        "Vertical rate not available for ICAO 0x%lx.", icao_address);
-#endif  // ADSB_VERBOSE_PACKET_WARNINGS
-    } else {
-        ADSBTypes::VerticalRateSource vertical_rate_source =
-            static_cast<ADSBTypes::VerticalRateSource>(packet.GetNBitWordFromMessage(1, 35));
-        bool vertical_rate_sign_is_negative = packet.GetNBitWordFromMessage(1, 36);
-        switch (vertical_rate_source) {
-            case ADSBTypes::kVerticalRateSourceBaro:
-                WriteBitFlag(kBitFlagBaroVerticalRateValid, true);
-                WriteBitFlag(kBitFlagUpdatedBaroVerticalRate, true);
-                baro_vertical_rate_fpm =
-                    (vertical_rate_magnitude_fpm - 1) * 64 * (vertical_rate_sign_is_negative ? -1 : 1);
-                break;
-            case ADSBTypes::kVerticalRateSourceGNSS:
-                WriteBitFlag(kBitFlagGNSSVerticalRateValid, true);
-                WriteBitFlag(kBitFlagUpdatedGNSSVerticalRate, true);
-                gnss_vertical_rate_fpm =
-                    (vertical_rate_magnitude_fpm - 1) * 64 * (vertical_rate_sign_is_negative ? -1 : 1);
-                break;
-            default:
-                // No vertical rate source specified.
-#ifdef ADSB_VERBOSE_PACKET_WARNINGS
-                CONSOLE_WARNING("AircraftDictionary::ApplyAirborneVelocitiesMessage",
-                                "Vertical rate source not specified for ICAO 0x%lx.", icao_address);
-#endif  // ADSB_VERBOSE_PACKET_WARNINGS
-                break;
-        }
+    bool vertical_rate_available = vertical_rate_magnitude_fpm != 0;
+    bool vertical_rate_is_baro = packet.GetNBitWordFromMessage(1, 35) == ADSBTypes::kVerticalRateSourceBaro;
+    if (vertical_rate_available) {
+        int32_t vertical_rate_fpm =
+            (vertical_rate_magnitude_fpm - 1) * 64 * (packet.GetNBitWordFromMessage(1, 36) ? -1 : 1);
+        (vertical_rate_is_baro ? baro_vertical_rate_fpm : gnss_vertical_rate_fpm) = vertical_rate_fpm;
+        WriteBitFlag(vertical_rate_is_baro ? kBitFlagUpdatedBaroVerticalRate : kBitFlagUpdatedGNSSVerticalRate, true);
     }
+    WriteBitFlag(kBitFlagBaroVerticalRateValid, vertical_rate_available && vertical_rate_is_baro);
+    WriteBitFlag(kBitFlagGNSSVerticalRateValid, vertical_rate_available && !vertical_rate_is_baro);
 
     // Decode altitude difference between GNSS and barometric altitude.
     // ME[49] - Difference From Baro Altitude Sign, ME[50-56] - Difference From Baro Altitude (7 bits, 25ft resolution).
     bool gnss_alt_below_baro_alt = static_cast<bool>(packet.GetNBitWordFromMessage(1, 48));
     uint16_t encoded_gnss_alt_baro_alt_difference_ft = static_cast<uint16_t>(packet.GetNBitWordFromMessage(7, 49));
-    if (encoded_gnss_alt_baro_alt_difference_ft == 0) {
-#ifdef ADSB_VERBOSE_PACKET_WARNINGS
-        CONSOLE_WARNING("AircraftDictionary::ApplyAirborneVelocitiesMessage",
-                        "Difference between GNSS and baro altitude not available for aircraft 0x%lx.", icao_address);
-#endif  // ADSB_VERBOSE_PACKET_WARNINGS
-        // Don't set decode_successful to false so that we ignore missing GNSS/Baro altitude info.
-        // ME[47-48] - NIC supplement D (version 3), sent when the difference bits are all zeros; NIC supplement A and
-        // NACv in TIS-B. DO-260C 2.2.3.2.6.1.16, 2.2.17.3.4.
-        if (!is_tisb) {
-            uint8_t nic_d = packet.GetNBitWordFromMessage(2, 46);
-            WriteNICBit(ADSBTypes::kNICBitD0, nic_d & 0b01);
-            WriteNICBit(ADSBTypes::kNICBitD1, nic_d & 0b10);
+    // ME[47-48] - NIC supplement D (version 3), sent when the difference bits are all zeros (not available); NIC
+    // supplement A and NACv in TIS-B. DO-260C 2.2.3.2.6.1.16, 2.2.17.3.4.
+    if (encoded_gnss_alt_baro_alt_difference_ft == 0 && !is_tisb) {
+        uint8_t nic_d = packet.GetNBitWordFromMessage(2, 46);
+        WriteNICBit(ADSBTypes::kNICBitD0, nic_d & 0b01);
+        WriteNICBit(ADSBTypes::kNICBitD1, nic_d & 0b10);
+    }
+    // Only derive geometric altitude from a valid barometric altitude, never the reverse: the difference may be
+    // unreliable when the transmitter has no barometric altitude (DO-260C N.4.2.4). All ones: the difference is at
+    // least 3137.5ft, so the geometric altitude can't be derived from it (DO-260C N.4.2.4.a).
+    bool difference_available =
+        encoded_gnss_alt_baro_alt_difference_ft != 0 && encoded_gnss_alt_baro_alt_difference_ft != 0b1111111;
+    if (altitude_source != ADSBTypes::kAltitudeSourceGNSS) {
+        bool derived = difference_available && altitude_source == ADSBTypes::kAltitudeSourceBaro &&
+                       HasBitFlag(kBitFlagBaroAltitudeValid);
+        if (derived) {
+            gnss_altitude_ft = baro_altitude_ft +
+                               (encoded_gnss_alt_baro_alt_difference_ft - 1) * 25 * (gnss_alt_below_baro_alt ? -1 : 1);
+            WriteBitFlag(kBitFlagUpdatedGNSSAltitude, true);
         }
-    } else if (encoded_gnss_alt_baro_alt_difference_ft == 0b1111111) {
-        // All ones: the difference is at least 3137.5ft, so the geometric altitude can't be derived from it.
-        // DO-260C N.4.2.4.a.
-    } else if (altitude_source == ADSBTypes::kAltitudeSourceBaro &&
-               HasBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid)) {
-        // Only derive geometric altitude from a valid barometric altitude, never the reverse: the difference may be
-        // unreliable when the transmitter has no barometric altitude (DO-260C N.4.2.4).
-        int gnss_alt_baro_alt_difference_ft =
-            (encoded_gnss_alt_baro_alt_difference_ft - 1) * 25 * (gnss_alt_below_baro_alt ? -1 : 1);
-        gnss_altitude_ft = baro_altitude_ft + gnss_alt_baro_alt_difference_ft;
-        WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagGNSSAltitudeValid, true);
-        WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagUpdatedGNSSAltitude, true);
+        // Without a difference the last derived altitude is kept but no longer valid.
+        WriteBitFlag(kBitFlagGNSSAltitudeValid, derived);
     }
 
     return decode_successful;
@@ -1351,32 +1285,24 @@ bool UATAircraft::ApplyUATADSBStateVector(const DecodedUATADSBPacket::UATStateVe
         DecodedUATADSBPacket::DecodeAVDimensions(state_vector.aircraft_length_width_code, width_m_temp, length_m_temp);
         width_m = width_m_temp;
         length_m = length_m_temp;
-    } else {
-        // Parse vertical rate.
-        int32_t vertical_rate_fpm_temp;
-        ADSBTypes::VerticalRateSource vertical_rate_source = DecodedUATADSBPacket::VerticalVelocityToVerticalRateFpm(
-            state_vector.vertical_velocity, state_vector.air_ground_state, vertical_rate_fpm_temp);
-        bool vertical_rate_valid = (vertical_rate_fpm_temp != INT32_MIN);
-        switch (vertical_rate_source) {
-            case ADSBTypes::kVerticalRateSourceBaro:
-                if (vertical_rate_valid) {
-                    baro_vertical_rate_fpm = vertical_rate_fpm_temp;
-                }
-                WriteBitFlag(BitFlag::kBitFlagBaroVerticalRateValid, vertical_rate_valid);
-                WriteBitFlag(BitFlag::kBitFlagUpdatedBaroVerticalRate, vertical_rate_valid);
-                break;
-            case ADSBTypes::kVerticalRateSourceGNSS:
-                if (vertical_rate_valid) {
-                    gnss_vertical_rate_fpm = vertical_rate_fpm_temp;
-                }
-                WriteBitFlag(BitFlag::kBitFlagGNSSVerticalRateValid, vertical_rate_valid);
-                WriteBitFlag(BitFlag::kBitFlagUpdatedGNSSVerticalRate, vertical_rate_valid);
-                break;
-            default:
-                // Vertical rate not available.
-                break;
-        }
     }
+    // Parse vertical rate. Not available (or on the ground) marks the last rate of either source invalid.
+    int32_t vertical_rate_fpm_temp;
+    ADSBTypes::VerticalRateSource vertical_rate_source = DecodedUATADSBPacket::VerticalVelocityToVerticalRateFpm(
+        state_vector.vertical_velocity, state_vector.air_ground_state, vertical_rate_fpm_temp);
+    bool baro_vertical_rate_valid =
+        vertical_rate_fpm_temp != INT32_MIN && vertical_rate_source == ADSBTypes::kVerticalRateSourceBaro;
+    bool gnss_vertical_rate_valid =
+        vertical_rate_fpm_temp != INT32_MIN && vertical_rate_source == ADSBTypes::kVerticalRateSourceGNSS;
+    if (baro_vertical_rate_valid) {
+        baro_vertical_rate_fpm = vertical_rate_fpm_temp;
+        WriteBitFlag(BitFlag::kBitFlagUpdatedBaroVerticalRate, true);
+    } else if (gnss_vertical_rate_valid) {
+        gnss_vertical_rate_fpm = vertical_rate_fpm_temp;
+        WriteBitFlag(BitFlag::kBitFlagUpdatedGNSSVerticalRate, true);
+    }
+    WriteBitFlag(BitFlag::kBitFlagBaroVerticalRateValid, baro_vertical_rate_valid);
+    WriteBitFlag(BitFlag::kBitFlagGNSSVerticalRateValid, gnss_vertical_rate_valid);
 
     return true;
 }
@@ -1809,6 +1735,10 @@ constexpr int32_t kCorrectionSpeedStepKts = 20;
 constexpr int32_t kCorrectionAccelerationKtsPerS = 5;
 constexpr int32_t kCorrectionDirectionStepDeg = 20;
 constexpr int32_t kCorrectionTurnRateDegPerS = 3;  // A standard rate turn.
+// A corrected velocity frame may not mark these invalid: the track can't tell a wrong fix from "not available".
+constexpr uint32_t kCorrectionKeptFlags = 1 << ModeSAircraft::kBitFlagBaroVerticalRateValid |
+                                          1 << ModeSAircraft::kBitFlagGNSSVerticalRateValid |
+                                          1 << ModeSAircraft::kBitFlagGNSSAltitudeValid;
 
 // Degrees to 1/65536 turns, truncated. Negative angles wrap.
 inline uint16_t DegToBam16(float deg) { return static_cast<uint16_t>(static_cast<int32_t>(deg * (65536.0f / 360.0f))); }
@@ -1919,7 +1849,8 @@ AircraftDictionary::TrackFit AircraftDictionary::CheckAgainstTrack(const ModeSAD
             velocity_age_ms > kCorrectionMaxReferenceAgeMs || !trial.ApplyAirborneVelocitiesMessage(es) ||
             !trial.HasBitFlag(ModeSAircraft::kBitFlagUpdatedHorizontalSpeed) ||
             !trial.HasBitFlag(ModeSAircraft::kBitFlagHorizontalSpeedValid) ||
-            !trial.HasBitFlag(ModeSAircraft::kBitFlagDirectionValid)) {
+            !trial.HasBitFlag(ModeSAircraft::kBitFlagDirectionValid) ||
+            (aircraft.flags & ~trial.flags & kCorrectionKeptFlags)) {
             return kTrackUnknown;
         }
         // The turn either way around, -180 to 180 deg, in whole degrees truncated toward zero.
@@ -2293,14 +2224,7 @@ bool AircraftDictionary::IngestModeSAltitudeReplyPacket(const ModeSAltitudeReply
     }
     aircraft_ptr->WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagAlert, packet.has_alert);
     aircraft_ptr->WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagIdent, packet.has_ident);
-    // Don't report an all-zeros (not available) or invalid altitude code as valid.
-    if (packet.altitude_ft > kAltitudeDecodeErrorInvalid) {
-        aircraft_ptr->baro_altitude_ft = packet.altitude_ft;
-        aircraft_ptr->WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid, true);
-    } else {
-        aircraft_ptr->WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid, false);
-    }
-    aircraft_ptr->WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagUpdatedBaroAltitude, true);
+    aircraft_ptr->SetBaroAltitude(packet.altitude_ft);
     aircraft_ptr->last_message_timestamp_ms = timestamp_ms;
     aircraft_ptr->IncrementNumFramesReceived(packet.raw.buffer_len_bytes ==
                                              RawModeSPacket::kExtendedSquitterPacketLenBytes);
@@ -2329,13 +2253,7 @@ bool AircraftDictionary::IngestModeSAirAirSurveillancePacket(const DecodedModeSP
     aircraft_ptr->SetAirGroundFromModeS(GetNBitsFromWordBuffer(1, 5, packet.raw.buffer) == 0,
                                         altitude_ft > kAltitudeDecodeErrorInvalid ? altitude_ft : INT32_MIN,
                                         timestamp_ms);
-    if (altitude_ft > kAltitudeDecodeErrorInvalid) {
-        aircraft_ptr->baro_altitude_ft = altitude_ft;
-        aircraft_ptr->WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid, true);
-    } else {
-        aircraft_ptr->WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagBaroAltitudeValid, false);
-    }
-    aircraft_ptr->WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagUpdatedBaroAltitude, true);
+    aircraft_ptr->SetBaroAltitude(altitude_ft);
     aircraft_ptr->last_message_timestamp_ms = timestamp_ms;
     aircraft_ptr->IncrementNumFramesReceived(packet.raw.buffer_len_bytes ==
                                              RawModeSPacket::kExtendedSquitterPacketLenBytes);
@@ -2486,6 +2404,7 @@ bool AircraftDictionary::IngestModeSADSBPacket(const ModeSADSBPacket& packet) {
     switch (type_code) {
         case ModeSADSBPacket::kTypeCodeNoPosition:  // TC = 0 (No Position Information)
             ret = aircraft_ptr->ApplyNoPositionMessage(packet);
+            UpdateDistanceAndBearingIfMoved(*aircraft_ptr, position_before);
             break;
         case ModeSADSBPacket::kTypeCodeAircraftID:      // TC = 1 (Aircraft Identification)
         case ModeSADSBPacket::kTypeCodeAircraftID + 1:  // TC = 2 (Aircraft Identification)

@@ -31,7 +31,7 @@ import websockets.exceptions
 # .ota file layout constants (must match the firmware / adsbee.js)
 HEADER_SIZE   = 5 * 4        # 20 bytes
 APP_OFFSET    = 4 * 1024     # flash offset where app binary begins
-CHUNK_SIZE    = 0x1000 * 3   # matches adsbee.js WRITE_CHUNK_BYTES
+CHUNK_SIZE    = 0x1000       # firmware maximum for AT+OTA=WRITE (one flash sector); matches the web console
 MAX_RETRIES   = 3
 CHUNK_DELAY_S = 0.05         # Required inter-chunk pause: without this delay Python's faster
                              # cadence overruns the RP2040 AT parse buffer and OTA stalls at

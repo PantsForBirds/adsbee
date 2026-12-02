@@ -818,6 +818,9 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         const SettingsManager::RxPosition& rx_position = object_dictionary.composite_device_status.rp2040.rx_position;
         bool rx_position_available = object_dictionary.composite_device_status.rp2040.rx_position_available;
         bool gnss_utc_time_valid = object_dictionary.composite_device_status.rp2040.gnss_utc_time_valid;
+        const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
+        uint32_t utc_sec_of_day =
+            (rp2040_status.gnss_utc_hour * 60u + rp2040_status.gnss_utc_minute) * 60u + rp2040_status.gnss_utc_second;
         bool gnss_geoid_separation_valid = object_dictionary.composite_device_status.rp2040.gnss_geoid_separation_valid;
         int32_t gnss_geoid_separation_cm = object_dictionary.composite_device_status.rp2040.gnss_geoid_separation_cm;
         bool gnss_altitude_std_dev_valid = object_dictionary.composite_device_status.rp2040.gnss_altitude_std_dev_valid;
@@ -826,6 +829,12 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         const SettingsManager::RxPosition& rx_position = adsbee.rx_position;
         bool rx_position_available = adsbee.rx_position_available;
         bool gnss_utc_time_valid = gnss != nullptr && gnss->fix().utc_time_valid;
+        uint32_t utc_sec_of_day = 0;
+        if (gnss_utc_time_valid) {
+            const auto& fix = gnss->fix();
+            utc_sec_of_day = (fix.utc_hour * 60u + fix.utc_minute) * 60u + fix.utc_second +
+                             (get_time_since_boot_ms() - fix.last_update_timestamp_ms) / 1000;
+        }
         bool gnss_geoid_separation_valid = gnss != nullptr && gnss->fix().geoid_separation_valid;
         int32_t gnss_geoid_separation_cm = gnss != nullptr ? gnss->fix().geoid_separation_cm : 0;
         int32_t gnss_altitude_std_dev_cm = 0;
@@ -841,11 +850,13 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         gdl90.utc_timing_is_valid = gnss_utc_time_valid;
         gdl90.maintenance_required = false;
 
-        msg_len = gdl90.WriteGDL90HeartbeatMessage(buf, sizeof(buf), get_time_since_boot_ms() / 1000,
-                                                   aircraft_dictionary.metrics.valid_squitter_frames +
-                                                       aircraft_dictionary.metrics.valid_extended_squitter_frames +
-                                                       aircraft_dictionary.metrics.valid_uat_adsb_frames,
-                                                   aircraft_dictionary.metrics.valid_uat_uplink_frames);
+        // The heartbeat time stamp is UTC only when the UTC OK flag says so.
+        msg_len = gdl90.WriteGDL90HeartbeatMessage(
+            buf, sizeof(buf), gnss_utc_time_valid ? utc_sec_of_day : get_time_since_boot_ms() / 1000,
+            aircraft_dictionary.metrics.valid_squitter_frames +
+                aircraft_dictionary.metrics.valid_extended_squitter_frames +
+                aircraft_dictionary.metrics.valid_uat_adsb_frames,
+            aircraft_dictionary.metrics.valid_uat_uplink_frames);
         // The GDL90 writers return a byte count with no error sentinel; 0 means nothing was written.
         if (msg_len == 0) {
             gdl90_tally.num_build_failures++;

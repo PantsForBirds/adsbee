@@ -1549,12 +1549,15 @@ CPP_AT_CALLBACK(CommsManager::ATOTACallback) {
                     uint32_t offset, len_bytes, crc;
                     CPP_AT_TRY_ARG2NUM_BASE(1, offset, 16);
                     CPP_AT_TRY_ARG2NUM_BASE(2, len_bytes, 10);
-                    if (len_bytes > FirmwareUpdateManager::kFlashWriteBufMaxLenBytes) {
+                    if (len_bytes > kOTAWriteMaxLenBytes) {
                         adsbee.SetReceiver1090Enable(receiver_was_enabled);  // Re-enable receiver before exit.
-                        CPP_AT_ERROR("Write length %u exceeds maximum %u Bytes.", len_bytes,
-                                     FirmwareUpdateManager::kFlashWriteBufMaxLenBytes);
+                        // Senders that don't wait for READY send the payload anyway: drop it, since an image slice
+                        // holds text lines like "AT+OTA=ERASE" that the parser would run.
+                        at_console_guard_.BeginBinaryPayload(len_bytes);
+                        at_console_guard_.EndBinaryPayload(0, get_time_since_boot_ms());
+                        CPP_AT_ERROR("Write length %u exceeds maximum %u Bytes.", len_bytes, kOTAWriteMaxLenBytes);
                     }
-                    uint8_t buf[len_bytes];
+                    uint8_t* buf = ota_write_buf_;
 
                     // From READY on, the next len_bytes console bytes are payload. The guard keeps any nested
                     // UpdateAT() off the input and discards whatever part of the payload arrives late.
@@ -1590,8 +1593,12 @@ CPP_AT_CALLBACK(CommsManager::ATOTACallback) {
                     }
                     CPP_AT_PRINTF("Writing %u Bytes to partition %u at offset 0x%x.\r\n", len_bytes,
                                   complementary_partition, offset);
+                    // Pad to whole flash pages here, so PartialWriteFlashPartition() doesn't copy the payload onto
+                    // the stack to pad it.
+                    uint32_t write_len_bytes = (len_bytes + FLASH_PAGE_SIZE - 1) / FLASH_PAGE_SIZE * FLASH_PAGE_SIZE;
+                    memset(buf + len_bytes, 0xFF, write_len_bytes - len_bytes);
                     bool flash_write_succeeded = FirmwareUpdateManager::PartialWriteFlashPartition(
-                        complementary_partition, offset, len_bytes, buf);
+                        complementary_partition, offset, write_len_bytes, buf);
                     if (!flash_write_succeeded) {
                         adsbee.SetReceiver1090Enable(receiver_was_enabled);  // Re-enable receiver before exit.
                         CPP_AT_ERROR("Partial %u Byte write failed in partition %u at offset 0x%x.", len_bytes,
@@ -1646,9 +1653,9 @@ CPP_AT_HELP_CALLBACK(CommsManager::ATOTAHelpCallback) {
         "AT+OTA?\r\n\tQueries current OTA status.\r\n\tAT+OTA=ERASE\r\n\tErase the sector to "
         "update. Responds with status messages for each erase operation, then OK when "
         "complete.\r\n\tAT+OTA=WRITE,<offset>,<num_bytes>,<checksum>\r\n\tBegin an "
-        "OTA write operation of num_bytes to offset bytes from the start of the partition with provided CRC32 "
-        "checksum. Will respond with BEGIN, and then OK when complete, or ERROR if checksum doesn't match or timeout "
-        "reached.\r\n");
+        "OTA write operation of num_bytes (at most 4096) to offset bytes from the start of the partition with provided "
+        "CRC32 checksum. Will respond with READY, and then OK when complete, or ERROR if checksum doesn't match or "
+        "timeout reached.\r\n");
 }
 
 CPP_AT_CALLBACK(CommsManager::ATLogLevelCallback) {
@@ -3096,13 +3103,16 @@ bool CommsManager::UpdateAT() {
     if (at_console_guard_.PayloadInProgress()) {
         return true;
     }
-    // Check for new AT commands from STDIO.
+    // Check for new AT commands from STDIO. One command per call: commands sent back to back must not keep the main
+    // loop (and its watchdog feed) from running.
     int ci = getchar_timeout_us(0);
+    bool command_parsed = false;
     while (ci != PICO_ERROR_TIMEOUT) {
         CPUMonitor::WorkScope work;
         switch (stdio_at_line_.Push(static_cast<char>(ci), get_time_since_boot_ms())) {
             case ATLineAssembler<kATCommandBufMaxLen>::kLine:
                 at_parser_.ParseMessage(stdio_at_line_.line());
+                command_parsed = true;
                 break;
             case ATLineAssembler<kATCommandBufMaxLen>::kOverflow:
                 CONSOLE_ERROR("CommsManager::UpdateAT", "AT command buffer overflow.");
@@ -3115,6 +3125,9 @@ bool CommsManager::UpdateAT() {
         }
         if (at_console_guard_.PayloadInProgress()) {
             return true;  // A command above started reading a binary payload (can't happen after it returns, but be safe).
+        }
+        if (command_parsed) {
+            break;
         }
         ci = getchar_timeout_us(0);
     }

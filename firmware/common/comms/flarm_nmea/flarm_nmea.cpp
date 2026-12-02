@@ -22,7 +22,7 @@ uint16_t FLARMNMEAReporter::Finish(char* buf, uint16_t buf_len, int body_len) {
 
 bool FLARMNMEAReporter::OwnshipFromRxPosition(Ownship& own, const SettingsManager::RxPosition& rx_position,
                                               bool rx_position_available, bool geoid_separation_valid,
-                                              int32_t geoid_separation_cm) {
+                                              int32_t geoid_separation_cm, uint8_t num_satellites) {
     own = {};
     if (!rx_position_available || !GDL90Reporter::IsValidOwnshipSource(rx_position.source)) return false;
     own.lat_awb = rx_position.latitude_awb;
@@ -30,6 +30,7 @@ bool FLARMNMEAReporter::OwnshipFromRxPosition(Ownship& own, const SettingsManage
     if (rx_position.source == SettingsManager::RxPosition::kPositionSourceGNSS) {
         own.msl_altitude_valid = true;
         own.msl_altitude_ft = rx_position.gnss_altitude_ft;
+        own.num_satellites = num_satellites;
         // HAE, comparable with ADS-B and Remote ID geometric altitudes; none without the geoid separation.
         own.geometric_altitude_valid = GDL90Reporter::GNSSHeightAboveEllipsoidFt(
             rx_position.gnss_altitude_ft, geoid_separation_valid, geoid_separation_cm, own.geometric_altitude_ft);
@@ -322,9 +323,41 @@ uint16_t FLARMNMEAReporter::WriteGPGGA(char* buf, uint16_t buf_len, const Ownshi
     if (own.geoid_separation_valid) {
         WriteTenths(sep, sizeof(sep), DivRound(own.geoid_separation_cm, 10));  // Decimeters.
     }
-    const int n = snprintf(buf, buf_len, "$GPGGA,%02u%02u%02u.00,%s,%s,1,,,%s,M,%s,M,,", utc.hour, utc.minute,
-                           utc.second, lat, lon, alt, sep);
+    char sats[8] = "";
+    if (own.num_satellites > 0) snprintf(sats, sizeof(sats), "%02u", own.num_satellites);
+    const int n = snprintf(buf, buf_len, "$GPGGA,%02u%02u%02u.00,%s,%s,1,%s,,%s,M,%s,M,,", utc.hour, utc.minute,
+                           utc.second, lat, lon, sats, alt, sep);
     return Finish(buf, buf_len, n);
+}
+
+uint16_t FLARMNMEAReporter::WriteGPGSA(char* buf, uint16_t buf_len, const Ownship& own) {
+    // <Mode>,<FixMode>, 12 satellite IDs, <PDOP>,<HDOP>,<VDOP>.
+    const int n = snprintf(buf, buf_len, "$GPGSA,A,%c,,,,,,,,,,,,,,,", own.msl_altitude_valid ? '3' : '2');
+    return Finish(buf, buf_len, n);
+}
+
+void FLARMNMEAReporter::SetDateFromUnixSeconds(UTCTime& utc, uint64_t unix_seconds) {
+    constexpr int64_t kSecondsPerDay = 86400;
+    int64_t days = static_cast<int64_t>(unix_seconds / kSecondsPerDay);
+    if (utc.time_valid) {
+        const int64_t time_of_day = static_cast<int64_t>(unix_seconds % kSecondsPerDay);
+        const int64_t utc_time_of_day = utc.hour * 3600 + utc.minute * 60 + utc.second;
+        if (utc_time_of_day - time_of_day < -kSecondsPerDay / 2) days++;  // utc is after midnight.
+        if (utc_time_of_day - time_of_day > kSecondsPerDay / 2) days--;   // utc is before midnight.
+    }
+    // Civil date from days since 1970-01-01 (Howard Hinnant's civil_from_days).
+    const int64_t z = days + 719468;
+    const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const int64_t doe = z - era * 146097;
+    const int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const int64_t mp = (5 * doy + 2) / 153;
+    const int64_t day = doy - (153 * mp + 2) / 5 + 1;
+    const int64_t month = mp < 10 ? mp + 3 : mp - 9;
+    utc.year = static_cast<uint16_t>(yoe + era * 400 + (month <= 2 ? 1 : 0));
+    utc.month = static_cast<uint8_t>(month);
+    utc.day = static_cast<uint8_t>(day);
+    utc.date_valid = true;
 }
 
 uint16_t FLARMNMEAReporter::WritePGRMZ(char* buf, uint16_t buf_len, const Ownship& own) {
