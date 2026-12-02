@@ -9,7 +9,8 @@
 namespace winglet_ui {
 
 static const char* const kScreenNames[] = {"traffic", "status", "gsum",     "glist",   "gcard", "feeder",
-                                           "finfo",   "menu",   "settings", "options", "diag",  "att"};
+                                           "finfo",   "menu",   "settings", "options", "diag",  "att",
+                                           "gopts",   "gclear", "gresult"};
 const char* ScreenName(ScreenId s) { return s < ScreenId::kCount ? kScreenNames[(int)s] : "none"; }
 
 const char* const kDiagPageNames[kDiagPages] = {"Radios", "GNSS", "Power", "Network", "Sensors"};
@@ -23,7 +24,9 @@ const char* const kSettingHelp[kNumSettings] = {
 static const ScreenDef* const kScreens[(int)ScreenId::kCount] = {
     &kTrafficScreen, &kStatusScreen, &kGsumScreen,     &kGlistScreen,   &kGcardScreen, &kFeederScreen,
     &kFinfoScreen,   &kMenuScreen,   &kSettingsScreen, &kOptionsScreen, &kDiagScreen,  &kAttScreen,
+    &kGoptsScreen,   &kGclearScreen, &kGresultScreen,
 };
+static_assert(sizeof(kScreenNames) / sizeof(kScreenNames[0]) == (int)ScreenId::kCount, "a name per screen");
 
 void SetHint(Hint& h, const char* w, const char* sub, const char* hold) {
     h.on = true;
@@ -94,7 +97,8 @@ int SelectedAircraft(const UiState& st, const Derived& D, int* idx, int* n_out) 
 }
 
 // ---- the shell -------------------------------------------------------------------------------------------
-Shell::Shell(UiWork& work, SettingsStore* store) : work_(work), store_(store) {
+Shell::Shell(UiWork& work, SettingsStore* store, DeviceActions* actions)
+    : work_(work), store_(store), actions_(actions) {
     if (store_) store_->Load(st_.settings);
     st_.mem.last_upd = work_.last_upd;
     st_.range_i = std::max(0, RangeIndexOfSetting(st_.settings));
@@ -180,6 +184,12 @@ void Shell::OnKey(Key k, KeyEv ev) {
             st_.screen = ScreenId::kOptions;
             st_.opt_sel = 0;
             st_.dirty = true;
+        } else if (k == Key::kOk && Current() == ScreenId::kDiag) {
+            Ctx ctx{nullptr, D_, st_, *this};
+            if (GnssDetailOk(ctx)) {  // t-0533: GNSS options from the GNSS page (C or All)
+                Go(ScreenId::kGopts);
+                st_.gnss_opt_sel = 0;
+            }
         }
         return;
     }

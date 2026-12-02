@@ -85,6 +85,11 @@ class Rp2040WifiAp : public WifiApSetting {
     bool Get(bool* on) override;
     void Set(bool on) override;
 };
+// The UI's device actions through the RP2040 console, the same path: AT+GNSS_CLEAR_ASSIST=<id> (t-0533).
+class Rp2040DeviceActions : public DeviceActions {
+   public:
+    void GnssClearAssist(uint8_t id) override;
+};
 #endif
 
 }  // namespace winglet_ui

@@ -135,7 +135,7 @@ void WingletApp::Init(char part_rev) {
     if (!d.leds.Init()) ESP_LOGE("WingletApp", "WingletLeds init failed");
     // UI working storage in PSRAM; settings remembered in NVS (ui_* keys) and Wi-Fi on the RP2040's wifi_ap_enabled.
     // After adsbee_server.Init(): the store reads the settings pulled from the RP2040.
-    if (!d.screens.Init(&d.ui_store)) ESP_LOGE("WingletApp", "UI init failed: no PSRAM for the UI storage");
+    if (!d.screens.Init(&d.ui_store, &d.ui_actions)) ESP_LOGE("WingletApp", "UI init failed: no PSRAM for the UI storage");
 
     // microSD (SDMMC 1-bit). Init succeeds even with no card; mounting is hot-plug driven from sd.Update().
     if (!d.sd.Init()) ESP_LOGE("WingletApp", "SD init failed");

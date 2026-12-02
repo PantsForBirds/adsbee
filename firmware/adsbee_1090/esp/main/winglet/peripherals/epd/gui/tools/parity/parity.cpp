@@ -180,6 +180,8 @@ bool LoadFixture(const std::string& path, Fixture& F) {
                 d.num_svs = (uint8_t)U("num_svs");
                 d.full_output = (uint8_t)U("full_output");
                 d.link_baudrate = (uint32_t)U("link_baudrate");
+                d.assist_clear_id = (uint8_t)U("assist_clear_id");
+                d.assist_clear_result = (uint8_t)U("assist_clear_result");
             } else if (o.IsNull()) {
                 // never received: present bit stays off
             } else if (m == "pvt") {

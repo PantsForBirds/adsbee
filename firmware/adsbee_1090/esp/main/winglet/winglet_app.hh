@@ -70,6 +70,7 @@ class WingletApp {
         winglet_ui::NvsKvStore ui_nvs;          // UI settings in NVS (ui_* keys)
         winglet_ui::Rp2040WifiAp ui_wifi;       // Wi-Fi setting: the RP2040's wifi_ap_enabled
         winglet_ui::UiSettingsStore ui_store;   // the two above, for the settings screen
+        winglet_ui::Rp2040DeviceActions ui_actions;  // the UI's requests to the RP2040 (GNSS clear assist data)
         winglet_ui::ScreenManager screens;
         winglet_ui::ButtonDebouncer nav_keys;   // debounced keys for screen navigation (+ long-press events)
         winglet_ui::RefreshPolicy epd_refresh;  // dirty check, ~1 Hz content cap, settle passes, periodic full
