@@ -13,6 +13,7 @@
 #include "comms.hh"
 #include "aircraftjson_utils.hh"
 #include "auto_update_manager.hh"
+#include "board_identity.hh"
 #include "swarm_manager.hh"
 #include "feed_ram_budget.hh"
 #include "network_time.hh"
@@ -544,6 +545,13 @@ bool ADSBeeServer::ReportGDL90() {
         aircraft_dictionary.metrics.valid_squitter_frames + aircraft_dictionary.metrics.valid_extended_squitter_frames +
             aircraft_dictionary.metrics.valid_uat_adsb_frames,  // ADS-B message count includes UAT ADS-B messages.
         aircraft_dictionary.metrics.valid_uat_uplink_frames);
+    SendGDL90(message);
+    message.len = 0;
+
+    // ForeFlight ID: names the device and declares the datum of the Ownship Geometric Altitude message (WGS-84).
+    message.len = gdl90.WriteGDL90ForeFlightIDMessage(message.data, CommsManager::NetworkMessage::kMaxLenBytes,
+                                                      BoardIdentity::SerialNumber(), "ADSBee",
+                                                      BoardIdentity::ProductName(), /*wgs84_geo_alt_datum=*/true);
     SendGDL90(message);
     message.len = 0;
 
