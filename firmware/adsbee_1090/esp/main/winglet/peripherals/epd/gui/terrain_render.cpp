@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <new>
 
 #include "canvas.hh"
 #include "esp_heap_caps.h"
@@ -356,10 +357,15 @@ class TerrainCache {
     int32_t key_zoom_q_ = -1;
 };
 
-// Built on first use (a Winglet drawing terrain), so no static initializer runs on other boards.
+// Built in PSRAM on first use (a Winglet drawing terrain): no static initializer and no internal RAM on other boards.
 static TerrainCache& TheTerrainCache() {
-    static TerrainCache cache;
-    return cache;
+    static TerrainCache* cache = nullptr;
+    if (cache == nullptr) {
+        void* p = heap_caps_malloc(sizeof(TerrainCache), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (p == nullptr) p = heap_caps_malloc(sizeof(TerrainCache), MALLOC_CAP_8BIT);  // Host builds.
+        cache = new (p) TerrainCache();
+    }
+    return *cache;
 }
 
 // ---- DrawTerrain ----------------------------------------------------------

@@ -1,3 +1,6 @@
+#include <new>
+
+#include "esp_heap_caps.h"
 #include "peripherals/winglet_board.hh"
 
 namespace {
@@ -34,7 +37,6 @@ constexpr WingletBoardConfig kRevB = {
     .battery_design_capacity_mah = 6700,  // 706292 semi-solid cell.
 };
 
-WingletBoardConfig unknown_rev_config = kRevA;
 
 }  // namespace
 
@@ -46,10 +48,18 @@ const WingletBoardConfig& WingletBoardConfigForRevLetter(char rev_letter) {
         case 'B':
         case 'b':
             return kRevB;
-        default:
-            unknown_rev_config.rev_letter = (rev_letter >= ' ' && rev_letter <= '~') ? rev_letter : '?';
-            unknown_rev_config.rev_from_part_code = false;
-            return unknown_rev_config;
+        default: {
+            // Rev A wiring under the unknown letter. Kept in PSRAM (Winglet only), not in every board's static RAM.
+            static WingletBoardConfig* unknown_rev_config = nullptr;
+            if (unknown_rev_config == nullptr) {
+                void* p = heap_caps_malloc(sizeof(WingletBoardConfig), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                if (p == nullptr) p = heap_caps_malloc(sizeof(WingletBoardConfig), MALLOC_CAP_8BIT);  // Host tests.
+                unknown_rev_config = new (p) WingletBoardConfig(kRevA);
+            }
+            unknown_rev_config->rev_letter = (rev_letter >= ' ' && rev_letter <= '~') ? rev_letter : '?';
+            unknown_rev_config->rev_from_part_code = false;
+            return *unknown_rev_config;
+        }
     }
 }
 

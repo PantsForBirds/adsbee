@@ -44,7 +44,7 @@ Fxl6408::~Fxl6408() {
 // Shared ISR
 // ---------------------------------------------------------------------------
 
-void IRAM_ATTR Fxl6408::SharedIsrHandler(void* /*arg*/) {
+void Fxl6408::SharedIsrHandler(void* /*arg*/) {
   BaseType_t higher_priority_task_woken = pdFALSE;
   for (Fxl6408* inst = s_instance_list_; inst != nullptr; inst = inst->next_instance_) {
     if (inst->int_sem_ != nullptr) {

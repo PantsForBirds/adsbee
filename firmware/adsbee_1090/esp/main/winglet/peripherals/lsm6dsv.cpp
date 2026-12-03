@@ -715,7 +715,7 @@ float Lsm6dsv::Float16ToFloat32(uint16_t h) {
 // INT2 ISR — notifies reader task with minimum latency
 // ---------------------------------------------------------------------------
 
-void IRAM_ATTR Lsm6dsv::Int2IsrHandler(void* arg) {
+void Lsm6dsv::Int2IsrHandler(void* arg) {
   Lsm6dsv* self = static_cast<Lsm6dsv*>(arg);
   BaseType_t higher_priority_task_woken = pdFALSE;
   vTaskNotifyGiveFromISR(self->reader_task_, &higher_priority_task_woken);

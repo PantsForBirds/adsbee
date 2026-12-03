@@ -693,7 +693,7 @@ class Lsm6dsv {
   float Float16ToFloat32(uint16_t h);
 
   // INT2 ISR — notifies reader_task_ directly for minimum latency.
-  static void IRAM_ATTR Int2IsrHandler(void* arg);
+  static void Int2IsrHandler(void* arg);
 
   // Reader task — blocks on task notification, then immediately performs
   // the quaternion page read sequence and updates data_.quaternion.
