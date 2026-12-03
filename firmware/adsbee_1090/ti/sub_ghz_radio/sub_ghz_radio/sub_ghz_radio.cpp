@@ -107,7 +107,7 @@ void rf_cmd_callback(RF_Handle h, RF_CmdHandle ch, RF_EventMask e) {
                                     0x0F;  // Last 4 bits of sync word are the first 4 bits of the payload.
             uint8_t mdb_type_code = (&(current_read_entry->rxData))[kPartialDataEntryPayloadLenSzBytes + 1] >> 3;
             current_packet_len_bytes =
-                SubGHzPacketDecoder::SyncWordLSBAndMDBTypeCodeToMessageLenBytes(sync_word_ls4, mdb_type_code);
+                SubGHzPacketDecoder::UATSyncWordLSBAndMDBTypeCodeToMessageLenBytes(sync_word_ls4, mdb_type_code);
 
             rfc_CMD_PROP_SET_LEN_t RF_cmdPropSetLen = {.commandNo = CMD_PROP_SET_LEN,
                                                        .rxLen = (uint16_t)(current_packet_len_bytes)};
@@ -398,7 +398,7 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
         raw_packet.sigs_dbm = rssi_dbm;
         raw_packet.channel = adsl_channel;
         raw_packet.mlat_48mhz_64bit_counts = time_sync_.ToMLAT48MHzCounts(timestamp);
-        object_dictionary.metrics.num_raw_uat_adsb_packets++;
+        object_dictionary.metrics.num_raw_sub_ghz_packets++;
         sub_ghz_packet_decoder.raw_sub_ghz_packet_queue.Enqueue(raw_packet);
         return true;
     }
@@ -415,7 +415,7 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
             raw_packet.sigs_dbm = rssi_dbm;
             raw_packet.mlat_48mhz_64bit_counts = time_sync_.ToMLAT48MHzCounts(timestamp);
 
-            object_dictionary.metrics.num_raw_uat_adsb_packets++;
+            object_dictionary.metrics.num_raw_sub_ghz_packets++;
             sub_ghz_packet_decoder.raw_sub_ghz_packet_queue.Enqueue(raw_packet);
             break;
         }

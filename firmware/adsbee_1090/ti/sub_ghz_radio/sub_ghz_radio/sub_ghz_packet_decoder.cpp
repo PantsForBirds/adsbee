@@ -13,8 +13,8 @@
 // software interrupts). The ADS-B queues overwrite when full, which is not interrupt safe, so mask interrupts around
 // every queue call made here. Don't use PFBQueue's is_thread_safe flag: its lock is not usable in interrupt context.
 bool SubGHzPacketDecoder::Update() {
-    DecodeADSBPackets();
-    DecodeUplinkPacket();
+    DecodeSubGHzPackets();
+    DecodeUATUplinkPacket();
 
     // ADS-B packets the RP2040 didn't read in time (the queue overwrites its oldest), at most one warning a second.
     if (num_uat_adsb_packets_overwritten_ != num_uat_adsb_packets_overwritten_logged_ &&
@@ -35,7 +35,7 @@ bool SubGHzPacketDecoder::Update() {
     return true;
 }
 
-void SubGHzPacketDecoder::DecodeADSBPackets() {
+void SubGHzPacketDecoder::DecodeSubGHzPackets() {
     while (true) {
         RawSubGHzPacket packet;
         uintptr_t key = HwiP_disable();
@@ -45,39 +45,45 @@ void SubGHzPacketDecoder::DecodeADSBPackets() {
             break;
         }
         pico_ll.ProcessPendingTransaction();  // Don't keep the RP2040 waiting while a burst is decoded.
-        if (packet.protocol == RawSubGHzPacket::kProtocolADSL) {
-            DecodeADSLPacket(packet);
-            continue;
+        switch (packet.protocol) {
+            case RawSubGHzPacket::kProtocolADSL:
+                DecodeADSLPacket(packet);
+                break;
+            case RawSubGHzPacket::kProtocolUATADSB:
+            default:
+                DecodeUATADSBPacket(packet);
+                break;
         }
-        uint16_t packet_len_bytes = packet.buffer_len_bytes;
-        // Decode the packet and enqueue the result.
-        DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(packet);
+    }
+}
 
-        char raw_packet_buffer[2 * packet_len_bytes + 1];
-        ByteBufferToHexString(raw_packet_buffer, packet.buffer, packet_len_bytes);
+void SubGHzPacketDecoder::DecodeUATADSBPacket(const RawSubGHzPacket& packet) {
+    uint16_t packet_len_bytes = packet.buffer_len_bytes;
+    // Decode the packet and enqueue the result.
+    DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(packet);
 
-        if (decoded_packet.is_valid) {
-            pico_ll.BlinkSubGLED();
-            object_dictionary.metrics.num_valid_uat_adsb_packets++;
-            CONSOLE_INFO("SubGHzPacketDecoder::Update",
-                         "-[%dFIXD     ] mdb_tc=%d icao=0x%06x len=%d buf=%s rssi=%d ts=%lu",
-                         decoded_packet.raw.sigq_bits, decoded_packet.header.mdb_type_code,
-                         decoded_packet.header.icao_address, packet_len_bytes, raw_packet_buffer, packet.sigs_dbm,
-                         static_cast<unsigned long>(packet.mlat_48mhz_64bit_counts));
-            key = HwiP_disable();
-            if (object_dictionary.raw_sub_ghz_packet_queue.IsFull()) {
-                num_uat_adsb_packets_overwritten_++;
-            }
-            bool enqueued = object_dictionary.raw_sub_ghz_packet_queue.Enqueue(decoded_packet.raw);
-            HwiP_restore(key);
-            if (!enqueued) {
-                CONSOLE_ERROR("SubGHzPacketDecoder::Update", "Failed to enqueue decoded UAT ADS-B packet.");
-            }
-        } else {
-            CONSOLE_INFO("SubGHzPacketDecoder::Update", "-[     INVLD] len=%d buf=%s rssi=%d ts=%lu", packet_len_bytes,
-                         raw_packet_buffer, packet.sigs_dbm,
-                         static_cast<unsigned long>(packet.mlat_48mhz_64bit_counts));
+    char raw_packet_buffer[2 * packet_len_bytes + 1];
+    ByteBufferToHexString(raw_packet_buffer, packet.buffer, packet_len_bytes);
+
+    if (decoded_packet.is_valid) {
+        pico_ll.BlinkSubGLED();
+        object_dictionary.metrics.num_valid_sub_ghz_packets++;
+        CONSOLE_INFO("SubGHzPacketDecoder::Update", "-[%dFIXD     ] mdb_tc=%d icao=0x%06x len=%d buf=%s rssi=%d ts=%lu",
+                     decoded_packet.raw.sigq_bits, decoded_packet.header.mdb_type_code,
+                     decoded_packet.header.icao_address, packet_len_bytes, raw_packet_buffer, packet.sigs_dbm,
+                     static_cast<unsigned long>(packet.mlat_48mhz_64bit_counts));
+        uintptr_t key = HwiP_disable();
+        if (object_dictionary.raw_sub_ghz_packet_queue.IsFull()) {
+            num_uat_adsb_packets_overwritten_++;
         }
+        bool enqueued = object_dictionary.raw_sub_ghz_packet_queue.Enqueue(decoded_packet.raw);
+        HwiP_restore(key);
+        if (!enqueued) {
+            CONSOLE_ERROR("SubGHzPacketDecoder::Update", "Failed to enqueue decoded UAT ADS-B packet.");
+        }
+    } else {
+        CONSOLE_INFO("SubGHzPacketDecoder::Update", "-[     INVLD] len=%d buf=%s rssi=%d ts=%lu", packet_len_bytes,
+                     raw_packet_buffer, packet.sigs_dbm, static_cast<unsigned long>(packet.mlat_48mhz_64bit_counts));
     }
 }
 
@@ -90,7 +96,7 @@ void SubGHzPacketDecoder::DecodeADSLPacket(const RawSubGHzPacket& packet) {
         return;
     }
     pico_ll.BlinkSubGLED();
-    object_dictionary.metrics.num_valid_uat_adsb_packets++;
+    object_dictionary.metrics.num_valid_sub_ghz_packets++;
     char hex[2 * RawADSLPacket::kMaxPacketLenBytes + 1];
     ByteBufferToHexString(hex, adsl_packet.buffer, adsl_packet.buffer_len_bytes);
     CONSOLE_INFO("SubGHzPacketDecoder::Update", "~[%dFIXD     ] len=%d buf=%s rssi=%d ch=%d ts=%lu",
@@ -104,7 +110,7 @@ void SubGHzPacketDecoder::DecodeADSLPacket(const RawSubGHzPacket& packet) {
     }
 }
 
-void SubGHzPacketDecoder::DecodeUplinkPacket() {
+void SubGHzPacketDecoder::DecodeUATUplinkPacket() {
     RawUATUplinkPacket packet;
     uintptr_t key = HwiP_disable();
     bool got_packet = raw_uat_uplink_packet_queue.Dequeue(packet);

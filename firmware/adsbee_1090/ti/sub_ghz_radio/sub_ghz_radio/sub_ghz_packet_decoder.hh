@@ -25,7 +25,7 @@ class SubGHzPacketDecoder {
     // Uplinks refused by raw_uat_uplink_packet_queue. Counted in the RF callback, logged by Update().
     volatile uint32_t num_raw_uat_uplink_packets_dropped = 0;
 
-    static inline uint16_t SyncWordLSBAndMDBTypeCodeToMessageLenBytes(uint8_t sync_word_ls4, uint8_t mdb_type_code) {
+    static inline uint16_t UATSyncWordLSBAndMDBTypeCodeToMessageLenBytes(uint8_t sync_word_ls4, uint8_t mdb_type_code) {
         // Nearest-pattern sync classification, host tested in common code.
         return UATMessageLenBytesFromSyncAndPayloadType(sync_word_ls4, mdb_type_code);
     }
@@ -37,10 +37,11 @@ class SubGHzPacketDecoder {
     bool Update();
 
    private:
-    void DecodeADSBPackets();
+    void DecodeSubGHzPackets();
+    void DecodeUATADSBPacket(const RawSubGHzPacket& packet);
     // ADS-L packets share the ADS-B queues (RawSubGHzPacket::protocol): erasure repair and CRC instead of FEC.
     void DecodeADSLPacket(const RawSubGHzPacket& packet);
-    void DecodeUplinkPacket();
+    void DecodeUATUplinkPacket();
 
     uint32_t num_raw_uat_uplink_packets_dropped_logged_ = 0;
     uint32_t num_uat_adsb_packets_overwritten_ = 0;  // Decoded packets dropped from the full queue for the RP2040.

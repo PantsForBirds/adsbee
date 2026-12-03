@@ -43,7 +43,7 @@ class SubGHzPacketDecoder {
                                           .buffer = decoded_uat_uplink_packet_buffer_,
                                           .overwrite_when_full = true});
 
-    static inline uint16_t SyncWordLSBAndMDBTypeCodeToMessageLenBytes(uint8_t sync_word_ls4, uint8_t mdb_type_code) {
+    static inline uint16_t UATSyncWordLSBAndMDBTypeCodeToMessageLenBytes(uint8_t sync_word_ls4, uint8_t mdb_type_code) {
         // Nearest-pattern sync classification, host tested in common code.
         return UATMessageLenBytesFromSyncAndPayloadType(sync_word_ls4, mdb_type_code);
     }
@@ -55,10 +55,11 @@ class SubGHzPacketDecoder {
     bool Update();
 
    private:
-    void DecodeADSBPackets();
+    void DecodeSubGHzPackets();
+    void DecodeUATADSBPacket(const RawSubGHzPacket& packet);
     // ADS-L packets share the ADS-B queues (RawSubGHzPacket::protocol): erasure repair and CRC instead of FEC.
     void DecodeADSLPacket(const RawSubGHzPacket& packet);
-    void DecodeUplinkPacket();
+    void DecodeUATUplinkPacket();
 
     uint32_t num_raw_uat_uplink_packets_dropped_logged_ = 0;
     RawSubGHzPacket raw_uat_adsb_packet_buffer_[kRawSubGHzPacketQueueDepth] = {};

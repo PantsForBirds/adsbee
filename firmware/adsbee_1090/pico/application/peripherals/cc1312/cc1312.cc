@@ -127,15 +127,15 @@ bool CC1312::Update() {
         num_queued_sc_command_requests = device_status.num_queued_sc_command_requests;
 
         // Record number of attempted and successful message decodes from the Sub-GHz radio since the last update. The
-        // UAT ADS-B counters count every short sub-GHz packet: ADS-L ones in an ADS-L mode.
+        // sub-GHz packet counters are UAT ADS-B packets in UAT mode and ADS-L packets in an ADS-L mode.
         if (SettingsManager::SubGHzModeIsADSL(settings_manager.settings.subg_mode)) {
-            adsbee.aircraft_dictionary.RecordADSLMetrics(device_status.num_raw_uat_adsb_packets,
-                                                         device_status.num_valid_uat_adsb_packets);
+            adsbee.aircraft_dictionary.RecordADSLMetrics(device_status.num_raw_sub_ghz_packets,
+                                                         device_status.num_valid_sub_ghz_packets);
             adsbee.aircraft_dictionary.RecordSubGHzMetrics(0, 0, device_status.num_raw_uat_uplink_packets,
                                                            device_status.num_valid_uat_uplink_packets);
         } else {
             adsbee.aircraft_dictionary.RecordSubGHzMetrics(
-                device_status.num_raw_uat_adsb_packets, device_status.num_valid_uat_adsb_packets,
+                device_status.num_raw_sub_ghz_packets, device_status.num_valid_sub_ghz_packets,
                 device_status.num_raw_uat_uplink_packets, device_status.num_valid_uat_uplink_packets);
         }
 

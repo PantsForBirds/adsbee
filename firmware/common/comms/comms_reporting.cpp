@@ -416,8 +416,8 @@ bool CommsManager::ReportRaw(ReportSink* sinks, uint16_t num_sinks, const Compos
         BUILD_RAW_FRAME(BuildRawModeSFrame(packets.mode_s_packets[i], raw_batch_buf + batch_len),
                         kRawModeSFrameMaxNumChars);
     }
-    for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-        BUILD_RAW_FRAME(BuildRawSubGHzFrame(packets.uat_adsb_packets[i], raw_batch_buf + batch_len),
+    for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+        BUILD_RAW_FRAME(BuildRawSubGHzFrame(packets.sub_ghz_packets[i], raw_batch_buf + batch_len),
                         kRawUATADSBFrameMaxNumChars);
     }
     for (uint16_t i = 0; i < packets.header->num_uat_uplink_packets; i++) {
@@ -448,9 +448,9 @@ bool CommsManager::ReportRaw(ReportSink* sinks, uint16_t num_sinks, const Compos
         char raw_frame_buf[kRawModeSFrameMaxNumChars];
         SEND_RAW_FRAME(BuildRawModeSFrame(packets.mode_s_packets[i], raw_frame_buf), kRawModeSFrameMaxNumChars);
     }
-    for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
+    for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
         char raw_frame_buf[kRawUATADSBFrameMaxNumChars];
-        SEND_RAW_FRAME(BuildRawSubGHzFrame(packets.uat_adsb_packets[i], raw_frame_buf), kRawUATADSBFrameMaxNumChars);
+        SEND_RAW_FRAME(BuildRawSubGHzFrame(packets.sub_ghz_packets[i], raw_frame_buf), kRawUATADSBFrameMaxNumChars);
     }
     for (uint16_t i = 0; i < packets.header->num_uat_uplink_packets; i++) {
         char raw_frame_buf[kRawUATUplinkFrameMaxNumChars];
@@ -498,9 +498,10 @@ static uint16_t BuildBeastBatch(uint8_t* buf, size_t buf_size, const CompositeAr
                           BeastReporter::kModeSBeastFrameMaxLenBytes);
     }
     if (protocol != SettingsManager::kBeastNoUAT) {
-        for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-            if (packets.uat_adsb_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;  // No ADS-L in Beast.
-            BUILD_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(buf + batch_len, packets.uat_adsb_packets[i]),
+        for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+            if (packets.sub_ghz_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB)
+                continue;  // No ADS-L in Beast.
+            BUILD_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(buf + batch_len, packets.sub_ghz_packets[i]),
                               BeastReporter::kUATADSBBeastFrameMaxLenBytes);
         }
     }
@@ -578,10 +579,10 @@ bool CommsManager::ReportBeast(const ReportSinkInfo* sinks, uint16_t num_sinks,
                              BeastReporter::kModeSBeastFrameMaxLenBytes);
         }
         if (protocol != SettingsManager::kBeastNoUAT) {
-            for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
+            for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
                 // No ADS-L in Beast.
-                if (packets.uat_adsb_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;
-                SEND_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(beast_frame_buf, packets.uat_adsb_packets[i]),
+                if (packets.sub_ghz_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;
+                SEND_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(beast_frame_buf, packets.sub_ghz_packets[i]),
                                  BeastReporter::kUATADSBBeastFrameMaxLenBytes);
             }
         }

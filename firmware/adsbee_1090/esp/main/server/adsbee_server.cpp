@@ -423,13 +423,13 @@ bool ADSBeeServer::Update() {
             }
 
             // UAT ADSB Packets, and ADS-L packets in the same section (protocol tag).
-            for (uint16_t i = 0; i < raw_packets.header->num_uat_adsb_packets; i++) {
-                RawSubGHzPacket& raw_uat_adsb_packet = raw_packets.uat_adsb_packets[i];
-                if (raw_uat_adsb_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
-                    aircraft_dictionary.IngestADSLPacket(RawADSLPacket(raw_uat_adsb_packet));
+            for (uint16_t i = 0; i < raw_packets.header->num_sub_ghz_packets; i++) {
+                RawSubGHzPacket& sub_ghz_packet = raw_packets.sub_ghz_packets[i];
+                if (sub_ghz_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
+                    aircraft_dictionary.IngestADSLPacket(RawADSLPacket(sub_ghz_packet));
                     continue;
                 }
-                DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(raw_uat_adsb_packet);
+                DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(sub_ghz_packet);
                 if (!decoded_packet.is_valid) {
                     CONSOLE_ERROR("ADSBeeServer::Update", "Received invalid UAT ADSB packet.");
                     continue;

@@ -24,13 +24,13 @@ CompositeArray::RawPackets CompositeArray::PackRawPacketsBuffer(uint8_t* buf, ui
         .len_bytes = sizeof(RawPackets::Header),
         .header = reinterpret_cast<RawPackets::Header*>(buf),
         .mode_s_packets = nullptr,
-        .uat_adsb_packets = nullptr,
+        .sub_ghz_packets = nullptr,
         .uat_uplink_packets = nullptr,
         .remote_id_packets = nullptr,
     };
 
     packets_to_report.header->num_mode_s_packets = 0;
-    packets_to_report.header->num_uat_adsb_packets = 0;
+    packets_to_report.header->num_sub_ghz_packets = 0;
     packets_to_report.header->num_uat_uplink_packets = 0;
     packets_to_report.header->num_remote_id_packets = 0;
 
@@ -81,13 +81,13 @@ CompositeArray::RawPackets CompositeArray::PackRawPacketsBuffer(uint8_t* buf, ui
     if (sub_ghz_queue) {
         // Stuff with UAT ADS-B packets.
         RawSubGHzPacket uat_adsb_packet;
-        packets_to_report.uat_adsb_packets = reinterpret_cast<RawSubGHzPacket*>(buf + packets_to_report.len_bytes);
-        while (packets_to_report.header->num_uat_adsb_packets < limits.max_uat_adsb_packets &&
+        packets_to_report.sub_ghz_packets = reinterpret_cast<RawSubGHzPacket*>(buf + packets_to_report.len_bytes);
+        while (packets_to_report.header->num_sub_ghz_packets < limits.max_uat_adsb_packets &&
                packets_to_report.len_bytes + sizeof(RawSubGHzPacket) + reserved_uplink_bytes <= buf_len_bytes &&
                sub_ghz_queue->Dequeue(uat_adsb_packet)) {
-            memcpy(&packets_to_report.uat_adsb_packets[packets_to_report.header->num_uat_adsb_packets],
-                   &uat_adsb_packet, sizeof(RawSubGHzPacket));
-            packets_to_report.header->num_uat_adsb_packets++;
+            memcpy(&packets_to_report.sub_ghz_packets[packets_to_report.header->num_sub_ghz_packets], &uat_adsb_packet,
+                   sizeof(RawSubGHzPacket));
+            packets_to_report.header->num_sub_ghz_packets++;
             packets_to_report.len_bytes += sizeof(RawSubGHzPacket);
         }
     }
@@ -139,16 +139,16 @@ bool CompositeArray::UnpackRawPacketsBuffer(CompositeArray::RawPackets& packets,
     packets.header = reinterpret_cast<RawPackets::Header*>(buf);
 
     packets.mode_s_packets = reinterpret_cast<RawModeSPacket*>(buf + sizeof(RawPackets::Header));
-    packets.uat_adsb_packets =
+    packets.sub_ghz_packets =
         reinterpret_cast<RawSubGHzPacket*>(packets.mode_s_packets + packets.header->num_mode_s_packets);
     packets.uat_uplink_packets =
-        reinterpret_cast<RawUATUplinkPacket*>(packets.uat_adsb_packets + packets.header->num_uat_adsb_packets);
+        reinterpret_cast<RawUATUplinkPacket*>(packets.sub_ghz_packets + packets.header->num_sub_ghz_packets);
     packets.remote_id_packets =
         reinterpret_cast<RawRemoteIDPacket*>(packets.uat_uplink_packets + packets.header->num_uat_uplink_packets);
 
     // Extract the header and make sure buf is big enough to contain the claimed number of packets.
     packets.len_bytes = sizeof(RawPackets::Header) + packets.header->num_mode_s_packets * sizeof(RawModeSPacket) +
-                        packets.header->num_uat_adsb_packets * sizeof(RawSubGHzPacket) +
+                        packets.header->num_sub_ghz_packets * sizeof(RawSubGHzPacket) +
                         packets.header->num_uat_uplink_packets * sizeof(RawUATUplinkPacket) +
                         packets.header->num_remote_id_packets * sizeof(RawRemoteIDPacket);
 
@@ -181,10 +181,9 @@ bool CompositeArray::UnpackRawPacketsBufferToQueues(uint8_t* buf, uint16_t buf_l
                       "No Mode S queue provided but header claims %d packets.", packets.header->num_mode_s_packets);
         return false;  // No Mode S queue provided but header claims packets.
     }
-    if (sub_ghz_queue == nullptr && packets.header->num_uat_adsb_packets > 0) {
+    if (sub_ghz_queue == nullptr && packets.header->num_sub_ghz_packets > 0) {
         CONSOLE_ERROR("CompositeArray::UnpackRawPacketsBufferToQueues",
-                      "No UAT ADS-B queue provided but header claims %d packets.",
-                      packets.header->num_uat_adsb_packets);
+                      "No UAT ADS-B queue provided but header claims %d packets.", packets.header->num_sub_ghz_packets);
         return false;  // No UAT ADS-B queue provided but header claims packets.
     }
     if (uat_uplink_queue == nullptr && packets.header->num_uat_uplink_packets > 0) {
@@ -208,9 +207,9 @@ bool CompositeArray::UnpackRawPacketsBufferToQueues(uint8_t* buf, uint16_t buf_l
             break;
         }
     }
-    for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-        if (!sub_ghz_queue->Enqueue(packets.uat_adsb_packets[i])) {
-            drops.uat_adsb = packets.header->num_uat_adsb_packets - i;
+    for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+        if (!sub_ghz_queue->Enqueue(packets.sub_ghz_packets[i])) {
+            drops.uat_adsb = packets.header->num_sub_ghz_packets - i;
             break;
         }
     }
@@ -262,11 +261,11 @@ bool CompositeArray::MergeRawPacketsBuffers(uint8_t* dst_buf, const uint8_t* src
 
     // dst counts (N/M/K/L) and src counts (P/Q/R/S) for Mode S / UAT ADS-B / UAT Uplink / Remote ID respectively.
     const uint16_t N = dst_hdr->num_mode_s_packets;
-    const uint16_t M = dst_hdr->num_uat_adsb_packets;
+    const uint16_t M = dst_hdr->num_sub_ghz_packets;
     const uint16_t K = dst_hdr->num_uat_uplink_packets;
     const uint16_t L = dst_hdr->num_remote_id_packets;
     const uint16_t P = src_hdr->num_mode_s_packets;
-    const uint16_t Q = src_hdr->num_uat_adsb_packets;
+    const uint16_t Q = src_hdr->num_sub_ghz_packets;
     const uint16_t R = src_hdr->num_uat_uplink_packets;
     const uint16_t S = src_hdr->num_remote_id_packets;
 
@@ -303,7 +302,7 @@ bool CompositeArray::MergeRawPacketsBuffers(uint8_t* dst_buf, const uint8_t* src
     const uint32_t tail2 = K * up + L * ri;
     if (tail2 > 0) memmove(dst_buf + upl_start + Q * ad, dst_buf + upl_start, tail2);
     if (Q > 0) memcpy(dst_buf + upl_start, src_adsb_ptr, Q * ad);
-    dst_hdr->num_uat_adsb_packets = M + Q;
+    dst_hdr->num_sub_ghz_packets = M + Q;
 
     // Step 3: insert src Uplink after dst Uplink; shift dst's Remote ID forward by R*up.
     const uint32_t rid_start = upl_start + Q * ad + K * up;
