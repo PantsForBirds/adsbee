@@ -114,7 +114,8 @@ public:
     bool UplinkRxEnabled() const { return mode_ == SettingsManager::kSubGHzRadioModeUATRx; }
 
     static bool ModeIsADSL(SettingsManager::SubGHzRadioMode mode) {
-        return mode == SettingsManager::kSubGHzRadioModeADSLRx || mode == SettingsManager::kSubGHzRadioModeADSLRx868_4MHz;
+        return mode == SettingsManager::kSubGHzRadioModeADSLRx868_2MHz ||
+               mode == SettingsManager::kSubGHzRadioModeADSLRx868_4MHz;
     }
 
     /**

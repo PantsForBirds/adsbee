@@ -1269,7 +1269,7 @@ const SETTINGS_SCHEMA_1090 = [
             id: 'mode', label: 'Mode', type: 'enum',
             options: [
                 { value: 'UAT_RX', label: 'UAT (978 MHz)' },
-                { value: 'ADSL_RX', label: 'ADS-L (868.2 MHz)' },
+                { value: 'ADSL_RX_868_2', label: 'ADS-L (868.2 MHz)' },
                 { value: 'ADSL_RX_868_4', label: 'ADS-L (868.4 MHz)' },
             ],
         }],
