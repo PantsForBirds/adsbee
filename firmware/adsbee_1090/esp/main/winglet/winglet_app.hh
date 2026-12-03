@@ -9,6 +9,7 @@
 #include "peripherals/buzzer.hh"
 #include "peripherals/co_sensor.hh"
 #include "peripherals/epd/epaper_display/Display_EPD_W21_spi.hh"
+#include "peripherals/epd/gui/epd_loop.hh"
 #include "peripherals/epd/gui/key_latency.hh"
 #include "peripherals/epd/gui/screens/screen_manager.hh"
 #include "peripherals/epd/gui/ui_input.hh"
@@ -87,8 +88,6 @@ class WingletApp {
     // e-paper recovery (t-0532): BUSY high since (0 = not busy), last Recover() (0 = never).
     uint32_t epd_busy_since_ms_ = 0;
     uint32_t epd_recover_ms_ = 0;
-    // A key/Warning frame drawn while the EPD was busy, pushed when it is idle (kNone: none; see Update()).
-    winglet_ui::RefreshKind epd_ahead_ = winglet_ui::RefreshKind::kNone;
     // The e-paper A/B style last seen (AT+WINGLET_TEST=EPD,STYLE; t-0543).
     epd::Style epd_style_ = epd::Style::kFix;
     uint32_t epd_restage_seq_ = 0;  // DisplayEpdW21::restage_seq() seen (t-0550: a FULL/AFTERFULL change re-stages)
@@ -97,23 +96,13 @@ class WingletApp {
     // frame, and the synthetic key injector (AT+WINGLET_TEST=KEY / KEYS).
     bool HandleKeyTest(const char* command);  // KEYLAT / KEY / KEYS; false: not one of them
     winglet_ui::PanelState PanelStateNow() const;
-    void RefreshLiveAttitude(uint32_t now_ms);
     winglet_ui::KeyLatency keylat_;
-    bool epd_running_key_ = false;     // the update running now (or last) was a key / urgent frame
-    bool epd_key_outstanding_ = false; // a key frame was pushed and its BUSY end is not seen yet
     uint8_t press_from_[4] = {0xFF, 0xFF, 0xFF, 0xFF};  // screen at each key's last press edge (KEYLAT long labels)
-    // Live attitude page (t-0572)
-    winglet_ui::LiveAttitude live_att_;
-    bool epd_running_live_ = false;    // the update running now is a live attitude partial (a key may abort it)
-    winglet_ui::RefreshKind live_ahead_ = winglet_ui::RefreshKind::kNone;  // live frame drawn ahead, pushed at idle
-    uint32_t live_push_ms_ = 0;
-    uint32_t att_sample_ms_ = 0;       // fusion time of the attitude sample drawn last
-    uint64_t last_fused_us_ = 0;       // KEYLAT: the fused attitude's sample time last seen        // when the running live partial was pushed
-    uint32_t att_draw_ms_ = 50;        // last attitude draw time (ms), for the draw-ahead start
+    // The e-paper push step incl. the live attitude page (t-0572; shared with the host model since t-0580)
+    winglet_ui::EpdLoop epd_loop_;
     bool att_lut_on_ = false;          // ATT,LUT applied to the driver while the page is shown
     int att_saved_lut_ = -1;
     uint8_t att_saved_lut_frames_ = 0;
-    bool epd_ahead_abort_tried_ = false;  // EXPERIMENTAL abort already tried for the frame drawn ahead
     struct KeyInjector {
         uint8_t mask = 0;          // debouncer bits held down now (active-high here)
         uint32_t until_ms = 0;     // release time of the held key

@@ -23,6 +23,12 @@ inline const char* PanelStateName(PanelState s) {
     static const char* const k[] = {"idle", "content", "settle", "key", "clean", "full", "other"};
     return (int)s < (int)PanelState::kCount ? k[(int)s] : "?";
 }
+// t-0580: why a loop pass on the live attitude page started no push (epd_loop.hh NoPush, same order).
+inline const char* NoPushReasonName(int r) {
+    static const char* const k[] = {"busy",     "busy+ahead", "busy-wait", "followup", "steady",
+                                    "steady1s", "rest",       "invalid",   "same",     "other"};
+    return r >= 0 && r < 10 ? k[r] : "?";
+}
 enum class KeyFire : uint8_t { kPressEdge, kRelease, kLong };
 inline const char* KeyFireName(KeyFire f) { return f == KeyFire::kPressEdge ? "press" : f == KeyFire::kRelease ? "release" : "long"; }
 // Debouncer bit k: 0 Back, 1 Down, 2 OK, 3 Up.
@@ -148,12 +154,20 @@ class KeyLatency {
     }
     // A new attitude sample reached the UI loop (the fused attitude changed its sample time), t-0577.
     void OnSourceSample() { live_.source_samples++; }
+    // t-0580: each loop pass on the live attitude page: why = the NoPush reason (epd_loop.hh) when it started no
+    // push, -1 when it did. KEYLAT prints the counts, so one printout names what holds the page back.
+    static constexpr int kNoPushReasons = 10;
+    void OnNoPush(int why) {
+        if (why < 0) live_.push_passes++;
+        else if (why < kNoPushReasons) live_.no_push[why]++;
+    }
     void SetFifoSamples(uint32_t hz) { live_.fifo_samples = hz; }  // the AHRS FIFO sample rate, Hz (printed as is)
     struct LiveStat {
         uint32_t n = 0, steady = 0, periods = 0, period_sum = 0, period_min = 0, period_max = 0, age_sum = 0, age_max = 0,
                  last_ms = 0;
         uint32_t distinct = 0, moving_ms = 0, steady_ms = 0, state_ms = 0, source_samples = 0, fifo_samples = 0;
         double last_pitch = 0, last_roll = 0;
+        uint32_t push_passes = 0, no_push[10] = {};  // t-0580 (kNoPushReasons)
         uint32_t page_ms() const { return moving_ms + steady_ms; }
         // distinct attitudes on the glass per second x 100, over the time the page was shown
         uint32_t distinct_x100() const { return page_ms() ? (uint32_t)(100000ull * distinct / page_ms()) : 0; }
@@ -267,6 +281,11 @@ class KeyLatency {
                  (unsigned long)(pm / 100 % 10), (unsigned long)(l.moving_ms / 1000), (unsigned long)(l.moving_ms / 100 % 10),
                  (unsigned long)(l.steady_ms / 1000), (unsigned long)(l.steady_ms / 100 % 10),
                  (unsigned long)(pm ? 1000ull * l.source_samples / pm : 0), (unsigned long)l.fifo_samples);
+        print(b);
+        // t-0580: loop passes on the live page, with a push started / without and why (epd_loop.hh NoPush)
+        o = snprintf(b, sizeof b, "KEYLAT: attitude passes push=%lu, no push:", (unsigned long)l.push_passes);
+        for (int i = 0; i < kNoPushReasons && o < (int)sizeof b; i++)
+            o += snprintf(b + o, sizeof b - o, " %s %lu", NoPushReasonName(i), (unsigned long)l.no_push[i]);
         print(b);
     }
 

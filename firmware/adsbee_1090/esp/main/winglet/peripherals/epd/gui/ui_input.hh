@@ -237,6 +237,7 @@ class RefreshPolicy {
     // Live page (t-0572): screen = the live screen id (-1: none); due = new live content is worth a push now.
     void set_live(int screen) { live_screen_ = screen; }
     void set_live_due(bool due) { live_due_ = due; }
+    bool live_due() const { return live_due_; }
     void set_live_force(bool on) { live_force_ = on; }  // push live frames even when identical (bench timing)
     void set_live_partials_per_full(int n) { live_partials_per_full_ = n; }
     bool IsLive(int screen) const { return live_screen_ >= 0 && screen == live_screen_; }
@@ -318,9 +319,10 @@ class RefreshPolicy {
 // the frame now on the glass (Drawn() at draw time, Pushed() when that frame is pushed), not a sample taken later.
 // moved = pitch or roll differs from it by >= threshold (0.2 deg; heading is not drawn on the page): due at once,
 // whenever the panel can take a frame. Otherwise, after steady_ms (~1 Hz), a frame is due only if the attitude
-// differs by >= a quarter of the threshold (a slow drift still shows). While the AHRS's rest detector says the board
-// is still (at_rest), only a change >= rest_threshold (0.5 deg) is due and there is no fallback: the attitude of a
-// still board wanders by a few tenths, which must not keep the panel refreshing. Motion clears at_rest at once.
+// differs by >= a quarter of the threshold (a slow drift still shows). While the attitude is still (at_rest: since
+// t-0580 the page's own Still(), not the AHRS rest detector), only a change >= rest_threshold (0.5 deg) is due and
+// there is no fallback: the attitude of a still board wanders by a few hundredths, which must not keep the panel
+// refreshing. A move of still_band_cdeg ends Still() at once.
 // threshold_cdeg 0 = every frame (as fast as the panel allows).
 // The not-valid attitude page's content key (t-0579): 0 while valid; else the reason, the whole seconds left and the
 // whole-degree pitch / roll readouts it prints, so the page is pushed when any of them changes.
@@ -390,6 +392,30 @@ struct LiveAttitude {
     }
     // Live (the attitude moved within the last steady_ms) or steady.
     bool Moving(uint32_t now_ms) const { return have && now_ms - moved_ms < steady_ms; }
+
+    // t-0580: is the attitude itself still? Track() every time the newest attitude is read; Still() = it stayed within
+    // still_band_cdeg (0.3 deg) on pitch and roll for still_ms (1.5 s). This, not the AHRS rest detector, selects the
+    // quiet rule of Due(): the AHRS one (gyro < 2 deg/s per axis for 1.5 s, made for learning the gyro bias) also
+    // holds while a hand tilts the unit slowly, and the page then waited for 0.5 deg with no fallback (~1 frame/s, or
+    // none at all). A truly still unit (noise / tremor of a few hundredths) is still after 1.5 s: quiet as before.
+    static constexpr int kDefaultStillBandCdeg = 30;
+    static constexpr uint32_t kDefaultStillMs = 1500;
+    int still_band_cdeg = kDefaultStillBandCdeg;
+    uint32_t still_ms = kDefaultStillMs;
+    bool track_have = false;
+    double anchor_pitch = 0, anchor_roll = 0;
+    uint32_t anchor_ms = 0;
+    void Track(double p, double r, bool valid, uint32_t now_ms) {
+        if (!valid) return;
+        const double b = still_band_cdeg / 100.0;
+        if (!track_have || Beyond(p, anchor_pitch, b) || Beyond(r, anchor_roll, b)) {
+            track_have = true;
+            anchor_pitch = p;
+            anchor_roll = r;
+            anchor_ms = now_ms;
+        }
+    }
+    bool Still(uint32_t now_ms) const { return track_have && now_ms - anchor_ms >= still_ms; }
 };
 
 }  // namespace winglet_ui

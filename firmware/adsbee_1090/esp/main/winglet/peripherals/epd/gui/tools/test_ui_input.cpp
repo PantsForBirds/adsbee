@@ -767,6 +767,23 @@ static void TestLiveAttitude() {
         a.threshold_cdeg = 0;
         CHECK(a.Due(12.1, -6, true, 4001) && a.Moved(12.1, -6, false) && a.Due(12.1, -6, true, 4001, true));
     }
+    {   // t-0580: Still() = the attitude stayed within 0.3 deg for 1.5 s (the page's own test, not the AHRS's)
+        LiveAttitude a;
+        CHECK(!a.Still(0) && !a.Still(100000));  // nothing tracked yet
+        a.Track(1, 2, true, 1000);
+        CHECK(!a.Still(2499) && a.Still(2500));
+        a.Track(1.29, 1.71, true, 2600);  // inside the band: still stays
+        CHECK(a.Still(2600));
+        a.Track(1.3, 2, true, 2700);  // 0.3 deg: moving again, the band re-centres
+        CHECK(!a.Still(2700) && !a.Still(4199) && a.Still(4200) && a.anchor_pitch == 1.3);
+        a.Track(1.3, 1.7, true, 4300);  // roll alone
+        CHECK(!a.Still(4300) && a.Still(5800));
+        a.Track(9, 9, false, 5900);  // an invalid attitude is not tracked
+        CHECK(a.Still(5900) && a.anchor_pitch == 1.3);
+        a.still_band_cdeg = 10;
+        a.Track(1.42, 1.7, true, 6000);
+        CHECK(!a.Still(6000) && a.Still(7500));
+    }
 }
 
 // ---- t-0577: why the page looked ~1 Hz: the app loop with a tilting board ------------------------------------------

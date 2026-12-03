@@ -28,6 +28,8 @@ $CXX $INC $G/tools/test_ui_settings.cpp $G/ui_settings_store.cpp $UI -o $W/test_
 run ui_settings $W/test_ui_settings
 $CXX -I$G -I$G/screens $G/tools/test_frame_sources.cpp $G/ui_model.cpp -o $W/test_frame_sources
 run frame_sources $W/test_frame_sources
+$CXX $INC $G/tools/test_epd_loop.cpp $UI -o $W/test_epd_loop
+run epd_loop $W/test_epd_loop
 $CXX $G/tools/test_turn_gate.cpp -o $W/test_turn_gate
 run turn_gate $W/test_turn_gate
 if [ -n "$SIM" ]; then
