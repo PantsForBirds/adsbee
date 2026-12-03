@@ -204,6 +204,13 @@ public:
 
 private:
     /**
+     * Receive handlers, one per receive format (HandlePacketRx() picks one): they turn a received data entry into a raw
+     * packet on the decoder's queues. Called in the RF callback's software interrupt.
+     */
+    bool HandleADSLPacketRx(const uint8_t *chips, uint16_t num_chip_bytes, int8_t rssi_dbm, uint32_t timestamp);
+    bool HandleUATPacketRx(uint8_t *packet_data, uint16_t packet_len_bytes, int8_t rssi_dbm, uint32_t timestamp);
+
+    /**
      * Brings normal RX back up after Resume()/StopCWTest()/StopRssiScan() if the user has it enabled; otherwise
      * leaves the RF client closed.
      * @retval True on success (including "left closed"), false if Init() failed.
