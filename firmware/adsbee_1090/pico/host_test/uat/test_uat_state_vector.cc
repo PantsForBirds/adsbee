@@ -54,7 +54,7 @@ uint32_t LonDegToAWB24(double lon_deg) {
 
 // Builds and FEC-encodes a basic (payload type 0) UAT ADS-B message and decodes it through the normal FEC path.
 DecodedUATADSBPacket BuildBasicPacket(const UATStateVectorFields& f) {
-    uint8_t buf[RawSubGHzPacket::kShortADSBMessageNumBytes] = {0};
+    uint8_t buf[RawSubGHzPacket::kUATShortADSBMessageNumBytes] = {0};
     SetBits(buf, 0, 5, f.payload_type);
     SetBits(buf, 5, 3, f.address_qualifier);
     SetBits(buf, 8, 24, f.address);
@@ -253,7 +253,7 @@ uint16_t B40(char c) {
 // field and CSID bit. The state vector is left "not available".
 DecodedUATADSBPacket BuildModeStatusPacket(uint32_t address, uint8_t emitter_category, const char callsign[8],
                                            bool csid) {
-    uint8_t buf[RawSubGHzPacket::kLongADSBMessageNumBytes] = {0};
+    uint8_t buf[RawSubGHzPacket::kUATLongADSBMessageNumBytes] = {0};
     SetBits(buf, 0, 5, 1);  // Payload type 1.
     SetBits(buf, 8, 24, address);
     const uint32_t ms = 17 * 8;  // Mode Status starts at payload byte 18.

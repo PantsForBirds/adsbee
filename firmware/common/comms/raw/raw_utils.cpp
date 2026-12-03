@@ -11,7 +11,7 @@ uint16_t BuildRawModeSFrame(const RawModeSPacket& packet, char* raw_frame_buf) {
 }
 
 uint16_t BuildRawUATADSBFrame(const RawSubGHzPacket& packet, char* raw_frame_buf) {
-    char data_buf[RawSubGHzPacket::kADSBMessageMaxSizeBytes * kNibblesPerByte + 1] = {'\0'};
+    char data_buf[RawSubGHzPacket::kMaxPacketNumBytes * kNibblesPerByte + 1] = {'\0'};
     // Write bytes as uppercase.
     ByteBufferToHexString(data_buf, packet.buffer, packet.buffer_len_bytes, true);
     return snprintf(raw_frame_buf, kRawUATADSBFrameMaxNumChars, "#UAT*-%s;(%d,%d,%016llX)\r\n", data_buf,

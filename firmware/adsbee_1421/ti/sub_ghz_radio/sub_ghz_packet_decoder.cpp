@@ -54,7 +54,7 @@ void SubGHzPacketDecoder::DecodeADSBPackets() {
         // would otherwise run (and CONSOLE_INFO would evaluate its arguments) for every packet even
         // with the output suppressed below kInfo.
         if (settings_manager.settings.log_level >= SettingsManager::LogLevel::kInfo) {
-            char raw_packet_buffer[2 * RawSubGHzPacket::kADSBMessageMaxSizeBytes + 1];
+            char raw_packet_buffer[2 * RawSubGHzPacket::kMaxPacketNumBytes + 1];
             ByteBufferToHexString(raw_packet_buffer, packet.buffer, packet_len_bytes);
             if (decoded_packet.is_valid) {
                 CONSOLE_INFO("SubGHzPacketDecoder::Update",

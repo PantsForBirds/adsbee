@@ -949,7 +949,7 @@ namespace {
 
 // A basic UAT ADS-B message (UAT Tech Manual Table 2-11) from an ICAO-addressed aircraft at a baro altitude.
 DecodedUATADSBPacket UATPosition(uint32_t address, double lat, double lon, int32_t altitude_ft) {
-    uint8_t buf[RawSubGHzPacket::kShortADSBMessageNumBytes] = {0};
+    uint8_t buf[RawSubGHzPacket::kUATShortADSBMessageNumBytes] = {0};
     auto set_bits = [&](uint32_t first_bit, uint16_t n, uint32_t value) {
         for (uint16_t i = 0; i < n; i++) {
             uint32_t bit = first_bit + i;

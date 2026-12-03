@@ -20,24 +20,24 @@ const int32_t kFPMPerEncodedVerticalRateTick = 64;
 RawSubGHzPacket::RawSubGHzPacket(const char* rx_string, int16_t sigs_dbm_in, int16_t sigq_bits_in,
                                    uint64_t mlat_48mhz_64bit_counts_in)
     : sigs_dbm(sigs_dbm_in), sigq_bits(sigq_bits_in), mlat_48mhz_64bit_counts(mlat_48mhz_64bit_counts_in) {
-    buffer_len_bytes = HexStringToByteBuffer(buffer, rx_string, RawSubGHzPacket::kADSBMessageMaxSizeBytes);
+    buffer_len_bytes = HexStringToByteBuffer(buffer, rx_string, RawSubGHzPacket::kMaxPacketNumBytes);
 }
 
 RawSubGHzPacket::RawSubGHzPacket(uint8_t rx_buffer[kADSBMessageMaxSizeBytes], uint16_t rx_buffer_len_bytes,
                                    int16_t sigs_dbm_in, int16_t sigq_bits_in, uint64_t mlat_48mhz_64bit_counts_in)
     : sigs_dbm(sigs_dbm_in), sigq_bits(sigq_bits_in), mlat_48mhz_64bit_counts(mlat_48mhz_64bit_counts_in) {
-    buffer_len_bytes = MIN(rx_buffer_len_bytes, kADSBMessageMaxSizeBytes);
+    buffer_len_bytes = MIN(rx_buffer_len_bytes, kMaxPacketNumBytes);
     memcpy(buffer, rx_buffer, buffer_len_bytes);
 }
 
 uint16_t UATMessageLenBytesFromSyncAndPayloadType(uint8_t sync_word_ls4, uint8_t payload_type_code) {
-    uint8_t distance_to_adsb = __builtin_popcount((sync_word_ls4 ^ RawSubGHzPacket::kSyncWordLS4) & 0xF);
+    uint8_t distance_to_adsb = __builtin_popcount((sync_word_ls4 ^ RawSubGHzPacket::kUATSyncWordLS4) & 0xF);
     uint8_t distance_to_uplink = __builtin_popcount((sync_word_ls4 ^ RawUATUplinkPacket::kSyncWordLS4) & 0xF);
     if (distance_to_uplink < distance_to_adsb) {
         return RawUATUplinkPacket::kUplinkMessageNumBytes;
     }
-    return payload_type_code == 0 ? RawSubGHzPacket::kShortADSBMessageNumBytes
-                                  : RawSubGHzPacket::kLongADSBMessageNumBytes;
+    return payload_type_code == 0 ? RawSubGHzPacket::kUATShortADSBMessageNumBytes
+                                  : RawSubGHzPacket::kUATLongADSBMessageNumBytes;
 }
 
 DecodedUATADSBPacket::DecodedUATADSBPacket(const char* rx_string, int32_t sigs_dbm, int32_t sigq_bits,
@@ -215,14 +215,14 @@ void DecodedUATADSBPacket::ConstructUATADSBPacket(bool run_fec) {
         // Correct in place. If correction fails, the buffer will not be
         // modified.
         // Too short for a long message; its tail would be buffer[]'s zero fill.
-        raw.sigq_bits = raw.buffer_len_bytes >= RawSubGHzPacket::kLongADSBMessageNumBytes
+        raw.sigq_bits = raw.buffer_len_bytes >= RawSubGHzPacket::kUATLongADSBMessageNumBytes
                             ? uat_rs.DecodeLongADSBMessage(raw.buffer)
                             : -1;
         if (raw.sigq_bits >= 0) {
             // CONSOLE_INFO("DecodedUATADSBPacket", "Decoded Long ADS-B message with %d bytes corrected.",
             // raw.sigq_bits);
             message_format = kUATADSBMessageFormatLong;
-            raw.buffer_len_bytes = RawSubGHzPacket::kLongADSBMessageNumBytes;
+            raw.buffer_len_bytes = RawSubGHzPacket::kUATLongADSBMessageNumBytes;
         } else {
             raw.sigq_bits = uat_rs.DecodeShortADSBMessage(raw.buffer);
             if (raw.sigq_bits >= 0) {
@@ -231,7 +231,7 @@ void DecodedUATADSBPacket::ConstructUATADSBPacket(bool run_fec) {
                 message_format = kUATADSBMessageFormatShort;
                 // The receiver may have read a long message's length; Beast and raw output size frames by
                 // buffer_len_bytes, so trim it.
-                raw.buffer_len_bytes = RawSubGHzPacket::kShortADSBMessageNumBytes;
+                raw.buffer_len_bytes = RawSubGHzPacket::kUATShortADSBMessageNumBytes;
             } else {
                 // CONSOLE_ERROR("DecodedUATADSBPacket", "Failed to decode UAT ADS-B message, invalid packet.");
                 is_valid = false;  // Invalid packet.

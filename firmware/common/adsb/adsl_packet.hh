@@ -34,7 +34,7 @@ class RawADSLPacket : public RawSubGHzPacket {
     static constexpr uint16_t kMaxErasures = 6;
     // Until RepairErasures() runs, erasure bit positions (byte * 8 + bit) sit in the buffer after the packet bytes.
     static constexpr uint16_t kErasuresOffsetBytes = kMaxPacketLenBytes;
-    static_assert(kErasuresOffsetBytes + kMaxErasures <= kADSBMessageMaxSizeBytes);
+    static_assert(kErasuresOffsetBytes + kMaxErasures <= kMaxPacketNumBytes);
 
     enum Channel : uint8_t { kChannel868_2MHz = 0, kChannel868_4MHz = 1, kChannelUnknown = 0xFF };
 

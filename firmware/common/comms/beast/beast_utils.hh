@@ -34,7 +34,7 @@ constexpr uint16_t kModeSBeastFrameMaxLenBytes =
     2 * RawModeSPacket::kExtendedSquitterPacketLenBytes /* Longest Mode S data + escapes */;  // [Bytes]
 constexpr uint16_t kUATADSBBeastFrameMaxLenBytes = 1 /* Frame Type */ + 1 /* UAT Message Type */ +
                                                    2 * 6 /* MLAT timestamp + escapes */ + 2 /* RSSI + escape */ +
-                                                   2 * RawSubGHzPacket::kADSBMessageMaxSizeBytes;  // [Bytes]
+                                                   2 * RawSubGHzPacket::kMaxPacketNumBytes;  // [Bytes]
 constexpr uint16_t kUATUplinkBeastFrameMaxLenBytes = 1 /* Frame Type */ + 1 /* UAT Message Type */ +
                                                      2 * 6 /* MLAT timestamp + escapes */ + 2 /* RSSI + escape */ +
                                                      2 * RawUATUplinkPacket::kUplinkMessageNumBytes;  // [Bytes]

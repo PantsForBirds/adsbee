@@ -318,7 +318,7 @@ TEST(ADSLPacket, SplitDecodeMatchesFromChipsAndFitsTheSharedSlot) {
     ASSERT_EQ(repaired.buffer_len_bytes, bytes.size());
     EXPECT_EQ(memcmp(repaired.buffer, bytes.data(), bytes.size()), 0);
     // The erasure positions are cleared once used, so the packet reads like one from FromChips().
-    for (uint16_t i = RawADSLPacket::kErasuresOffsetBytes; i < RawSubGHzPacket::kADSBMessageMaxSizeBytes; i++) {
+    for (uint16_t i = RawADSLPacket::kErasuresOffsetBytes; i < RawSubGHzPacket::kMaxPacketNumBytes; i++) {
         EXPECT_EQ(repaired.buffer[i], 0) << i;
     }
     RawADSLPacket whole;

@@ -158,12 +158,12 @@ uint16_t BeastReporter::BuildUATADSBBeastFrame(uint8_t *beast_frame_buf, const R
                                                uint16_t caps) {
     char uat_message_type_char = ' ';
     switch (packet.buffer_len_bytes) {
-        case RawSubGHzPacket::kShortADSBMessageNumBytes:
+        case RawSubGHzPacket::kUATShortADSBMessageNumBytes:
             // Short UAT ADSB message.
             uat_message_type_char = (caps & kBeastCapUATModeSClock) ? kUATMessageTypeADSBShortModeSClock
                                                                      : kUATMessageTypeADSBShort;
             break;
-        case RawSubGHzPacket::kLongADSBMessageNumBytes:
+        case RawSubGHzPacket::kUATLongADSBMessageNumBytes:
             // Long UAT ADSB message.
             uat_message_type_char = (caps & kBeastCapUATModeSClock) ? kUATMessageTypeADSBLongModeSClock
                                                                      : kUATMessageTypeADSBLong;

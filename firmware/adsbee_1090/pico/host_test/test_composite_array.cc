@@ -858,7 +858,7 @@ namespace {
 // A UAT ADS-B packet and an ADS-L packet, as the sub-GHz decoder enqueues them.
 RawSubGHzPacket SubGHzTestUATPacket(uint8_t tag) {
     RawSubGHzPacket packet;
-    packet.buffer_len_bytes = RawSubGHzPacket::kShortADSBMessageNumBytes;
+    packet.buffer_len_bytes = RawSubGHzPacket::kUATShortADSBMessageNumBytes;
     packet.buffer[0] = tag;
     packet.sigs_dbm = -60;
     return packet;

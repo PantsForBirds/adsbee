@@ -168,8 +168,8 @@ bool SubGHzRadio::Init() {
     // The command ends after every packet (bRepeatOk = bRepeatNok = 0). In repeat mode the RF core appends the next
     // packet to the partial data entry of the previous one.
     // Sync on the most significant 32 bits of the 36 bit sync word. Save the last 4 bits of sync for discrimination
-    // between uplink and ADSB packets in the payload. RF_cmdPropRx.syncWord = RawSubGHzPacket::kSyncWordMS32;
-    RF_cmdPropRxAdv.syncWord0 = RawSubGHzPacket::kSyncWordMS32;
+    // between uplink and ADSB packets in the payload. RF_cmdPropRx.syncWord = RawSubGHzPacket::kUATSyncWordMS32;
+    RF_cmdPropRxAdv.syncWord0 = RawSubGHzPacket::kUATSyncWordMS32;
     RF_cmdPropRxAdv.syncWord1 = RawUATUplinkPacket::kSyncWordMS32;
     if (adsl) {
         // ADS-L syncs on the Manchester coded sync word. The radio stores raw chips; software decodes them.
@@ -406,8 +406,8 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
         uat_len_mismatch_count = uat_len_mismatch_count + 1;
     }
     switch (packet_len_bytes) {
-        case RawSubGHzPacket::kShortADSBMessageNumBytes:
-        case RawSubGHzPacket::kLongADSBMessageNumBytes: {
+        case RawSubGHzPacket::kUATShortADSBMessageNumBytes:
+        case RawSubGHzPacket::kUATLongADSBMessageNumBytes: {
             RawSubGHzPacket raw_packet = RawSubGHzPacket(packet_data, packet_len_bytes);
             raw_packet.sigs_dbm = rssi_dbm;
             raw_packet.mlat_48mhz_64bit_counts = time_sync_.ToMLAT48MHzCounts(timestamp);

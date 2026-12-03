@@ -14,18 +14,18 @@
  * Encodes a UAT downlink test frame into a byte buffer with FEC applied.
  * @param[in] frame Pointer to the test frame to encode.
  * @param[out] encoded_data_frame Pointer to the buffer to write the encoded frame to. Must be at least
- * RawSubGHzPacket::kADSBMessageMaxSizeBytes in size.
+ * RawSubGHzPacket::kMaxPacketNumBytes in size.
  * @retval Length of the encoded frame in bytes, including FEC parity bytes.
  */
 uint16_t EncodeDownlinkFrame(const uat_downlink_test_frame_t* frame, uint8_t* encoded_data_frame) {
     HexStringToByteBuffer(encoded_data_frame, frame->frame_data_hex, frame->frame_length);
     uint16_t frame_length_with_fec;
-    if (frame->frame_length == RawSubGHzPacket::kShortADSBMessagePayloadNumBytes) {
+    if (frame->frame_length == RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes) {
         uat_rs.EncodeShortADSBMessage(encoded_data_frame);
-        frame_length_with_fec = RawSubGHzPacket::kShortADSBMessageNumBytes;
+        frame_length_with_fec = RawSubGHzPacket::kUATShortADSBMessageNumBytes;
     } else {
         uat_rs.EncodeLongADSBMessage(encoded_data_frame);
-        frame_length_with_fec = RawSubGHzPacket::kLongADSBMessageNumBytes;
+        frame_length_with_fec = RawSubGHzPacket::kUATLongADSBMessageNumBytes;
     }
     return frame_length_with_fec;
 }
@@ -45,7 +45,7 @@ TEST(UATDecoderTest, DownlinkFrames) {
 
 #ifdef USE_FEC
         // Create encoded data frame.
-        uint8_t encoded_data_frame[RawSubGHzPacket::kADSBMessageMaxSizeBytes] = {0};
+        uint8_t encoded_data_frame[RawSubGHzPacket::kMaxPacketNumBytes] = {0};
         uint16_t frame_length_with_fec = EncodeDownlinkFrame(frame, encoded_data_frame);
         PrintByteBuffer("Encoded downlink message:", encoded_data_frame, frame_length_with_fec);
         int16_t sigs_dbm = -10;                // Dummy signal strength.

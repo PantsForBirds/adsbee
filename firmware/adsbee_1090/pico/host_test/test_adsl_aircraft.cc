@@ -151,7 +151,7 @@ TEST(ADSLAircraft, RawFrameFromTheSharedSubGHzSlot) {
 
 TEST(ADSLAircraft, RawFrameOfAnOverlongSlotStopsAt32Bytes) {
     RawADSLPacket p = Packet("traffic_v0_k0", -61);
-    p.buffer_len_bytes = RawSubGHzPacket::kADSBMessageMaxSizeBytes;  // Not from a CC13xx: keep in bounds anyway.
+    p.buffer_len_bytes = RawSubGHzPacket::kMaxPacketNumBytes;  // Not from a CC13xx: keep in bounds anyway.
     char buf[kRawADSLFrameMaxNumChars];
     std::string line(buf, BuildRawADSLFrame(p, buf));
     EXPECT_EQ(line.find(';'), 5 + 2 * RawADSLPacket::kMaxPacketLenBytes);

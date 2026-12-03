@@ -17,41 +17,44 @@ class RawSubGHzPacket {
    public:
     enum Protocol : uint8_t { kProtocolUATADSB = 0, kProtocolADSL = 1 };
 
-    static const uint64_t kSyncWord = 0b1110'10101100'11011101'10100100'11100010;  // 0xEACDDA4E2
+    static const uint64_t kUATSyncWord = 0b1110'10101100'11011101'10100100'11100010;  // 0xEACDDA4E2
 
     // Split the 36-bit sync word into 32 most-significant bits (used as the Sync word by the MCU), and 4
     // least-significant bits that get ingested as the first Byte of the message, used to discriminate between uplink
     // and ADS-B packets.
-    static const uint32_t kSyncWordMS32 = (kSyncWord >> 4) & 0xFFFFFFFF;
-    static const uint8_t kSyncWordLS4 = kSyncWord & 0xF;
+    static const uint32_t kUATSyncWordMS32 = (kUATSyncWord >> 4) & 0xFFFFFFFF;
+    static const uint8_t kUATSyncWordLS4 = kUATSyncWord & 0xF;
 
     /**
      * UAT downlink message parameters.
      */
-    static constexpr uint16_t kShortADSBMessagePayloadNumBits = 144;
-    static constexpr uint16_t kShortADSBMessagePayloadNumBytes = CeilBitsToBytes(kShortADSBMessagePayloadNumBits);
-    static constexpr uint16_t kShortADSBMessageFECParityNumBits = 96;
-    static constexpr uint16_t kShortADSBMessageFECParityNumBytes = CeilBitsToBytes(kShortADSBMessageFECParityNumBits);
-    static constexpr uint16_t kShortADSBMessageNumBits =
-        kShortADSBMessagePayloadNumBits + kShortADSBMessageFECParityNumBits;
-    static constexpr uint16_t kShortADSBMessageNumBytes = CeilBitsToBytes(kShortADSBMessageNumBits);
+    static constexpr uint16_t kUATShortADSBMessagePayloadNumBits = 144;
+    static constexpr uint16_t kUATShortADSBMessagePayloadNumBytes = CeilBitsToBytes(kUATShortADSBMessagePayloadNumBits);
+    static constexpr uint16_t kUATShortADSBMessageFECParityNumBits = 96;
+    static constexpr uint16_t kUATShortADSBMessageFECParityNumBytes =
+        CeilBitsToBytes(kUATShortADSBMessageFECParityNumBits);
+    static constexpr uint16_t kUATShortADSBMessageNumBits =
+        kUATShortADSBMessagePayloadNumBits + kUATShortADSBMessageFECParityNumBits;
+    static constexpr uint16_t kUATShortADSBMessageNumBytes = CeilBitsToBytes(kUATShortADSBMessageNumBits);
 
-    static constexpr uint16_t kLongADSBMessagePayloadNumBits = 272;
-    static constexpr uint16_t kLongADSBMessagePayloadNumBytes = CeilBitsToBytes(kLongADSBMessagePayloadNumBits);
-    static constexpr uint16_t kLongADSBMessageFECParityNumBits = 112;
-    static constexpr uint16_t kLongADSBMessageFECParityNumBytes = CeilBitsToBytes(kLongADSBMessageFECParityNumBits);
-    static constexpr uint16_t kLongADSBMessageNumBits =
-        kLongADSBMessagePayloadNumBits + kLongADSBMessageFECParityNumBits;
-    static constexpr uint16_t kLongADSBMessageNumBytes = CeilBitsToBytes(kLongADSBMessageNumBits);
+    static constexpr uint16_t kUATLongADSBMessagePayloadNumBits = 272;
+    static constexpr uint16_t kUATLongADSBMessagePayloadNumBytes = CeilBitsToBytes(kUATLongADSBMessagePayloadNumBits);
+    static constexpr uint16_t kUATLongADSBMessageFECParityNumBits = 112;
+    static constexpr uint16_t kUATLongADSBMessageFECParityNumBytes =
+        CeilBitsToBytes(kUATLongADSBMessageFECParityNumBits);
+    static constexpr uint16_t kUATLongADSBMessageNumBits =
+        kUATLongADSBMessagePayloadNumBits + kUATLongADSBMessageFECParityNumBits;
+    static constexpr uint16_t kUATLongADSBMessageNumBytes = CeilBitsToBytes(kUATLongADSBMessageNumBits);
 
-    static constexpr uint16_t kADSBMessageMaxSizeBytes =
-        kLongADSBMessagePayloadNumBytes + kLongADSBMessageFECParityNumBytes;  // For convenience.
+    // Buffer size of every sub-GHz packet: the longest UAT ADS-B message. ADS-L packets are shorter.
+    static constexpr uint16_t kMaxPacketNumBytes =
+        kUATLongADSBMessagePayloadNumBytes + kUATLongADSBMessageFECParityNumBytes;
 
     RawSubGHzPacket(const char* rx_string, int16_t sigs_dbm_in = INT16_MIN, int16_t sigq_bits_in = INT16_MIN,
-                     uint64_t mlat_48mhz_64bit_counts = 0);
-    RawSubGHzPacket(uint8_t rx_buffer[kADSBMessageMaxSizeBytes], uint16_t rx_buffer_len_bytes,
-                     int16_t sigs_dbm_in = INT16_MIN, int16_t sigq_bits_in = INT16_MIN,
-                     uint64_t mlat_48mhz_64bit_counts = 0);
+                    uint64_t mlat_48mhz_64bit_counts = 0);
+    RawSubGHzPacket(uint8_t rx_buffer[kMaxPacketNumBytes], uint16_t rx_buffer_len_bytes,
+                    int16_t sigs_dbm_in = INT16_MIN, int16_t sigq_bits_in = INT16_MIN,
+                    uint64_t mlat_48mhz_64bit_counts = 0);
 
     /**
      * Default constructor.
@@ -71,13 +74,13 @@ class RawSubGHzPacket {
      */
     uint64_t GetTimestampMs() const { return mlat_48mhz_64bit_counts / 48000; }
 
-    uint8_t buffer[kADSBMessageMaxSizeBytes] = {0};
+    uint8_t buffer[kMaxPacketNumBytes] = {0};
     uint16_t buffer_len_bytes = 0;
 
-    int16_t sigs_dbm = INT16_MIN;          // Signal strength, in dBm.
-    int16_t sigq_bits = INT16_MIN;         // Signal quality (num bits corrected by FEC, 0 = best).
-    uint8_t protocol = kProtocolUATADSB;   // Protocol enum.
-    uint8_t channel = 0;                   // ADS-L channel (RawADSLPacket::Channel), 0 for UAT.
+    int16_t sigs_dbm = INT16_MIN;         // Signal strength, in dBm.
+    int16_t sigq_bits = INT16_MIN;        // Signal quality (num bits corrected by FEC, 0 = best).
+    uint8_t protocol = kProtocolUATADSB;  // Protocol enum.
+    uint8_t channel = 0;                  // ADS-L channel (RawADSLPacket::Channel), 0 for UAT.
     // Receive time (sync word detection) in 48 MHz MLAT counts, on the Mode S time base, or 0 (none: the sub-GHz radio
     // isn't synced yet). The radio timer is converted with MLATTimeSync on the receiving chip (CC1312 at receive, m1421
     // at ingest).
@@ -99,7 +102,7 @@ uint16_t UATMessageLenBytesFromSyncAndPayloadType(uint8_t sync_word_ls4, uint8_t
 
 class DecodedUATADSBPacket {
    public:
-    static constexpr uint16_t kMaxPacketSizeBytes = RawSubGHzPacket::kADSBMessageMaxSizeBytes;
+    static constexpr uint16_t kMaxPacketSizeBytes = RawSubGHzPacket::kMaxPacketNumBytes;
     static constexpr uint16_t kMaxPacketLenBits = 420;  // 420 bits = 52.5 bytes, round up to 53 bytes.
     static constexpr uint16_t kDebugStrLen = 200;
 
@@ -397,8 +400,8 @@ class RawUATUplinkPacket {
     uint8_t encoded_message[kUplinkMessageNumBytes] = {0};
     uint16_t encoded_message_len_bytes = 0;
 
-    int16_t sigs_dbm = INT16_MIN;          // Signal strength, in dBm.
-    int16_t sigq_bits = INT16_MIN;         // Signal quality (num bits corrected by FEC, 0 = best).
+    int16_t sigs_dbm = INT16_MIN;   // Signal strength, in dBm.
+    int16_t sigq_bits = INT16_MIN;  // Signal quality (num bits corrected by FEC, 0 = best).
     // Receive time (sync word detection) in 48 MHz MLAT counts, on the Mode S time base, or 0 (none: the sub-GHz radio
     // isn't synced yet). The radio timer is converted with MLATTimeSync on the receiving chip (CC1312 at receive, m1421
     // at ingest).

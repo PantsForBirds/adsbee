@@ -401,9 +401,9 @@ TEST(DecodedUATPacket, DO282BDownlinkPacketsDecodeAndPacketType) {
         EXPECT_EQ(test_case.expected_format != DecodedUATADSBPacket::kUATADSBMessageFormatInvalid, packet.IsValid());
         // These are 48-byte receptions; one that decodes as basic must be forwarded as a 30-byte basic message.
         if (test_case.expected_format == DecodedUATADSBPacket::kUATADSBMessageFormatShort) {
-            EXPECT_EQ(packet.raw.buffer_len_bytes, RawSubGHzPacket::kShortADSBMessageNumBytes);
+            EXPECT_EQ(packet.raw.buffer_len_bytes, RawSubGHzPacket::kUATShortADSBMessageNumBytes);
         } else if (test_case.expected_format == DecodedUATADSBPacket::kUATADSBMessageFormatLong) {
-            EXPECT_EQ(packet.raw.buffer_len_bytes, RawSubGHzPacket::kLongADSBMessageNumBytes);
+            EXPECT_EQ(packet.raw.buffer_len_bytes, RawSubGHzPacket::kUATLongADSBMessageNumBytes);
         }
         if (test_case.expected_decoded_payload) {
             // Only check the buffer if the expected decoded payload is not nullptr.
@@ -431,30 +431,30 @@ TEST(UATFEC, EncodeLongUATADSBPacket) {
     auto test_case = kUATDownlinkTests[5];  // DO-282B Table 2-104 #6
 
     // Build expected encoded message with no errors by compositing expected payload and FEC.
-    uint8_t expected_encoded_message[RawSubGHzPacket::kLongADSBMessageNumBytes] = {0};
+    uint8_t expected_encoded_message[RawSubGHzPacket::kUATLongADSBMessageNumBytes] = {0};
     HexStringToByteBuffer(expected_encoded_message, test_case.expected_decoded_payload,
-                          RawSubGHzPacket::kLongADSBMessagePayloadNumBytes);
+                          RawSubGHzPacket::kUATLongADSBMessagePayloadNumBytes);
     HexStringToByteBuffer(
-        expected_encoded_message + RawSubGHzPacket::kLongADSBMessagePayloadNumBytes,
-        test_case.raw_encoded_adsb_message + (RawSubGHzPacket::kLongADSBMessagePayloadNumBytes * kNibblesPerByte),
-        RawSubGHzPacket::kLongADSBMessageFECParityNumBytes);
-    char expected_encoded_message_hex[RawSubGHzPacket::kLongADSBMessageNumBytes * 2 + 1] = {0};
+        expected_encoded_message + RawSubGHzPacket::kUATLongADSBMessagePayloadNumBytes,
+        test_case.raw_encoded_adsb_message + (RawSubGHzPacket::kUATLongADSBMessagePayloadNumBytes * kNibblesPerByte),
+        RawSubGHzPacket::kUATLongADSBMessageFECParityNumBytes);
+    char expected_encoded_message_hex[RawSubGHzPacket::kUATLongADSBMessageNumBytes * 2 + 1] = {0};
     ByteBufferToHexString(expected_encoded_message_hex, expected_encoded_message,
-                          RawSubGHzPacket::kLongADSBMessageNumBytes);
+                          RawSubGHzPacket::kUATLongADSBMessageNumBytes);
 
-    uint8_t test_encoded_message[RawSubGHzPacket::kLongADSBMessageNumBytes];
+    uint8_t test_encoded_message[RawSubGHzPacket::kUATLongADSBMessageNumBytes];
     // Copy in just the payload.
     EXPECT_EQ(HexStringToByteBuffer(test_encoded_message, test_case.expected_decoded_payload,
-                                    RawSubGHzPacket::kLongADSBMessagePayloadNumBytes),
-              RawSubGHzPacket::kLongADSBMessagePayloadNumBytes);
+                                    RawSubGHzPacket::kUATLongADSBMessagePayloadNumBytes),
+              RawSubGHzPacket::kUATLongADSBMessagePayloadNumBytes);
 
     // Encode the message.
     uat_rs.EncodeLongADSBMessage(test_encoded_message);
-    char encoded_message_hex[RawSubGHzPacket::kLongADSBMessageNumBytes * 2 + 1];
+    char encoded_message_hex[RawSubGHzPacket::kUATLongADSBMessageNumBytes * 2 + 1];
 
     EXPECT_EQ(
-        ByteBufferToHexString(encoded_message_hex, test_encoded_message, RawSubGHzPacket::kLongADSBMessageNumBytes),
-        RawSubGHzPacket::kLongADSBMessageNumBytes * 2);
+        ByteBufferToHexString(encoded_message_hex, test_encoded_message, RawSubGHzPacket::kUATLongADSBMessageNumBytes),
+        RawSubGHzPacket::kUATLongADSBMessageNumBytes * 2);
 
     // Check against the expected encoded message.
     EXPECT_STREQ(encoded_message_hex, expected_encoded_message_hex);
@@ -499,30 +499,30 @@ TEST(UATFEC, EncodeShortUATADSBPacket) {
     auto test_case = kUATDownlinkTests[0];  // DO-282B Table 2-104 #1
 
     // Build expected encoded message with no errors by compositing expected payload and FEC.
-    uint8_t expected_encoded_message[RawSubGHzPacket::kShortADSBMessageNumBytes];
+    uint8_t expected_encoded_message[RawSubGHzPacket::kUATShortADSBMessageNumBytes];
     HexStringToByteBuffer(expected_encoded_message, test_case.expected_decoded_payload,
-                          RawSubGHzPacket::kShortADSBMessagePayloadNumBytes);
+                          RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes);
     HexStringToByteBuffer(
-        expected_encoded_message + RawSubGHzPacket::kShortADSBMessagePayloadNumBytes,
-        test_case.raw_encoded_adsb_message + (RawSubGHzPacket::kShortADSBMessagePayloadNumBytes * kNibblesPerByte),
-        RawSubGHzPacket::kShortADSBMessageFECParityNumBytes);
-    char expected_encoded_message_hex[RawSubGHzPacket::kShortADSBMessageNumBytes * 2 + 1];
+        expected_encoded_message + RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes,
+        test_case.raw_encoded_adsb_message + (RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes * kNibblesPerByte),
+        RawSubGHzPacket::kUATShortADSBMessageFECParityNumBytes);
+    char expected_encoded_message_hex[RawSubGHzPacket::kUATShortADSBMessageNumBytes * 2 + 1];
     ByteBufferToHexString(expected_encoded_message_hex, expected_encoded_message,
-                          RawSubGHzPacket::kShortADSBMessageNumBytes);
+                          RawSubGHzPacket::kUATShortADSBMessageNumBytes);
 
-    uint8_t test_encoded_message[RawSubGHzPacket::kShortADSBMessageNumBytes];
+    uint8_t test_encoded_message[RawSubGHzPacket::kUATShortADSBMessageNumBytes];
     // Copy in just the payload.
     EXPECT_EQ(HexStringToByteBuffer(test_encoded_message, test_case.expected_decoded_payload,
-                                    RawSubGHzPacket::kShortADSBMessagePayloadNumBytes),
-              RawSubGHzPacket::kShortADSBMessagePayloadNumBytes);
+                                    RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes),
+              RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes);
 
     // Encode the message.
     uat_rs.EncodeShortADSBMessage(test_encoded_message);
-    char encoded_message_hex[RawSubGHzPacket::kShortADSBMessageNumBytes * 2 + 1];
+    char encoded_message_hex[RawSubGHzPacket::kUATShortADSBMessageNumBytes * 2 + 1];
 
     EXPECT_EQ(
-        ByteBufferToHexString(encoded_message_hex, test_encoded_message, RawSubGHzPacket::kShortADSBMessageNumBytes),
-        RawSubGHzPacket::kShortADSBMessageNumBytes * 2);
+        ByteBufferToHexString(encoded_message_hex, test_encoded_message, RawSubGHzPacket::kUATShortADSBMessageNumBytes),
+        RawSubGHzPacket::kUATShortADSBMessageNumBytes * 2);
 
     // Check against the expected encoded message.
     EXPECT_STREQ(encoded_message_hex, expected_encoded_message_hex);
@@ -531,33 +531,33 @@ TEST(UATFEC, EncodeShortUATADSBPacket) {
 TEST(UATFEC, RejectedADSBDecodeLeavesBufferUnmodified) {
     // A long codeword with payload type 0 (basic-only) must be rejected without writing corrections into the buffer,
     // which the caller retries as a basic message.
-    uint8_t codeword[RawSubGHzPacket::kLongADSBMessageNumBytes] = {0};
-    for (uint16_t i = 1; i < RawSubGHzPacket::kLongADSBMessagePayloadNumBytes; i++) {
+    uint8_t codeword[RawSubGHzPacket::kUATLongADSBMessageNumBytes] = {0};
+    for (uint16_t i = 1; i < RawSubGHzPacket::kUATLongADSBMessagePayloadNumBytes; i++) {
         codeword[i] = static_cast<uint8_t>(i * 37 + 11);
     }
     codeword[0] = 0x00;  // Payload type 0, address qualifier 0.
     ASSERT_TRUE(uat_rs.EncodeLongADSBMessage(codeword));
 
-    uint8_t received[RawSubGHzPacket::kLongADSBMessageNumBytes];
+    uint8_t received[RawSubGHzPacket::kUATLongADSBMessageNumBytes];
     memcpy(received, codeword, sizeof(received));
     received[5] ^= 0x5A;  // One correctable byte error.
-    uint8_t received_copy[RawSubGHzPacket::kLongADSBMessageNumBytes];
+    uint8_t received_copy[RawSubGHzPacket::kUATLongADSBMessageNumBytes];
     memcpy(received_copy, received, sizeof(received));
 
     EXPECT_EQ(uat_rs.DecodeLongADSBMessage(received), -1);
     EXPECT_EQ(memcmp(received, received_copy, sizeof(received)), 0);
 
     // Same for the basic decoder with a basic codeword whose payload type is non-zero.
-    uint8_t short_codeword[RawSubGHzPacket::kShortADSBMessageNumBytes] = {0};
-    for (uint16_t i = 0; i < RawSubGHzPacket::kShortADSBMessagePayloadNumBytes; i++) {
+    uint8_t short_codeword[RawSubGHzPacket::kUATShortADSBMessageNumBytes] = {0};
+    for (uint16_t i = 0; i < RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes; i++) {
         short_codeword[i] = static_cast<uint8_t>(i * 53 + 7);
     }
     short_codeword[0] = 0x08;  // Payload type 1.
     ASSERT_TRUE(uat_rs.EncodeShortADSBMessage(short_codeword));
-    uint8_t short_received[RawSubGHzPacket::kShortADSBMessageNumBytes];
+    uint8_t short_received[RawSubGHzPacket::kUATShortADSBMessageNumBytes];
     memcpy(short_received, short_codeword, sizeof(short_received));
     short_received[20] ^= 0x01;
-    uint8_t short_received_copy[RawSubGHzPacket::kShortADSBMessageNumBytes];
+    uint8_t short_received_copy[RawSubGHzPacket::kUATShortADSBMessageNumBytes];
     memcpy(short_received_copy, short_received, sizeof(short_received));
 
     EXPECT_EQ(uat_rs.DecodeShortADSBMessage(short_received), -1);
@@ -565,27 +565,27 @@ TEST(UATFEC, RejectedADSBDecodeLeavesBufferUnmodified) {
 }
 
 TEST(UATSync, MessageLengthFromSyncLS4AndPayloadType) {
-    static_assert(RawSubGHzPacket::kSyncWordLS4 == 0x2 && RawUATUplinkPacket::kSyncWordLS4 == 0xD,
+    static_assert(RawSubGHzPacket::kUATSyncWordLS4 == 0x2 && RawUATUplinkPacket::kSyncWordLS4 == 0xD,
                   "ADS-B and uplink sync words are complements");
     // Exact sync nibbles.
-    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2, 0), RawSubGHzPacket::kShortADSBMessageNumBytes);
-    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2, 1), RawSubGHzPacket::kLongADSBMessageNumBytes);
-    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2, 31), RawSubGHzPacket::kLongADSBMessageNumBytes);
+    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2, 0), RawSubGHzPacket::kUATShortADSBMessageNumBytes);
+    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2, 1), RawSubGHzPacket::kUATLongADSBMessageNumBytes);
+    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2, 31), RawSubGHzPacket::kUATLongADSBMessageNumBytes);
     EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0xD, 0), RawUATUplinkPacket::kUplinkMessageNumBytes);
     EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0xD, 17), RawUATUplinkPacket::kUplinkMessageNumBytes);
     // Any single bit error keeps the format.
     for (uint8_t bit = 0; bit < 4; bit++) {
         SCOPED_TRACE(bit);
         EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2 ^ (1 << bit), 0),
-                  RawSubGHzPacket::kShortADSBMessageNumBytes);
+                  RawSubGHzPacket::kUATShortADSBMessageNumBytes);
         EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2 ^ (1 << bit), 3),
-                  RawSubGHzPacket::kLongADSBMessageNumBytes);
+                  RawSubGHzPacket::kUATLongADSBMessageNumBytes);
         EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0xD ^ (1 << bit), 0),
                   RawUATUplinkPacket::kUplinkMessageNumBytes);
     }
     // Two-bit errors are equidistant; resolve to ADS-B (the common, short reception).
-    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2 ^ 0x3, 1), RawSubGHzPacket::kLongADSBMessageNumBytes);
+    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0x2 ^ 0x3, 1), RawSubGHzPacket::kUATLongADSBMessageNumBytes);
     // Upper nibble bits are ignored.
-    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0xF2, 0), RawSubGHzPacket::kShortADSBMessageNumBytes);
+    EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0xF2, 0), RawSubGHzPacket::kUATShortADSBMessageNumBytes);
     EXPECT_EQ(UATMessageLenBytesFromSyncAndPayloadType(0xAD, 0), RawUATUplinkPacket::kUplinkMessageNumBytes);
 }
