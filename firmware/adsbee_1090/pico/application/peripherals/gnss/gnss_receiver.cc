@@ -95,7 +95,7 @@ bool GNSSReceiver::Update() {
     uint32_t now_ms = get_time_since_boot_ms();
     // SendInitCommands() may parse NMEA received during its probe, so establish the timestamp
     // before initialization as well as before the normal UART drain below.
-    parser_.SetTimestampMs(now_ms);
+    parser_.SetTimestampMs(get_time_since_boot_us() / 1000);
     if (initializing_) {
         uint32_t power_on_delay_ms =
             module_type_ == BSP::kGNSSModuleGeneric ? 0 : kVendorPowerOnDelayMs;
@@ -161,7 +161,7 @@ bool GNSSReceiver::Update() {
     }
 
     // Stamp the parser with the current time so applied fixes carry a freshness timestamp.
-    parser_.SetTimestampMs(now_ms);
+    parser_.SetTimestampMs(get_time_since_boot_us() / 1000);
 
     // Normally the IRQ has already moved every byte into the software ring. Poll the hardware FIFO
     // as a safety net in case an IRQ was missed, masked, or left pending incorrectly.

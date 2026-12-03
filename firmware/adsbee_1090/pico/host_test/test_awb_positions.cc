@@ -12,7 +12,7 @@
 #include "geo_utils.hh"
 #include "gtest/gtest.h"
 #include "hal_god_powers.hh"
-#include "nmea_parser.hh"
+#include "gnss/nmea_parser.hh"
 #include "opendroneid.h"
 
 // Latitudes and longitudes as AWB: integer conversions to and from decimal degrees, and every decoder and reporter

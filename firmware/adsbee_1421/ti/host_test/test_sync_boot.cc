@@ -65,7 +65,7 @@ TEST(SyncBoot, BootPinTableDrivesNoBusPin) {
         {"LR_CS", "GPIO_CFG_PULL_UP_INTERNAL"},          {"LR_RESET", "GPIO_CFG_PULL_DOWN_INTERNAL"},
         {"COPRO_SPI_SCLK", "GPIO_CFG_PULL_DOWN_INTERNAL"}, {"COPRO_SPI_PICO", "GPIO_CFG_PULL_DOWN_INTERNAL"},
         {"COPRO_SPI_POCI", "GPIO_CFG_PULL_DOWN_INTERNAL"}, {"LR_BUSY", "GPIO_CFG_PULL_NONE_INTERNAL"},
-        {"LR_IRQ", "GPIO_CFG_PULL_DOWN_INTERNAL"},
+        {"LR_IRQ", "GPIO_CFG_PULL_DOWN_INTERNAL"},         {"SUBG_DIO27", "GPIO_CFG_PULL_UP_INTERNAL"},
     };
     for (const auto& pin : pins) {
         std::string line = PinConfigLine(source, pin.name);

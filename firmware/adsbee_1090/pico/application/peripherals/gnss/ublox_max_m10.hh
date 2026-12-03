@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gnss_receiver.hh"
+#include "gnss/ublox_max_m10_config.hh"
 #include "ublox_max_m10_defaults.hh"  // For kUbloxConfigDefaults[] (auto-generated).
 
 /**
@@ -13,7 +14,7 @@
  *     known-good baseline (V_BCKP is an always-on battery-derived rail, so BBR persists), then
  *     applies the application-specific overrides we need (e.g. enabling GGA/RMC output).
  */
-class UbloxMAXM10 : public GNSSReceiver {
+class UbloxMAXM10 : public GNSSReceiver, public M10Config {
    public:
     // Rates a module may be at before we command it, probed after the link rate and the GNSS baud setting: the
     // MAX-M10S power-up default (9600) and the M10 SPG 5.10 interface description's CFG-UART1-BAUDRATE default
@@ -64,47 +65,14 @@ class UbloxMAXM10 : public GNSSReceiver {
     static constexpr uint32_t kInitConfigBudgetMs = 10000;
 
     // UBX protocol constants.
-    static constexpr uint8_t kUbxSync1 = 0xB5;
-    static constexpr uint8_t kUbxSync2 = 0x62;
-    static constexpr uint8_t kUbxClassCfg = 0x06;
-    static constexpr uint8_t kUbxClassAck = 0x05;
     static constexpr uint8_t kUbxClassMon = 0x0A;
     static constexpr uint8_t kUbxClassNav = 0x01;
-    static constexpr uint8_t kUbxIdCfgValset = 0x8A;
-    static constexpr uint8_t kUbxIdCfgValget = 0x8B;
     static constexpr uint8_t kUbxIdMonVer = 0x04;
     static constexpr uint8_t kUbxIdMonRf = 0x38;   // UBX-MON-RF: per-RF-block antenna/AGC/noise status.
     static constexpr uint8_t kUbxIdNavSat = 0x35;  // UBX-NAV-SAT: per-satellite C/N0 + count.
-    static constexpr uint8_t kUbxIdAckAck = 0x01;
-    static constexpr uint8_t kUbxIdAckNak = 0x00;
     // Sentinel for WaitForUbxMessage to match any message id within the requested class. No real
     // UBX message id uses 0xFF.
     static constexpr uint8_t kUbxIdWildcard = 0xFF;
-
-    // VALSET "layers" bitfield (a config-set may target multiple layers at once).
-    enum CfgLayer : uint8_t {
-        kCfgLayerRam = 0x01,    // Effective immediately.
-        kCfgLayerBbr = 0x02,    // Battery-backed RAM; effective on restart, persists with V_BCKP.
-        kCfgLayerFlash = 0x04,  // External flash (if present); effective on restart.
-    };
-
-    // Selected commonly-used configuration key IDs. The full default catalog lives in
-    // ublox_max_m10_defaults.hh; these named constants are for the overrides we apply explicitly.
-    // Size of each value is encoded in bits 30..28 of the key id.
-    static constexpr uint32_t kCfgUart1Baudrate = 0x40520001;          // U4
-    static constexpr uint32_t kCfgMsgoutNmeaGgaUart1 = 0x209100bb;     // U1
-    static constexpr uint32_t kCfgMsgoutNmeaRmcUart1 = 0x209100ac;     // U1
-    static constexpr uint32_t kCfgMsgoutNmeaGstUart1 = 0x209100d4;     // U1
-    static constexpr uint32_t kCfgMsgoutNmeaGsaUart1 = 0x209100c0;     // U1
-    static constexpr uint32_t kCfgMsgoutNmeaGsvUart1 = 0x209100c5;     // U1
-    static constexpr uint32_t kCfgMsgoutNmeaGllUart1 = 0x209100ca;     // U1
-    static constexpr uint32_t kCfgMsgoutNmeaVtgUart1 = 0x209100b1;     // U1
-    static constexpr uint32_t kCfgNmeaProtver = 0x20930001;            // E1
-    static constexpr uint32_t kCfgAnaUseAna = 0x10230001;             // L: AssistNow Autonomous enable
-    // TEMPORARY diagnostic: periodic UBX status output on UART1 (remove with the rest of the GNSS
-    // debug instrumentation).
-    static constexpr uint32_t kCfgMsgoutUbxMonRfUart1 = 0x2091035a;   // U1
-    static constexpr uint32_t kCfgMsgoutUbxNavSatUart1 = 0x20910016;  // U1
 
     UbloxMAXM10(GNSSReceiverConfig config_in) : GNSSReceiver(config_in, BSP::kGNSSModuleUbloxMAXM10) {}
 
@@ -215,19 +183,9 @@ class UbloxMAXM10 : public GNSSReceiver {
 
     uint32_t link_baudrate_ = SettingsManager::Settings::kDefaultGNSSUARTBaudrate;
 
-    // ---- TEMPORARY UBX sniffer state (remove with the rest of the GNSS debug instrumentation) ----
-    // Non-blocking, byte-at-a-time UBX frame state machine fed by DebugIngestByte(). It decodes
-    // UBX-MON-RF (antenna/AGC/noise) and UBX-NAV-SAT (numSvs + max C/N0) as they stream by, storing
-    // the latest snapshot for DebugDumpModuleStatus() to print.
-    enum class UbxSniffState : uint8_t { kSync1, kSync2, kClass, kId, kLen1, kLen2, kPayload, kCkA, kCkB };
-    UbxSniffState sniff_state_ = UbxSniffState::kSync1;
-    uint8_t sniff_class_ = 0;
-    uint8_t sniff_id_ = 0;
-    uint16_t sniff_payload_len_ = 0;
-    uint16_t sniff_payload_idx_ = 0;
+    UbxFramer sniff_frame_{8 + 255 * 12};  // NAV-SAT header plus up to 255 satellite records.
     static constexpr uint16_t kSniffBufLen = 32;  // Enough for the fixed MON-RF fields we read.
     uint8_t sniff_buf_[kSniffBufLen] = {0};       // Captures the leading payload bytes (MON-RF block 0).
-    uint8_t sniff_nav_sat_numsvs_ = 0;            // NAV-SAT numSvs (decoded streaming).
     uint8_t sniff_nav_sat_max_cno_ = 0;           // NAV-SAT running max C/N0 across SVs (streaming).
 
     // Latest decoded snapshots (valid_ set true once at least one frame of each type seen).
@@ -237,6 +195,5 @@ class UbloxMAXM10 : public GNSSReceiver {
     bool nav_sat_valid_ = false;
     uint8_t nav_sat_numsvs_ = 0, nav_sat_max_cno_ = 0;
 
-    // Decode a completed sniffed frame (sniff_class_/sniff_id_/sniff_buf_) into the snapshots above.
     void DebugDecodeSniffedFrame();
 };

@@ -26,6 +26,7 @@ Usage: ./build.sh [-d] [clean] [app|build_and_flash|flash]
   flash       same, but using the programmer uf2 that is already built -- no build
               steps run at all. Warns first if that uf2 is older than the source tree,
               or older than the ti hex baked into it.
+  M1421_GNSS_POWER_SWITCH=ON uses pad 16 for active-low GNSS power and pad 15 for both radios.
   (default)   build in Release
   -d          build in Debug instead of Release
   clean       remove <app>/build and exit
@@ -38,6 +39,11 @@ DO_CLEAN=0
 DO_FLASH=0
 DO_BUILD_AND_FLASH=0
 APP_EXPLICIT=0
+
+case "${M1421_GNSS_POWER_SWITCH:-OFF}" in
+    ON|OFF) ;;
+    *) echo "M1421_GNSS_POWER_SWITCH must be ON or OFF" >&2; exit 1 ;;
+esac
 
 for arg in "$@"; do
     case "$arg" in
@@ -87,6 +93,7 @@ build_app() {
     local -a artifact_exts
     case "$app" in
         ti)
+            extra_cmake_args="-DM1421_GNSS_POWER_SWITCH=${M1421_GNSS_POWER_SWITCH:-OFF}"
             service="ti-lpf2"
             artifact="adsbee_1421"
             artifact_exts=(elf hex map)
@@ -99,6 +106,7 @@ build_app() {
             # .uf2 files. Cache it outside build/ so `clean` does not force another download+build.
             extra_cmake_args="-DPICOTOOL_FETCH_FROM_GIT_PATH=/firmware/adsbee_1421/.picotool"
             # Bake the ti hex of the same config, so `-d build_and_flash` flashes a Debug image.
+            extra_cmake_args+=" -DCMAKE_C_COMPILER=/usr/bin/arm-none-eabi-gcc -DCMAKE_CXX_COMPILER=/usr/bin/arm-none-eabi-g++"
             extra_cmake_args+=" -DADSBEE_1421_HEX=/firmware/adsbee_1421/ti/build/${CONFIG}/adsbee_1421.hex"
             ;;
     esac
@@ -116,9 +124,7 @@ build_app() {
         cd /firmware/adsbee_1421/${app}
         mkdir -p build/${CONFIG}
         cd build/${CONFIG}
-        cmake -DCMAKE_BUILD_TYPE=${CONFIG} \
-              -DCMAKE_C_COMPILER=/usr/bin/arm-none-eabi-gcc \
-              -DCMAKE_CXX_COMPILER=/usr/bin/arm-none-eabi-g++ ${extra_cmake_args} ../..
+        cmake -DCMAKE_BUILD_TYPE=${CONFIG} ${extra_cmake_args} ../..
         cmake --build . --config ${CONFIG} --target all -j \$(nproc)
     "
 

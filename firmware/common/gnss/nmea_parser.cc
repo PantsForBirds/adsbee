@@ -17,30 +17,33 @@ int8_t HexCharToNibble(char c) {
 
 // Parse an NMEA latitude/longitude field in ddmm.mmmm / dddmm.mmmm format plus a hemisphere
 // character ('N'/'S'/'E'/'W') into AWB. Returns false if either field is empty or not a coordinate.
-bool ParseLatLon(const char* coord, const char* hemi, uint32_t& out_awb) {
-    if (coord == nullptr || coord[0] == '\0' || hemi == nullptr || hemi[0] == '\0') {
-        return false;
-    }
-    // Degrees are all digits before the decimal point except the last two (which are minutes).
-    const char* dot = strchr(coord, '.');
-    uint16_t int_digits = dot ? static_cast<uint16_t>(dot - coord) : static_cast<uint16_t>(strlen(coord));
-    if (int_digits < 3 || int_digits > 5) return false;  // Need dd + mm, at most ddd + mm.
+enum class Axis { latitude, longitude };
 
-    // Minutes in units of 1e-7 minute, rounded on the eighth decimal.
-    constexpr int kMinuteDecimals = 7;
-    int32_t whole_minutes = 0;  // Degrees and minutes, in minutes.
-    for (uint16_t i = 0; i < int_digits; i++) {
-        if (coord[i] < '0' || coord[i] > '9') return false;
-        // The last two digits are minutes; each degree digit before them is worth 60 of its place.
-        const int32_t digit = coord[i] - '0';
-        whole_minutes = i + 2 < int_digits ? whole_minutes * 10 + digit * 60
-                                           : whole_minutes + digit * (i + 2 == int_digits ? 10 : 1);
+bool ParseLatLon(const char* coord, const char* hemi, Axis axis, uint32_t& out_awb) {
+    const bool latitude = axis == Axis::latitude;
+    const char positive = latitude ? 'N' : 'E';
+    const char negative = latitude ? 'S' : 'W';
+    if ((*hemi != positive && *hemi != negative) || hemi[1]) return false;
+
+    const unsigned limit = latitude ? 90 : 180;
+    unsigned degrees = 0;
+    for (unsigned i = 0; i < (latitude ? 2u : 3u); ++i) {
+        if (*coord < '0' || *coord > '9') return false;
+        degrees = degrees * 10 + (*coord++ - '0');
     }
+    const char* minutes = coord;
+    if (coord[0] < '0' || coord[0] > '5' || coord[1] < '0' || coord[1] > '9') return false;
+    const unsigned whole_minutes = degrees * 60 + (coord[0] - '0') * 10 + (coord[1] - '0');
+    coord += 2;
+    if (*coord && (*coord != '.' || !coord[1])) return false;
+    if (degrees > limit || (degrees == limit && strspn(minutes, "0.") != strlen(minutes))) return false;
+
+    constexpr int kMinuteDecimals = 7;
     int64_t fraction = 0;
     int num_fraction_digits = 0;
     bool round_up = false;
-    if (dot) {
-        for (const char* p = dot + 1; *p != '\0'; p++) {
+    if (*coord) {
+        for (const char* p = coord + 1; *p != '\0'; p++) {
             if (*p < '0' || *p > '9') return false;
             if (num_fraction_digits < kMinuteDecimals) {
                 fraction = fraction * 10 + (*p - '0');
@@ -55,8 +58,7 @@ bool ParseLatLon(const char* coord, const char* hemi, uint32_t& out_awb) {
     const int64_t minutes_e7 = static_cast<int64_t>(whole_minutes) * 10000000 + fraction + (round_up ? 1 : 0);
 
     constexpr uint64_t kMinutesE7PerTurn = 360ull * 60 * 10000000;
-    const bool negative = hemi[0] == 'S' || hemi[0] == 'W';
-    out_awb = ScaledToAWB(negative ? -minutes_e7 : minutes_e7, kMinutesE7PerTurn);
+    out_awb = ScaledToAWB(*hemi == negative ? -minutes_e7 : minutes_e7, kMinutesE7PerTurn);
     return true;
 }
 
@@ -89,7 +91,12 @@ bool ParseHundredths(const char* field, int32_t& out_hundredths) {
     return true;
 }
 
-bool ParseUTCTime(const char* field, NMEAParser::GNSSFix& fix) {
+struct UTCTimeOfDay {
+    uint8_t hour, minute, second;
+    uint16_t millisecond;
+};
+
+bool ParseUTCTime(const char* field, UTCTimeOfDay& time, NMEAParser::GNSSFix& fix) {
     if (field == nullptr || strlen(field) < 6) return false;
     for (uint8_t i = 0; i < 6; i++) {
         if (field[i] < '0' || field[i] > '9') return false;
@@ -101,23 +108,25 @@ bool ParseUTCTime(const char* field, NMEAParser::GNSSFix& fix) {
     if (hour > 23 || minute > 59 || second > 60) return false;
 
     uint16_t millisecond = 0;
+    if (field[6] != '\0' && field[6] != '.') return false;
     if (field[6] == '.') {
+        if (field[7] == '\0') return false;
         uint16_t scale = 100;
-        for (uint8_t i = 7; field[i] != '\0' && scale > 0; i++, scale /= 10) {
-            if (field[i] < '0' || field[i] > '9') break;
+        for (uint16_t i = 7; field[i] != '\0'; i++, scale /= 10) {
+            if (field[i] < '0' || field[i] > '9') return false;
             millisecond += static_cast<uint16_t>(field[i] - '0') * scale;
         }
     }
 
+    time = {hour, minute, second, millisecond};
+    fix.utc_time_valid = true;
     fix.utc_hour = hour;
     fix.utc_minute = minute;
     fix.utc_second = second;
     fix.utc_millisecond = millisecond;
-    fix.utc_time_valid = true;
     return true;
 }
 
-// Parse an RMC date (ddmmyy) into days since 1970-01-01. From PR #451 (Mark Paluch).
 bool ParseUTCDate(const char* field, uint32_t& days_since_epoch) {
     if (strlen(field) != 6) return false;
     for (uint8_t i = 0; i < 6; i++) {
@@ -130,9 +139,8 @@ bool ParseUTCDate(const char* field, uint32_t& days_since_epoch) {
     year += year >= 80 ? 1900 : 2000;
     auto leap_year = [](uint16_t y) { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0); };
     static constexpr uint8_t month_days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (month < 1 || month > 12 || day < 1 || day > month_days[month - 1] + (month == 2 && leap_year(year))) {
-        return false;
-    }
+    if (month < 1 || month > 12 || day < 1 ||
+        day > month_days[month - 1] + (month == 2 && leap_year(year))) return false;
     days_since_epoch = 0;
     for (uint16_t y = 1970; y < year; y++) days_since_epoch += leap_year(y) ? 366 : 365;
     for (uint8_t m = 1; m < month; m++) days_since_epoch += month_days[m - 1] + (m == 2 && leap_year(year));
@@ -140,7 +148,15 @@ bool ParseUTCDate(const char* field, uint32_t& days_since_epoch) {
     return true;
 }
 
+
 }  // namespace
+
+bool NMEAParser::GetUTCUnixMs(uint64_t now_ms, uint64_t& utc_unix_ms) const {
+    uint64_t age_ms = now_ms - utc_update_timestamp_ms_;
+    if (!utc_valid_ || age_ms >= kUTCStaleTimeoutMs) return false;
+    utc_unix_ms = utc_unix_ms_ + age_ms;
+    return true;
+}
 
 NMEAParser::SentenceType NMEAParser::IngestByte(char c) {
     if (c == '$') {
@@ -224,6 +240,15 @@ NMEAParser::SentenceType NMEAParser::ParseLine() {
     if (strncmp(type, "GGA", 3) == 0) {
         return ParseGGA(fields, num_fields);
     }
+    if (strncmp(type, "GSA", 3) == 0) {
+        fix_.nav_mode = 0;
+        if (num_fields < 3) return kSentenceMalformed;
+        const char* mode = fields[2];
+        if (mode[0] < '1' || mode[0] > '3' || mode[1] != '\0') return kSentenceMalformed;
+        fix_.nav_mode = mode[0] - '0';
+        fix_.nav_mode_timestamp_ms = timestamp_ms_;
+        return kSentenceGSA;
+    }
     if (strncmp(type, "RMC", 3) == 0) {
         return ParseRMC(fields, num_fields);
     }
@@ -238,12 +263,17 @@ NMEAParser::SentenceType NMEAParser::ParseLine() {
 //   7: num satellites  8: HDOP  9: altitude (MSL)  10: altitude units (M)  11: geoid separation
 //   12: geoid separation units (M)  ...
 NMEAParser::SentenceType NMEAParser::ParseGGA(const char* const* fields, uint8_t num_fields) {
-    if (num_fields < 11) return kSentenceMalformed;
+    if (num_fields < 11) {
+        fix_.valid = false;
+        return kSentenceMalformed;
+    }
 
     uint8_t fix_quality = static_cast<uint8_t>(atoi(fields[6]));
     fix_.fix_quality = fix_quality;
     fix_.num_satellites = static_cast<uint8_t>(atoi(fields[7]));
-    ParseUTCTime(fields[1], fix_);
+    UTCTimeOfDay time;
+    ParseUTCTime(fields[1], time, fix_);
+    fix_.hdop = fields[8][0] != '\0' ? strtof(fields[8], nullptr) : -1.0f;
 
     if (fields[9][0] != '\0') {
         float altitude_m = strtof(fields[9], nullptr);
@@ -253,12 +283,12 @@ NMEAParser::SentenceType NMEAParser::ParseGGA(const char* const* fields, uint8_t
     fix_.geoid_separation_valid = num_fields > 11 && ParseHundredths(fields[11], fix_.geoid_separation_cm);
 
     uint32_t lat, lon;
-    if (fix_quality > 0 && ParseLatLon(fields[2], fields[3], lat) && ParseLatLon(fields[4], fields[5], lon)) {
+    if (fix_quality > 0 && ParseLatLon(fields[2], fields[3], Axis::latitude, lat) && ParseLatLon(fields[4], fields[5], Axis::longitude, lon)) {
         fix_.latitude_awb = lat;
         fix_.longitude_awb = lon;
         fix_.valid = true;
         fix_.last_update_timestamp_ms = timestamp_ms_;
-    } else if (fix_quality == 0) {
+    } else {
         fix_.valid = false;
     }
     return kSentenceGGA;
@@ -268,19 +298,27 @@ NMEAParser::SentenceType NMEAParser::ParseGGA(const char* const* fields, uint8_t
 //   0: address  1: UTC time  2: status (A=valid, V=void)  3: lat  4: N/S  5: lon  6: E/W
 //   7: speed over ground (knots)  8: course over ground (deg)  9: date  ... (trailing fields vary)
 NMEAParser::SentenceType NMEAParser::ParseRMC(const char* const* fields, uint8_t num_fields) {
-    rmc_time_valid_ = false;
+    rmc_status_active_ = false;
     rmc_leap_second_ = false;
-    if (num_fields < 10) return kSentenceMalformed;
+    if (num_fields < 10) {
+        fix_.valid = false;
+        utc_valid_ = false;
+        return kSentenceMalformed;
+    }
 
-    bool status_valid = (fields[2][0] == 'A');
-    bool time_valid = ParseUTCTime(fields[1], fix_) && status_valid;
-    uint32_t days_since_epoch = 0;
-    rmc_leap_second_ = time_valid && fix_.utc_second == 60;
-    rmc_time_valid_ = time_valid && fix_.utc_second < 60 && fix_.utc_millisecond == 0 &&
-                      ParseUTCDate(fields[9], days_since_epoch);
-    if (rmc_time_valid_) {
-        rmc_unix_seconds_ = static_cast<uint64_t>(days_since_epoch) * 86400 + fix_.utc_hour * 3600 +
-                            fix_.utc_minute * 60 + fix_.utc_second;
+    bool status_valid = strcmp(fields[2], "A") == 0;
+    bool status_known = status_valid || strcmp(fields[2], "V") == 0;
+    UTCTimeOfDay time;
+    bool time_valid = ParseUTCTime(fields[1], time, fix_);
+    uint32_t days_since_epoch;
+    // POSIX time cannot represent a leap second. Wait for the next ordinary RMC sample.
+    utc_valid_ = status_known && time_valid && time.second < 60 && ParseUTCDate(fields[9], days_since_epoch);
+    rmc_leap_second_ = status_valid && time_valid && time.second == 60;
+    rmc_status_active_ = status_valid;
+    if (utc_valid_) {
+        utc_unix_ms_ = (static_cast<uint64_t>(days_since_epoch) * 86400 + time.hour * 3600 + time.minute * 60 +
+                        time.second) * 1000 + time.millisecond;
+        utc_update_timestamp_ms_ = timestamp_ms_;
     }
 
     if (fields[7][0] != '\0') {
@@ -291,15 +329,23 @@ NMEAParser::SentenceType NMEAParser::ParseRMC(const char* const* fields, uint8_t
     }
 
     uint32_t lat, lon;
-    if (status_valid && ParseLatLon(fields[3], fields[4], lat) && ParseLatLon(fields[5], fields[6], lon)) {
+    if (status_valid && ParseLatLon(fields[3], fields[4], Axis::latitude, lat) && ParseLatLon(fields[5], fields[6], Axis::longitude, lon)) {
         fix_.latitude_awb = lat;
         fix_.longitude_awb = lon;
         fix_.valid = true;
         fix_.last_update_timestamp_ms = timestamp_ms_;
-    } else if (!status_valid) {
+    } else {
         fix_.valid = false;
     }
     return kSentenceRMC;
+}
+
+NMEAParser::PPSLabel NMEAParser::GetRMCPPSLabel(uint64_t& unix_seconds, uint16_t max_offset_ms) const {
+    if (!utc_valid_) return PPSLabel::Invalid;
+    uint16_t fraction_ms = utc_unix_ms_ % 1000;
+    if (fraction_ms > max_offset_ms && 1000 - fraction_ms > max_offset_ms) return PPSLabel::BetweenPulses;
+    unix_seconds = (utc_unix_ms_ + 500) / 1000;
+    return rmc_status_active_ ? PPSLabel::Fix : PPSLabel::TimeOnly;
 }
 
 // GST field layout (talker-agnostic):

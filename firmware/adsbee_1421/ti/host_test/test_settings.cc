@@ -37,8 +37,8 @@ TEST(Settings, R1090PreambleModeNamesSelectTheirModes) {
 }
 
 TEST(Settings, VersionNumberingModesIsCurrent) {
-    // Version 5 numbers R1090PreambleMode as above; versions 6 to 8 keep that numbering.
-    EXPECT_EQ(kSettingsVersion, 8u);
+    // Version 5 numbers R1090PreambleMode as above; versions 6 to 9 keep that numbering.
+    EXPECT_EQ(kSettingsVersion, 9u);
     SM::Settings settings;
     settings.Stamp();
     EXPECT_TRUE(settings.IsValid());
@@ -67,9 +67,11 @@ static void MakeOlderBlob(const SM::Settings& current, uint32_t version, uint16_
     memset(blob, 0xFF, blob_len);
     memcpy(blob, static_cast<const void*>(&current), size - sizeof(uint32_t));
     memcpy(blob + offsetof(SM::Settings, settings_version), &version, sizeof(version));
-    const size_t rx = offsetof(SM::Settings, rx_position);
-    memcpy(blob + rx + offsetof(SM::RxPosition, latitude_awb), &latitude_deg, sizeof(latitude_deg));
-    memcpy(blob + rx + offsetof(SM::RxPosition, longitude_awb), &longitude_deg, sizeof(longitude_deg));
+    if (version < 8) {
+        const size_t rx = offsetof(SM::Settings, rx_position);
+        memcpy(blob + rx + offsetof(SM::RxPosition, latitude_awb), &latitude_deg, sizeof(latitude_deg));
+        memcpy(blob + rx + offsetof(SM::RxPosition, longitude_awb), &longitude_deg, sizeof(longitude_deg));
+    }
     uint32_t crc = crc32_ieee_802_3(blob, size - sizeof(uint32_t));
     memcpy(blob + size - sizeof(uint32_t), &crc, sizeof(crc));
 }
@@ -183,6 +185,21 @@ TEST(Settings, Version7BlobMigratesWithAWBPosition) {
     EXPECT_EQ(SM::MigrateFromOlderVersion(blob, out), 0u);
 }
 
+TEST(Settings, Version8PreservesAWBPositionAndUsesGNSSDefaults) {
+    SM::Settings current;
+    current.rx_position.latitude_awb = 0xC6281200;
+    current.rx_position.longitude_awb = 0x6B12F332;
+    current.led_enabled = false;
+    uint8_t blob[sizeof(SM::Settings)];
+    MakeOlderBlob(current, 8, 79, blob, sizeof(blob));
+    SM::Settings out;
+    ASSERT_EQ(8u, SM::MigrateFromOlderVersion(blob, out));
+    current.Stamp();
+    EXPECT_EQ(0, memcmp(&out, &current, sizeof(out)));
+    blob[78] ^= 1;
+    EXPECT_EQ(0u, SM::MigrateFromOlderVersion(blob, out));
+}
+
 TEST(Settings, CurrentOrUnknownBlobsAreNotMigrated) {
     SM::Settings current;
     current.Stamp();
@@ -223,5 +240,5 @@ TEST(Settings, ASTERIXDataSourceDefaultsToZero) {
     SM::Settings settings;
     EXPECT_EQ(settings.asterix_sac, 0);
     EXPECT_EQ(settings.asterix_sic, 0);
-    EXPECT_EQ(sizeof(SM::Settings), 79u);
+    EXPECT_EQ(sizeof(SM::Settings), 88u);
 }

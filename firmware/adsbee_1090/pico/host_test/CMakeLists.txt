@@ -42,8 +42,10 @@ add_subdirectory(${ADSBEE_COMMON_DIR} ${CMAKE_BINARY_DIR}/adsbee_common)
 add_subdirectory(${CMAKE_SOURCE_DIR}/bootloader ${CMAKE_BINARY_DIR}/bootloader)
 add_subdirectory(${CMAKE_SOURCE_DIR}/application ${CMAKE_BINARY_DIR}/application)
 
+include(${ADSBEE_COMMON_DIR}/gnss/host_test/sources.cmake)
 foreach(_test_tgt IN ITEMS host_test host_test_fpu)
     target_sources(${_test_tgt} PRIVATE
+        ${GNSS_HOST_TEST_SOURCES}
         ${ADSBEE_MODULES_DIR}/cppAT/src/cpp_at.cc
         ${ADSBEE_MODULES_DIR}/cppAT/test/test_cpp_at.cc
         hal.cc
@@ -86,8 +88,6 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_mode_s_single_bit_correction.cc
         test_mode_s_bit_error_correction.cc
         test_mode_s_single_bit_filter.cc
-        test_nmea_parser.cc
-        ${CMAKE_SOURCE_DIR}/application/peripherals/gnss/nmea_parser.cc
         test_platform.cc
         test_reporting_aircraftjson.cc
         test_reporting_asterix.cc

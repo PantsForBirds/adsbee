@@ -30,7 +30,12 @@ class BSP {
     static const uint_least8_t kSubGUARTIndex = SUBG_UART;
 
     static const uint_least8_t k1090LEDPin = SUBG_DIO26;
-    static const uint_least8_t kSubGLEDPin = SUBG_DIO27;
+#ifdef M1421_GNSS_POWER_SWITCH
+    static constexpr uint_least8_t kSubGLEDPin = k1090LEDPin;
+    static constexpr uint_least8_t kGNSSEnablePin = SUBG_DIO27;
+#else
+    static constexpr uint_least8_t kSubGLEDPin = SUBG_DIO27;
+#endif
     static const uint_least8_t kSyncPin = SYNC;
 };
 

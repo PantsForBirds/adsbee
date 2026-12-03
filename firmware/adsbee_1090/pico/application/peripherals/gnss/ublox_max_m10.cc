@@ -4,136 +4,31 @@
 #include "hal.hh"               // For get_time_since_boot_ms().
 #include "hardware/watchdog.h"  // For watchdog_update() during the blocking init/config pass.
 
-namespace {
-
-// Append a UBX-CFG-VALSET cfgData entry (4-byte key, little-endian, followed by value_size value
-// bytes, little-endian) to buf at offset. Returns the new offset.
-uint16_t AppendCfgKeyValue(uint8_t* buf, uint16_t offset, uint32_t key_id, uint64_t value,
-                           uint8_t value_size_bytes) {
-    buf[offset++] = key_id & 0xFF;
-    buf[offset++] = (key_id >> 8) & 0xFF;
-    buf[offset++] = (key_id >> 16) & 0xFF;
-    buf[offset++] = (key_id >> 24) & 0xFF;
-    for (uint8_t i = 0; i < value_size_bytes; i++) {
-        buf[offset++] = (value >> (8 * i)) & 0xFF;
-    }
-    return offset;
-}
-
-// 8-bit Fletcher checksum computed over a UBX frame's class, id, length, and payload bytes.
-struct UbxChecksum {
-    uint8_t a = 0;
-    uint8_t b = 0;
-    void Update(uint8_t byte) {
-        a = static_cast<uint8_t>(a + byte);
-        b = static_cast<uint8_t>(b + a);
-    }
-};
-
-// Sanity cap on received UBX payload lengths. The largest replies we expect (UBX-NAV-SAT, UBX-MON-VER) are a few
-// hundred bytes; anything bigger is a corrupted length field, and swallowing it would desync the scanner from the
-// stream until timeout.
-constexpr uint16_t kUbxMaxRxPayloadLenBytes = 1024;
-
-}  // namespace
-
 void UbloxMAXM10::SendUbxFrame(uint8_t msg_class, uint8_t msg_id, const uint8_t* payload,
                                uint16_t payload_len) {
-    comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(kUbxSync1));
-    comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(kUbxSync2));
-
-    UbxChecksum checksum;
-
-    uint8_t header[4] = {msg_class, msg_id, static_cast<uint8_t>(payload_len & 0xFF),
-                         static_cast<uint8_t>((payload_len >> 8) & 0xFF)};
-    for (uint8_t i = 0; i < sizeof(header); i++) {
-        comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(header[i]));
-        checksum.Update(header[i]);
-    }
-    for (uint16_t i = 0; i < payload_len; i++) {
-        comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(payload[i]));
-        checksum.Update(payload[i]);
-    }
-    comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(checksum.a));
-    comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(checksum.b));
+    WriteUbxFrame(msg_class, msg_id, payload, payload_len, [](uint8_t byte) {
+        comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(byte));
+    });
 }
 
 bool UbloxMAXM10::ScanForUbxMessage(uint8_t want_class, uint8_t want_id, uint32_t timeout_ms, uint8_t* out_payload,
                                     uint16_t out_cap, uint16_t* out_len, bool* is_ack) {
-    // Minimal UBX frame state machine that scans the incoming byte stream (which also carries NMEA)
-    // for a complete, well-formed UBX frame whose class/id match want_class/want_id. Up to out_cap
-    // payload bytes are copied into out_payload (if provided); out_len receives the full payload
-    // length. For ACK/NAK frames, is_ack (if provided) distinguishes ACK-ACK from ACK-NAK.
-    enum State : uint8_t { kSync1, kSync2, kClass, kId, kLen1, kLen2, kPayload, kCkA, kCkB } state = kSync1;
-    uint8_t msg_class = 0, msg_id = 0;
-    uint16_t payload_len = 0, payload_idx = 0;
-    UbxChecksum checksum;
-    uint8_t received_ck_a = 0;
-
-    uint32_t start_ms = get_time_since_boot_ms();
-    char c;
+    UbxFramer frame;
+    const uint32_t start_ms = get_time_since_boot_ms();
     while (get_time_since_boot_ms() - start_ms < timeout_ms) {
-        if (!ReadBufferedByte(c)) {
-            continue;  // No byte available yet; keep polling until timeout.
-        }
-        uint8_t b = static_cast<uint8_t>(c);
-        switch (state) {
-            case kSync1:
-                if (b == kUbxSync1) state = kSync2;
-                break;
-            case kSync2:
-                checksum = UbxChecksum();
-                state = (b == kUbxSync2) ? kClass : kSync1;
-                break;
-            case kClass:
-                msg_class = b;
-                checksum.Update(b);
-                state = kId;
-                break;
-            case kId:
-                msg_id = b;
-                checksum.Update(b);
-                state = kLen1;
-                break;
-            case kLen1:
-                payload_len = b;
-                checksum.Update(b);
-                state = kLen2;
-                break;
-            case kLen2:
-                payload_len |= static_cast<uint16_t>(b) << 8;
-                checksum.Update(b);
-                payload_idx = 0;
-                if (payload_len > kUbxMaxRxPayloadLenBytes) {
-                    state = kSync1;  // Implausible length (corrupted frame); resync instead of swallowing the stream.
-                } else {
-                    state = (payload_len == 0) ? kCkA : kPayload;
-                }
-                break;
-            case kPayload:
-                if (out_payload != nullptr && payload_idx < out_cap) out_payload[payload_idx] = b;
-                checksum.Update(b);
-                if (++payload_idx >= payload_len) state = kCkA;
-                break;
-            case kCkA:
-                received_ck_a = b;
-                state = kCkB;
-                break;
-            case kCkB:
-                // Frame complete. Only accept it if the Fletcher checksum verifies, so corrupted frames (or
-                // coincidental byte sequences in the interleaved NMEA stream) can't be mistaken for real replies/ACKs.
-                // want_id == kUbxIdWildcard matches any id within want_class.
-                if (received_ck_a == checksum.a && b == checksum.b && msg_class == want_class &&
-                    (want_id == kUbxIdWildcard || msg_id == want_id)) {
-                    if (is_ack != nullptr) *is_ack = (msg_id == kUbxIdAckAck);
-                    if (out_len != nullptr) *out_len = payload_len;
-                    return true;
-                }
-                state = kSync1;  // Bad checksum or not the frame we're after; keep scanning.
-                break;
+        char c;
+        if (!ReadBufferedByte(c)) continue;
+        const auto event = frame.IngestByte(static_cast<uint8_t>(c), get_time_since_boot_ms());
+        if (frame.cls() != want_class || (want_id != kUbxIdWildcard && frame.id() != want_id)) continue;
+        if (event == UbxFramer::Event::payload && out_payload && frame.payload_index() < out_cap) {
+            out_payload[frame.payload_index()] = static_cast<uint8_t>(c);
+        } else if (event == UbxFramer::Event::complete) {
+            if (is_ack) *is_ack = frame.id() == kUbxIdAckAck;
+            if (out_len) *out_len = frame.length();
+            return true;
         }
     }
-    return false;  // Timed out.
+    return false;
 }
 
 bool UbloxMAXM10::WaitForUbxMessage(uint8_t want_class, uint8_t want_id, uint32_t timeout_ms, bool* is_ack) {
@@ -269,12 +164,9 @@ bool UbloxMAXM10::SwitchModuleBaudrate(uint32_t target) {
 bool UbloxMAXM10::CfgValGet(uint32_t key_id, uint8_t value_size_bytes, uint64_t& value_out) {
     // Poll one key from the RAM layer. Request payload: version(0) + layer(0=RAM) + position(u2=0)
     // + key(u4). (See interface description S3.10.4.)
+    if (!value_size_bytes || value_size_bytes > sizeof(value_out)) return false;
     uint8_t req[4 + 4];
-    req[0] = 0x00;  // version 0 (poll request)
-    req[1] = 0x00;  // layer 0 = RAM (the effective, running config)
-    req[2] = 0x00;  // position lo
-    req[3] = 0x00;  // position hi
-    AppendCfgKeyValue(req, 4, key_id, 0, 0);  // key only, no value bytes for a poll request.
+    AppendCfgKeyValue(req, BeginCfgValget(req, kCfgGetLayerRam), key_id, 0, 0);
     SendUbxFrame(kUbxClassCfg, kUbxIdCfgValget, req, sizeof(req));
 
     // Response (UBX-CFG-VALGET, version 1): version(0x01) + layer + position(u2) + repeated
@@ -285,27 +177,14 @@ bool UbloxMAXM10::CfgValGet(uint32_t key_id, uint8_t value_size_bytes, uint64_t&
                            nullptr)) {
         return false;  // No VALGET response (key unknown to the receiver, or timed out).
     }
-    // Need the 4-byte header + 4-byte key + value_size_bytes of value.
-    if (resp_len < static_cast<uint16_t>(4 + 4 + value_size_bytes)) {
-        return false;  // Response too short (e.g. key not present in this layer).
-    }
-    uint64_t value = 0;
-    for (uint8_t i = 0; i < value_size_bytes; i++) {
-        value |= static_cast<uint64_t>(resp[4 + 4 + i]) << (8 * i);
-    }
-    value_out = value;
-    return true;
+    return ReadCfgValue(resp, resp_len, kCfgGetLayerRam, key_id, value_size_bytes, value_out);
 }
 
 bool UbloxMAXM10::CfgValSet(uint32_t key_id, uint64_t value, uint8_t value_size_bytes, uint8_t layers) {
     // Payload: version(0) + layers + reserved[2] + cfgData(key + value).
+    if (!value_size_bytes || value_size_bytes > sizeof(value)) return false;
     uint8_t payload[4 + 4 + 8];
-    payload[0] = 0x00;    // version 0 (transactionless)
-    payload[1] = layers;  // RAM/BBR/Flash bitfield
-    payload[2] = 0x00;    // reserved
-    payload[3] = 0x00;    // reserved
-    uint16_t len = AppendCfgKeyValue(payload, 4, key_id, value, value_size_bytes);
-
+    uint16_t len = AppendCfgKeyValue(payload, BeginCfgValset(payload, layers), key_id, value, value_size_bytes);
     SendUbxFrame(kUbxClassCfg, kUbxIdCfgValset, payload, len);
     return WaitForAck(kUbxClassCfg, kUbxIdCfgValset);
 }
@@ -426,66 +305,25 @@ void UbloxMAXM10::ResendRuntimeConfig() {
 }
 
 void UbloxMAXM10::DebugIngestByte(char c) {
-    // TEMPORARY non-blocking UBX sniffer (remove with the rest of the GNSS debug instrumentation).
-    // Runs the same UBX framing as ScanForUbxMessage but one byte per call, keeping leading payload
-    // bytes for MON-RF and computing numSvs / max-C/N0 on the fly for NAV-SAT (which can be large).
-    uint8_t b = static_cast<uint8_t>(c);
-    switch (sniff_state_) {
-        case UbxSniffState::kSync1:
-            if (b == kUbxSync1) sniff_state_ = UbxSniffState::kSync2;
-            break;
-        case UbxSniffState::kSync2:
-            sniff_state_ = (b == kUbxSync2) ? UbxSniffState::kClass : UbxSniffState::kSync1;
-            break;
-        case UbxSniffState::kClass:
-            sniff_class_ = b;
-            sniff_state_ = UbxSniffState::kId;
-            break;
-        case UbxSniffState::kId:
-            sniff_id_ = b;
-            sniff_state_ = UbxSniffState::kLen1;
-            break;
-        case UbxSniffState::kLen1:
-            sniff_payload_len_ = b;
-            sniff_state_ = UbxSniffState::kLen2;
-            break;
-        case UbxSniffState::kLen2:
-            sniff_payload_len_ |= static_cast<uint16_t>(b) << 8;
-            sniff_payload_idx_ = 0;
-            sniff_nav_sat_numsvs_ = 0;
-            sniff_nav_sat_max_cno_ = 0;
-            sniff_state_ = (sniff_payload_len_ == 0) ? UbxSniffState::kCkA : UbxSniffState::kPayload;
-            break;
-        case UbxSniffState::kPayload: {
-            // Buffer leading bytes (for MON-RF block-0 fields).
-            if (sniff_payload_idx_ < kSniffBufLen) sniff_buf_[sniff_payload_idx_] = b;
-            // Streaming NAV-SAT decode: numSvs at off 5; per-SV (12 B from off 8): cno at +2.
-            if (sniff_class_ == kUbxClassNav && sniff_id_ == kUbxIdNavSat) {
-                if (sniff_payload_idx_ == 5) {
-                    sniff_nav_sat_numsvs_ = b;
-                } else if (sniff_payload_idx_ >= 8) {
-                    uint16_t off = sniff_payload_idx_ - 8;
-                    if (off % 12 == 2) {  // cno byte of an SV record.
-                        if (b > sniff_nav_sat_max_cno_) sniff_nav_sat_max_cno_ = b;
-                    }
-                }
-            }
-            if (++sniff_payload_idx_ >= sniff_payload_len_) sniff_state_ = UbxSniffState::kCkA;
-            break;
-        }
-        case UbxSniffState::kCkA:
-            sniff_state_ = UbxSniffState::kCkB;
-            break;
-        case UbxSniffState::kCkB:
-            DebugDecodeSniffedFrame();
-            sniff_state_ = UbxSniffState::kSync1;
-            break;
+    const uint8_t byte = static_cast<uint8_t>(c);
+    const auto event = sniff_frame_.IngestByte(byte, get_time_since_boot_ms());
+    if (event == UbxFramer::Event::complete) {
+        DebugDecodeSniffedFrame();
+        return;
+    }
+    if (event != UbxFramer::Event::payload) return;
+
+    const uint16_t index = sniff_frame_.payload_index();
+    if (index < sizeof(sniff_buf_)) sniff_buf_[index] = byte;
+    if (sniff_frame_.cls() == kUbxClassNav && sniff_frame_.id() == kUbxIdNavSat) {
+        if (index == 0) sniff_nav_sat_max_cno_ = 0;
+        if (index >= 10 && (index - 10) % 12 == 0 && byte > sniff_nav_sat_max_cno_) sniff_nav_sat_max_cno_ = byte;
     }
 }
 
 void UbloxMAXM10::DebugDecodeSniffedFrame() {
     // TEMPORARY: store a snapshot from the just-completed sniffed frame.
-    if (sniff_class_ == kUbxClassMon && sniff_id_ == kUbxIdMonRf && sniff_payload_len_ >= 4 + 24) {
+    if (sniff_frame_.cls() == kUbxClassMon && sniff_frame_.id() == kUbxIdMonRf && sniff_frame_.length() >= 4 + 24) {
         // Block 0 starts at payload offset 4; fields relative to block base: +1 flags(jam bits1..0),
         // +2 antStatus, +3 antPower, +12 noisePerMS(u2), +14 agcCnt(u2), +18 magI, +20 magQ.
         const uint8_t* blk = &sniff_buf_[4];
@@ -497,8 +335,8 @@ void UbloxMAXM10::DebugDecodeSniffedFrame() {
         mon_rf_mag_i_ = blk[18];
         mon_rf_mag_q_ = blk[20];
         mon_rf_valid_ = true;
-    } else if (sniff_class_ == kUbxClassNav && sniff_id_ == kUbxIdNavSat) {
-        nav_sat_numsvs_ = sniff_nav_sat_numsvs_;
+    } else if (sniff_frame_.cls() == kUbxClassNav && sniff_frame_.id() == kUbxIdNavSat && sniff_frame_.length() >= 8) {
+        nav_sat_numsvs_ = sniff_buf_[5];
         nav_sat_max_cno_ = sniff_nav_sat_max_cno_;
         nav_sat_valid_ = true;
     }
