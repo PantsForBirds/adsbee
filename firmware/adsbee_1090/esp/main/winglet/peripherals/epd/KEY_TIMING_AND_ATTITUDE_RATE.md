@@ -14,6 +14,11 @@ long press), because the firmware could not know at the press which of the two i
   about 57-64 ms on board 2 (t-0560).
 * **Back** has a long meaning (hold = Menu) on every screen except the Menu, so every Back step (Status -> map,
   page -> Menu, map -> Menu) was release-based too.
+* Measured on board 2 (t-0572, PREEMPT OFF = t-0560): a release-based short press with a 120 ms hold took **~427 ms**
+  contact -> push, not ~170 ms: KEYLAT cause = "key". The press edge of such a key still produced a frame
+  (`OnKey(kPress)` marks the UI dirty and `NoteInput()` pushes it, an unchanged picture) that occupied the panel for
+  one partial (363 ms); the real frame at the release then waited for it. So the lag = hold + debounce + the rest of
+  a useless partial. With pre-emption the press-edge frame IS the result.
 
 ## Screen x key table
 
@@ -72,7 +77,7 @@ Now (`EPD,ATT,LIVE,ON`, default) while the attitude page is shown:
   earlier in the same loop pass), so the push shows a sample a few ms old plus the draw time;
 * steady fallback (`LiveAttitude`): a frame is due when pitch or roll moved >= 0.5 deg or heading >= 1 deg since the
   pushed one, otherwise once a second; an identical picture is never pushed. `EPD,ATT,STEADY,<cdeg>` (0 = always);
-* ghost-clearing full every 150 live partials (`EPD,ATT,PERFULL`; 25 would flash every ~10 s at 2.5 fps); live
+* ghost-clearing full every 150 live partials (`EPD,ATT,PERFULL`; 25 would flash every ~9 s at 2.7 fps); live
   partials also count toward the normal periodic full, so leaving the page after a long stay owes the usual cleanup
   (run once the keys have been idle, CLEANIDLE);
 * a key stomps a running live partial with a controller reset (`EPD,ATT,KEYABORT,ON`, default; RST measured on
@@ -80,8 +85,9 @@ Now (`EPD,ATT,LIVE,ON`, default) while the attitude page is shown:
   up to one partial (365 ms) because the panel is never idle;
 * `EPD,ATT,FORCE,ON`: push even identical frames (cadence measurement on a static bench).
 
-Sample-to-glass = sample->push age (~30-40 ms) + the waveform (the change develops over the 365 ms partial), so
-~0.4 s at the end of the waveform, versus up to 200 + 1000 + 365 ms before.
+Sample-to-glass = sample->push age (~60 ms with AHEAD) + the waveform (the change develops over the 365 ms partial),
+~0.43 s at the end of the waveform, versus up to 200 + 1000 + 365 ms before. Below 0.4 s needs a faster attitude
+draw (50 ms now) or a shorter waveform (register LUT, below).
 
 ### Register LUT for attitude frames only (`EPD,ATT,LUT,FAST5[,frames]`, default OFF)
 
@@ -100,7 +106,7 @@ Recommendation: keep OTP; judge FAST5 only by eye on the owner's panel with a co
 
 ### Power and wear
 
-Back-to-back partials keep the booster cycling ~2.5 times a second while the page is shown (each partial ~365 ms at
+Back-to-back partials keep the booster cycling ~2.7 times a second while the page is shown (each partial ~365 ms at
 the panel's partial-update current). The steady fallback makes a still aircraft cost 1 partial/s (identical pictures
 not at all); the ghost-clearing full every 150 partials (~1 min of motion). The page is the backup attitude page,
 shown when needed, not the default home.
@@ -114,6 +120,37 @@ shown when needed, not the default home.
   summary (change slowly; each change costs a partial + settle on an otherwise static screen); the diagnostics
   pages' uptime / counters (should tick at most every few seconds).
 
-## Hardware results (board 2)
+## Hardware results (board 2, UID E465687067474639, adsbee-ci-nuc-0, synthetic key injector, 2026-12-02/03)
 
-(filled in below)
+Contact -> push (KEYLAT "by transition", n / mean / max ms), panel idle between keys (3.5 s spacing):
+
+| transition | t-0560 (PREEMPT OFF) | t-0572 (PREEMPT ON) |
+|---|---|---|
+| traffic -> status (OK) | release 8 / 427 / 435 | press 8 / 45 / 47 |
+| status -> traffic (Back) | release 8 / 417 / 421 | press 12 / 57 / 61 |
+| traffic -> menu (Back) | release 8 / 427 / 431 | press 12 / 70 / 340 (one waited for a settle pass) |
+| att -> menu (Back) | release 4 / 450 / 454 | press 4 / 56 / 82 |
+| menu -> att (OK) / menu -> traffic (Back) / Up, Down | press 78-80 / 58 / 44-46 (unchanged) | same |
+| hold Back on traffic / on status -> Menu | long 847 / 845 | long 845-847 (Status / map shown at the press first) |
+
+Draw ms per screen (mean / max): traffic 29.5 / 31.9, status 18.0 / 20.1, menu 16.8 / 19.7, attitude 50 / 54.5.
+Push (SPI + activation) ~6 ms; partial BUSY 362-366 ms.
+
+Attitude page (40 s windows; push log + KEYLAT "attitude"):
+
+| mode | frames / s | period ms | sample -> push ms |
+|---|---|---|---|
+| LIVE OFF (t-0560 page), static board | 17 content + 8 settle + 1 full in 38 s (<= 1 Hz) | 848-6856 | 200 ms frame build + draw |
+| LIVE, static board (steady fallback) | 0.8-0.95 (identical pictures skipped) | 1050-1055 typical | 52-53 |
+| LIVE + FORCE, AHEAD OFF | 2.37 | 417-425 | 51 / 57 |
+| LIVE + FORCE, AHEAD ON (default) | **2.69** | 368-380 | 61 / 67 |
+
+AHEAD (`EPD,ATT,AHEAD`, default ON): the next live frame is drawn (newest sample) one draw time + 5 ms before the
+running partial is expected to end (mean partial BUSY), so the push follows its end at once: the draw no longer adds
+to the period. Sample -> glass: the change starts ~60 ms after the sample and completes ~425 ms after it.
+
+Keys on the busy live page (FORCE): KEYABORT ON: att -> menu Back 5 / 51 / 53 (RST abort 5/5 stopped, BUSY low in
+2.8-3.5 ms, re-init 5.6-6.8 ms, the following key partial BUSY 363-366 ms); KEYABORT OFF: 5 / 281 / 313.
+
+Static RAM (ESP32 1090 image, ram_diff vs 2d5af743): 0 B (Used stat D/IRAM 224270 B both). New state is in the
+PSRAM-allocated WingletApp / Shell; the KEYLAT screen-number names are a const table (flash).
