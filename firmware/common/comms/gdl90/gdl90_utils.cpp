@@ -507,7 +507,7 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
     data.SetMiscIndicator(aircraft.HasBitFlag(ADSLAircraft::kBitFlagDirectionValid)
                               ? GDL90TargetReportData::kMiscIndicatorTTIsTrueTrackAngle
                               : GDL90TargetReportData::kMiscIndicatorTTNotValid,
-                          /*report_is_extrapolated=*/false, !aircraft.IsOnGround());
+                          !aircraft.IsOnGround());
     data.navigation_integrity_category = aircraft.GetNIC();
     data.navigation_accuracy_category_position = aircraft.GetNACp();
     data.speed_kts =
