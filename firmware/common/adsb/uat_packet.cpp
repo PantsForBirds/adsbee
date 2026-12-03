@@ -23,7 +23,7 @@ RawSubGHzPacket::RawSubGHzPacket(const char* rx_string, int16_t sigs_dbm_in, int
     buffer_len_bytes = HexStringToByteBuffer(buffer, rx_string, RawSubGHzPacket::kMaxPacketNumBytes);
 }
 
-RawSubGHzPacket::RawSubGHzPacket(uint8_t rx_buffer[kADSBMessageMaxSizeBytes], uint16_t rx_buffer_len_bytes,
+RawSubGHzPacket::RawSubGHzPacket(uint8_t rx_buffer[kMaxPacketNumBytes], uint16_t rx_buffer_len_bytes,
                                    int16_t sigs_dbm_in, int16_t sigq_bits_in, uint64_t mlat_48mhz_64bit_counts_in)
     : sigs_dbm(sigs_dbm_in), sigq_bits(sigq_bits_in), mlat_48mhz_64bit_counts(mlat_48mhz_64bit_counts_in) {
     buffer_len_bytes = MIN(rx_buffer_len_bytes, kMaxPacketNumBytes);
