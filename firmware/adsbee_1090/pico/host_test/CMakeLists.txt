@@ -107,6 +107,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_spi_link_gate.cc
         test_at_console_guard.cc
         test_auto_update.cc
+        test_board_identity.cc
         test_wifi_network_selector.cc
         test_feed_datagram.cc
         test_flarm_nmea.cc

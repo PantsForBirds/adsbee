@@ -6,7 +6,7 @@
  * task, buffer, driver init, I2C/SPI probe or periodic work.
  *
  * Call sites (all behind BoardIdentity::IsWinglet()):
- * - app_main(): Winglet::Start() once the board is known (BoardIdentity::DetectWithRetry()), Winglet::Update() from the
+ * - app_main(): Winglet::Start() after adsbee_server.Init() (the board is known by then), Winglet::Update() from the
  *   main loop.
  * - ADSBeeServer: WingletGDL90 (winglet_gdl90.hh) AHRS messages and barometric ownship altitude.
  * - ObjectDictionary: AT+WINGLET_TEST requests go to the queue Start() creates (kAddrWingletTest).

@@ -270,6 +270,8 @@ bool ADSBeeServer::Init() {
     }
     vSemaphoreDelete(settings_read_semaphore);
     PrintSettingsWithoutSecrets();
+    CONSOLE_INFO("ADSBeeServer::Init", "Board: %s, part number %lu rev %c.", BoardIdentity::ProductName(),
+                 (unsigned long)BoardIdentity::PartNumber(), BoardIdentity::PartRev());
     settings_manager.Apply();
     HeapDiagnostics::Mark("settings");
 

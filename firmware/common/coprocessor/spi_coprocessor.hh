@@ -32,6 +32,7 @@ class SPICoprocessor : public SPICoprocessorInterface {
         SPICoprocessorSlaveInterface& interface;  // Reference to the slave interface.
         char tag_str[kTagStrMaxLen] = {0};        // Tag to prepend to console messages.
         bool pull_log_messages = true;            // Whether to pull log messages from the slave.
+        bool send_board_info = false;  // Send ObjectDictionary::BoardInfo with the settings the slave asks for at boot.
 #elif defined(ON_COPRO_SLAVE)
         SPICoprocessorMasterInterface& interface;  // Reference to the master interface.
 #else

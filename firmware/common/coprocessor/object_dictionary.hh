@@ -80,6 +80,7 @@ class ObjectDictionary {
         kAddrESP32FirmwareHash = 0x15,  // SHA-256 of the running ESP32 application (see ESP32FirmwareCheck).
         kAddrSyncPulse = 0x16,          // SyncPulse, RP2040 to CC1312 after each sync pulse.
         kAddrWingletTest = 0x17,  // WingletTestRequest: ADSBee Winglet self-test command for the ESP32 (AT+WINGLET_TEST).
+        kAddrBoardInfo = 0x18,    // BoardInfo, RP2040 to ESP32 once, right before the settings the ESP32 asks for at boot.
         kNumAddrs
     };
 
@@ -173,6 +174,11 @@ class ObjectDictionary {
         uint8_t seq = 0;
     };
     static_assert(sizeof(PPSTime) == 24, "PPSTime is part of the RP2040 -> ESP32 status: both sides change together.");
+
+    // What doesn't change while the RP2040 runs. Sent once per ESP32 start (kAddrBoardInfo), never with the status.
+    struct __attribute__((packed)) BoardInfo {
+        char part_code[SettingsManager::DeviceInfo::kPartCodeLen + 1] = {0};  // Empty without device info.
+    };
 
     struct __attribute__((packed)) RP2040DeviceStatus {
         uint32_t timestamp_ms = 0;

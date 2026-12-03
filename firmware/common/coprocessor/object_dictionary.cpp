@@ -4,6 +4,7 @@
 #ifdef ON_ESP32
 #include "adsbee_server.hh"
 #include "auto_update_manager.hh"
+#include "board_identity.hh"
 #include "cpu_utils.hh"
 #include "device_info.hh"
 #include "esp32_firmware_check.hh"
@@ -241,6 +242,17 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             memcpy((uint8_t*)&device_identity + offset, buf, buf_len);
             if (offset + buf_len == sizeof(device_identity)) {
                 device_identity_valid = true;
+            }
+            break;
+        }
+        case kAddrBoardInfo: {
+            if (!BoardIdentity::SetFromBoardInfo(buf, buf_len, offset)) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "Board info must be %d bytes at offset 0.", sizeof(BoardInfo));
+                return false;
+            }
+            // Logged at INFO by ADSBeeServer::Init(): the log level arrives with the settings, after this.
+            if (!BoardIdentity::IsKnown()) {
+                CONSOLE_WARNING("ObjectDictionary::SetBytes", "No valid part code from the RP2040: board unknown.");
             }
             break;
         }
