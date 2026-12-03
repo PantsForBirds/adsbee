@@ -247,3 +247,65 @@ panel did; `source n samples/s` shows whether the AHRS delivered fresh attitude 
 * A unit lying flat reads pitch ~-87: the horizon is 174 px off the ADI and roll is ill-defined, so tilting it hardly
   changes the picture (parity state W_cockpit_sensors_max_04 shows the same in the simulator). A "PITCH -87 / mount
   upright" tag beyond +-45 deg was tried and removed: it needs the simulator changed first (parity 0 px).
+
+## t-0580: ~1 push/s with a valid attitude in the hand (RAMP 2.7/s)
+
+### The limiter
+
+`LiveAttitude::Due()` had one rule that `ATT,RAMP` bypasses: while the AHRS rest detector says the board is still
+(`at_rest`: low-passed gyro within 2 deg/s **per axis** for 1.5 s, made for learning the gyro bias), a frame needs
+**0.5 deg** against the drawn attitude and there is **no 1 s fallback**. RAMP forces `at_rest` off. A hand tilting
+the unit slowly (under ~2 deg/s, i.e. a careful tilt, or the pauses of a quicker one) is "at rest" for that detector,
+so the page pushed once per 0.5 deg: ~1/s at 0.5 deg/s, nothing while the attitude stayed within 0.5 deg.
+
+Owner's KEYLAT (board 2, key-latency4, defaults): `attitude live frames=0 ... distinct=0 (over 102.7 s shown:
+moving 0.0 s, steady 102.7 s)`. Zero live frames means `Due()` was false on every pass: with a valid attitude that
+is only possible under the at-rest rule (outside it the fallback pushes any 0.05 deg change after 1 s), i.e. the AHRS
+said "rest" throughout and the attitude never got 0.5 deg away from the drawn one. The menu's 5347 draws are most
+likely its own 1 Hz content checks over the whole KEYLAT window (not attitude-page draws; not verified).
+
+### Fix
+
+* `LiveAttitude::Track()/Still()`: the quiet rule applies when the **attitude itself** stayed within 0.3 deg on pitch
+  and roll for 1.5 s (`still_band_cdeg`, `still_ms`). Noise / tremor of a few hundredths keeps a still unit quiet as
+  before; any slow tilt leaves the band and gets the 0.2 deg rule. The AHRS `at_rest` is no longer used by the page.
+* The WingletApp e-paper push step moved unchanged into `gui/epd_loop.hh` (`EpdLoop::Step`), so the host model runs
+  the firmware's code.
+* KEYLAT prints, per loop pass on the page, whether a push started and if not why:
+  `KEYLAT: attitude passes push=N, no push: busy N busy+ahead N busy-wait N followup N steady N steady1s N rest N
+  invalid N same N other N` (busy = a non-live update runs; busy+ahead = the next frame is drawn and waits;
+  busy-wait = the live partial runs, before the draw-ahead point; steady = under 0.2 deg within 1 s of the last
+  push; steady1s = under 0.05 deg after it; rest = still (0.3 deg / 1.5 s) and under 0.5 deg; invalid = the
+  not-valid page unchanged; same = drawn but the picture is identical). With the panel at its rate busy-wait
+  dominates; a page held back by the decision shows steady / rest.
+
+### Host app-loop model (`tools/test_epd_loop.cpp`)
+
+Real Shell (route home -> Back = menu -> OK = Backup attitude by debounced keys; the dirty check hashes real
+pixels), real RefreshPolicy / LiveAttitude / KeyLatency / `EpdLoop`; panel BUSY 363 / 1758 ms; draw 50 ms (att),
+17 ms (menu); 200 ms frame rebuild; AHRS input at 120 Hz with a rest detector like SensorFusion's (2 Hz gyro LPF,
+0.5 s rest LPF, 2 deg/s, 1.5 s). Distinct attitudes on the glass per second (over 100 s; in brackets: over the time
+the input moves):
+
+| input | t-0577 rule (AHRS at_rest) | t-0580 rule (attitude still) |
+|---|---|---|
+| RAMP 5 deg/s | 2.73 (2.73) | 2.73 (2.73) |
+| hand 2-10 deg/s, pauses, tremor, yaw wobble | 2.18 (2.65) | 2.18 (2.65) |
+| gentle hand 0.4-1.8 deg/s | 1.53 (2.07), rest 11041 passes | 2.12 (2.54) |
+| slow hand 0.3-0.9 deg/s | **0.83 (1.25)**, rest 17595 | 1.86 (2.47) |
+| still in the hand (tremor) / on a desk with +-0.12 deg drift | 0 / 0 pushes | 0 / 0 pushes |
+
+### Fast tilts make the attitude not valid (owner, hand-held, no GNSS)
+
+Not changed (the rules are the owner's decision). What can fire, and how to tell: `AHRS,STATS` prints
+`turn ... (n arms), recovery ... (m arms)`.
+* **turn** (most likely): without GNSS the 1 s low-passed rate about the vertical above 0.6 deg/s for 4 s arms a
+  10 s hold (OLD gate). A hand waggling the unit has a yaw component; the owner's STATS already showed turn lpf
+  0.83 deg/s. `AHRS,GATE,NEW` (one-way heading change >= 20 deg and >= 2 s one way) ignores back-and-forth hand
+  motion and still catches a real turn (t-0579).
+* **recovery**: Fusion counts +1 per sample while the (2 Hz low-passed) accelerometer disagrees with the attitude by
+  more than 10 deg and -9 per sample within it; recovery (10 s hold) needs the count to pass 10 s worth of samples,
+  i.e. ~10 s of mostly-rejected samples: only sustained hard waggling (hand accelerations of several m/s^2), not a
+  single fast tilt.
+* For an EFB both are right to report (an unaided turn levels the horizon wrongly; recovery means the accelerometer
+  is not trusted). For the backup page in the hand, options: GATE NEW by default; or a shorter hold than 10 s.
