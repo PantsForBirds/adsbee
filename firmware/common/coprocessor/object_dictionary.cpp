@@ -250,11 +250,8 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
                 CONSOLE_ERROR("ObjectDictionary::SetBytes", "Board info must be %d bytes at offset 0.", sizeof(BoardInfo));
                 return false;
             }
-            if (BoardIdentity::IsKnown()) {
-                CONSOLE_INFO("ObjectDictionary::SetBytes", "Board: %s, part number %lu rev %c.",
-                             BoardIdentity::ProductName(), (unsigned long)BoardIdentity::PartNumber(),
-                             BoardIdentity::PartRev());
-            } else {
+            // Logged at INFO by ADSBeeServer::Init(): the log level arrives with the settings, after this.
+            if (!BoardIdentity::IsKnown()) {
                 CONSOLE_WARNING("ObjectDictionary::SetBytes", "No valid part code from the RP2040: board unknown.");
             }
             break;
