@@ -188,5 +188,5 @@ class Fxl6408 {
   static constexpr uint8_t kNumExpanders = 2;
   static Fxl6408*          s_registry_[kNumExpanders];
 
-  static void IRAM_ATTR SharedIsrHandler(void* arg);
+  static void SharedIsrHandler(void* arg);
 };

@@ -11,9 +11,16 @@
 entries:
     .iram1+
 
+# DRAM_ATTR constants (ESP_DRAM_LOG strings of the same ISRs): read-only, so they can live in flash with them. Of the
+# objects below only rmt_tx has one (77 B); a writable DRAM_ATTR variable must never be mapped this way.
+[sections:winglet_driver_dram_rodata]
+entries:
+    .dram1+
+
 [scheme:winglet_driver_isr_in_flash]
 entries:
     winglet_driver_iram_text -> flash_text
+    winglet_driver_dram_rodata -> flash_rodata
 
 [mapping:winglet_driver_rmt]
 archive: libesp_driver_rmt.a
@@ -35,3 +42,94 @@ entries:
 archive: libesp_driver_ledc.a
 entries:
     ledc (winglet_driver_isr_in_flash)
+
+# ESP-IDF code that is linked only because a Winglet driver calls it, and that ESP-IDF maps to IRAM by object (or for
+# an IRAM-safe ISR this image doesn't use). A symbol-level entry here is more specific than ESP-IDF's object-level
+# noflash, so these go to flash. None of them is called from an interrupt allocated with ESP_INTR_FLAG_IRAM.
+
+# LEDC HAL (front light PWM, Rev A buzzer): ledc_hal_iram is noflash as a whole object (hal/linker.lf); its callers,
+# the LEDC driver and its fade ISR (ledc.c above), already run from flash.
+[mapping:winglet_ledc_hal]
+archive: libhal.a
+entries:
+    ledc_hal_iram:ledc_hal_ls_channel_update (default)
+    ledc_hal_iram:ledc_hal_set_duty_start (default)
+    ledc_hal_iram:ledc_hal_set_duty_int_part (default)
+    ledc_hal_iram:ledc_hal_set_hpoint (default)
+    ledc_hal_iram:ledc_hal_get_duty (default)
+    ledc_hal_iram:ledc_hal_set_fade_param (default)
+    ledc_hal_iram:ledc_hal_set_range_number (default)
+    ledc_hal_iram:ledc_hal_get_range_number (default)
+    ledc_hal_iram:ledc_hal_clear_left_off_fade_param (default)
+    ledc_hal_iram:ledc_hal_get_fade_end_intr_status (default)
+    ledc_hal_iram:ledc_hal_clear_fade_end_intr_status (default)
+
+# 16-bit atomic add, used only by the I2C master driver (newlib.lf maps stdatomic noflash as a whole object).
+[mapping:winglet_stdatomic]
+archive: libnewlib.a
+entries:
+    stdatomic:__atomic_fetch_add_2 (default)
+    stdatomic_s32c1i:__atomic_s32c1i_fetch_add_2 (default)
+
+# Winglet-only driver state in RTC SLOW memory (8 KB at 0x50000000; this image uses 28 B of it and it is not part of the
+# heap), instead of the internal DRAM every ADSBee 1090 shares with its heap. Only plain state goes here: no DMA
+# descriptors or buffers (RTC memory isn't DMA-capable) and no spinlocks or atomics (S32C1I doesn't work on RTC
+# memory), so g_i2s, ledc_spinlock, the GDMA/I2C platform objects and SDMMC's DMA descriptors stay in DRAM. The
+# bootloader loads .rtc.data on every boot but a deep-sleep wake, and startup zeroes .rtc.bss: same as DRAM here.
+[scheme:winglet_rtc_slow]
+entries:
+    data -> rtc_data
+    bss -> rtc_bss
+
+# SD card host context (184 B: interrupt/queue handles, HAL context, slot config, transfer counters).
+[mapping:winglet_rtc_sdmmc]
+archive: libesp_driver_sdmmc.a
+entries:
+    sdmmc_host:s_host_ctx (winglet_rtc_slow)
+
+# FATFS (microSD): volume table, per-volume mutex handles, VFS contexts.
+[mapping:winglet_rtc_fatfs]
+archive: libfatfs.a
+entries:
+    ff:FatFs (winglet_rtc_slow)
+    ffsystem:Mutex (winglet_rtc_slow)
+    vfs_fat:s_fat_ctxs (winglet_rtc_slow)
+    diskio:s_impls (winglet_rtc_slow)
+
+# LEDC (front light, Rev A buzzer) fade records and object table.
+[mapping:winglet_rtc_ledc]
+archive: libesp_driver_ledc.a
+entries:
+    ledc:s_ledc_fade_rec (winglet_rtc_slow)
+    ledc:p_ledc_obj (winglet_rtc_slow)
+
+# ADC (Rev A CO sensor): calibration state and the efuse field descriptors its curve-fitting scheme reads.
+[mapping:winglet_rtc_adc]
+archive: libesp_hw_support.a
+entries:
+    adc_share_hw_ctrl:s_adc_cali_param (winglet_rtc_slow)
+
+[mapping:winglet_rtc_adc_hal]
+archive: libhal.a
+entries:
+    adc_hal_common:s_previous_init_code (winglet_rtc_slow)
+
+[mapping:winglet_rtc_efuse_adc]
+archive: libefuse.a
+entries:
+    esp_efuse_table:ESP_EFUSE_ADC1_INIT_CODE_ATTEN0 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC1_INIT_CODE_ATTEN1 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC1_INIT_CODE_ATTEN2 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC1_INIT_CODE_ATTEN3 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC1_CAL_VOL_ATTEN0 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC1_CAL_VOL_ATTEN1 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC1_CAL_VOL_ATTEN2 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC1_CAL_VOL_ATTEN3 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC2_INIT_CODE_ATTEN0 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC2_INIT_CODE_ATTEN1 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC2_INIT_CODE_ATTEN2 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC2_INIT_CODE_ATTEN3 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC2_CAL_VOL_ATTEN0 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC2_CAL_VOL_ATTEN1 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC2_CAL_VOL_ATTEN2 (winglet_rtc_slow)
+    esp_efuse_table:ESP_EFUSE_ADC2_CAL_VOL_ATTEN3 (winglet_rtc_slow)
