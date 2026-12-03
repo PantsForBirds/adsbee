@@ -392,7 +392,7 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
         raw_packet.channel = adsl_channel;
         raw_packet.mlat_48mhz_64bit_counts = timestamp;
         adsbee.aircraft_dictionary.RecordADSLMetrics(1, 0);
-        sub_ghz_packet_decoder.raw_uat_adsb_packet_queue.Enqueue(raw_packet);
+        sub_ghz_packet_decoder.raw_sub_ghz_packet_queue.Enqueue(raw_packet);
         return true;
     }
 
@@ -413,7 +413,7 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
             raw_packet.mlat_48mhz_64bit_counts = timestamp;
 
             adsbee.aircraft_dictionary.RecordSubGHzMetrics(1, 0, 0, 0);
-            sub_ghz_packet_decoder.raw_uat_adsb_packet_queue.Enqueue(raw_packet);
+            sub_ghz_packet_decoder.raw_sub_ghz_packet_queue.Enqueue(raw_packet);
             break;
         }
         case RawUATUplinkPacket::kUplinkMessageNumBytes: {

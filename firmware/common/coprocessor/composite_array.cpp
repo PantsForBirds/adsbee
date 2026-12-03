@@ -16,7 +16,7 @@ static_assert(CompositeArray::RawPackets::kMaxLenBytes <= SPICoprocessorPacket::
 
 CompositeArray::RawPackets CompositeArray::PackRawPacketsBuffer(uint8_t* buf, uint16_t buf_len_bytes,
                                                                 PFBQueue<RawModeSPacket>* mode_s_queue,
-                                                                PFBQueue<RawSubGHzPacket>* uat_adsb_queue,
+                                                                PFBQueue<RawSubGHzPacket>* sub_ghz_queue,
                                                                 PFBQueue<RawUATUplinkPacket>* uat_uplink_queue,
                                                                 PFBQueue<RawRemoteIDPacket>* remote_id_queue,
                                                                 const PackLimits& limits) {
@@ -53,11 +53,11 @@ CompositeArray::RawPackets CompositeArray::PackRawPacketsBuffer(uint8_t* buf, ui
         reserved_uplink_bytes = num_uplinks * sizeof(RawUATUplinkPacket);
     }
     uint16_t reserved_sub_ghz_bytes = reserved_uplink_bytes;
-    if (uat_adsb_queue) {
+    if (sub_ghz_queue) {
         uint16_t room_bytes = buf_len_bytes > sizeof(RawPackets::Header) + reserved_uplink_bytes
                                   ? buf_len_bytes - sizeof(RawPackets::Header) - reserved_uplink_bytes
                                   : 0;
-        uint16_t num_short = uat_adsb_queue->Length();
+        uint16_t num_short = sub_ghz_queue->Length();
         if (num_short > kMaxReservedShortSubGHzPackets) num_short = kMaxReservedShortSubGHzPackets;
         if (num_short > room_bytes / sizeof(RawSubGHzPacket)) num_short = room_bytes / sizeof(RawSubGHzPacket);
         if (num_short > limits.max_uat_adsb_packets) num_short = limits.max_uat_adsb_packets;
@@ -78,13 +78,13 @@ CompositeArray::RawPackets CompositeArray::PackRawPacketsBuffer(uint8_t* buf, ui
             packets_to_report.len_bytes += sizeof(RawModeSPacket);
         }
     }
-    if (uat_adsb_queue) {
+    if (sub_ghz_queue) {
         // Stuff with UAT ADS-B packets.
         RawSubGHzPacket uat_adsb_packet;
         packets_to_report.uat_adsb_packets = reinterpret_cast<RawSubGHzPacket*>(buf + packets_to_report.len_bytes);
         while (packets_to_report.header->num_uat_adsb_packets < limits.max_uat_adsb_packets &&
                packets_to_report.len_bytes + sizeof(RawSubGHzPacket) + reserved_uplink_bytes <= buf_len_bytes &&
-               uat_adsb_queue->Dequeue(uat_adsb_packet)) {
+               sub_ghz_queue->Dequeue(uat_adsb_packet)) {
             memcpy(&packets_to_report.uat_adsb_packets[packets_to_report.header->num_uat_adsb_packets],
                    &uat_adsb_packet, sizeof(RawSubGHzPacket));
             packets_to_report.header->num_uat_adsb_packets++;
@@ -167,7 +167,7 @@ CompositeArray::QueueFullDrops CompositeArray::queue_full_drops;
 
 bool CompositeArray::UnpackRawPacketsBufferToQueues(uint8_t* buf, uint16_t buf_len_bytes,
                                                     PFBQueue<RawModeSPacket>* mode_s_queue,
-                                                    PFBQueue<RawSubGHzPacket>* uat_adsb_queue,
+                                                    PFBQueue<RawSubGHzPacket>* sub_ghz_queue,
                                                     PFBQueue<RawUATUplinkPacket>* uat_uplink_queue,
                                                     PFBQueue<RawRemoteIDPacket>* remote_id_queue) {
     CompositeArray::RawPackets packets;
@@ -181,7 +181,7 @@ bool CompositeArray::UnpackRawPacketsBufferToQueues(uint8_t* buf, uint16_t buf_l
                       "No Mode S queue provided but header claims %d packets.", packets.header->num_mode_s_packets);
         return false;  // No Mode S queue provided but header claims packets.
     }
-    if (uat_adsb_queue == nullptr && packets.header->num_uat_adsb_packets > 0) {
+    if (sub_ghz_queue == nullptr && packets.header->num_uat_adsb_packets > 0) {
         CONSOLE_ERROR("CompositeArray::UnpackRawPacketsBufferToQueues",
                       "No UAT ADS-B queue provided but header claims %d packets.",
                       packets.header->num_uat_adsb_packets);
@@ -209,7 +209,7 @@ bool CompositeArray::UnpackRawPacketsBufferToQueues(uint8_t* buf, uint16_t buf_l
         }
     }
     for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-        if (!uat_adsb_queue->Enqueue(packets.uat_adsb_packets[i])) {
+        if (!sub_ghz_queue->Enqueue(packets.uat_adsb_packets[i])) {
             drops.uat_adsb = packets.header->num_uat_adsb_packets - i;
             break;
         }
@@ -320,7 +320,7 @@ bool CompositeArray::MergeRawPacketsBuffers(uint8_t* dst_buf, const uint8_t* src
 }
 
 uint16_t CompositeArray::CalculateRawPacketsBufferLength(PFBQueue<RawModeSPacket>* mode_s_queue,
-                                                         PFBQueue<RawSubGHzPacket>* uat_adsb_queue,
+                                                         PFBQueue<RawSubGHzPacket>* sub_ghz_queue,
                                                          PFBQueue<RawUATUplinkPacket>* uat_uplink_queue,
                                                          PFBQueue<RawRemoteIDPacket>* remote_id_queue) {
     uint16_t total_len_bytes = sizeof(RawPackets::Header);
@@ -328,8 +328,8 @@ uint16_t CompositeArray::CalculateRawPacketsBufferLength(PFBQueue<RawModeSPacket
     if (mode_s_queue) {
         total_len_bytes += mode_s_queue->Length() * sizeof(RawModeSPacket);
     }
-    if (uat_adsb_queue) {
-        total_len_bytes += uat_adsb_queue->Length() * sizeof(RawSubGHzPacket);
+    if (sub_ghz_queue) {
+        total_len_bytes += sub_ghz_queue->Length() * sizeof(RawSubGHzPacket);
     }
     if (uat_uplink_queue) {
         total_len_bytes += uat_uplink_queue->Length() * sizeof(RawUATUplinkPacket);

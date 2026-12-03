@@ -19,7 +19,7 @@ class SubGHzPacketDecoder {
     ~SubGHzPacketDecoder() = default;
 
     // Input queues — filled by SubGHzRadio from the RF interrupt callback.
-    PFBQueue<RawSubGHzPacket> raw_uat_adsb_packet_queue =
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue =
         PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kRawSubGHzPacketQueueDepth,
                                     .buffer = raw_uat_adsb_packet_buffer_,
                                     .overwrite_when_full = true});

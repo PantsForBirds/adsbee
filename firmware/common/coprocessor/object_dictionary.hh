@@ -493,7 +493,7 @@ class ObjectDictionary {
     SettingsManager::DeviceIdentity device_identity = {};
     volatile bool device_identity_valid = false;
 #elif defined(ON_TI)
-    PFBQueue<RawSubGHzPacket> raw_uat_adsb_packet_queue =
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue =
         PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
                                     .buffer = raw_uat_adsb_packet_buffer_,
                                     .overwrite_when_full = true});

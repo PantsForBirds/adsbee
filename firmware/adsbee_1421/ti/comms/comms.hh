@@ -230,7 +230,7 @@ class CommsManager {
         PFBQueue<RawModeSPacket>({.buf_len_num_elements = kModeSPacketReportingQueueDepth,
                                   .buffer = mode_s_packet_reporting_queue_buffer_,
                                   .overwrite_when_full = true});
-    PFBQueue<RawSubGHzPacket> uat_adsb_packet_reporting_queue = PFBQueue<RawSubGHzPacket>(
+    PFBQueue<RawSubGHzPacket> sub_ghz_packet_reporting_queue = PFBQueue<RawSubGHzPacket>(
         {.buf_len_num_elements = kUATADSBPacketReportingQueueDepth, .buffer = uat_adsb_packet_reporting_queue_buffer_});
     PFBQueue<RawUATUplinkPacket> uat_uplink_packet_reporting_queue =
         PFBQueue<RawUATUplinkPacket>({.buf_len_num_elements = kUATUplinkPacketReportingQueueDepth,

@@ -754,7 +754,7 @@ void ADSBee::IngestAndForwardPackets() {
             aircraft_dictionary.IngestDecodedUATADSBPacket(decoded_uat_adsb_packet);
             aircraft_dictionary.RecordSubGHzMetrics(0, 1, 0, 0);
         }
-        if (!comms_manager.uat_adsb_packet_reporting_queue.Enqueue(decoded_uat_adsb_packet.raw)) {
+        if (!comms_manager.sub_ghz_packet_reporting_queue.Enqueue(decoded_uat_adsb_packet.raw)) {
             comms_manager.uat_report_queue_ovf_count++;  // Counted, not logged (see the Mode S queue above).
         }
     }

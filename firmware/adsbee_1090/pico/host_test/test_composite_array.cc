@@ -59,9 +59,9 @@ TEST(CompositeArray, PackRawPacketsBufferTooManyMixedPackets) {
     PFBQueue<RawModeSPacket>::PFBQueueConfig mode_s_queue_config = {
         .buf_len_num_elements = 10, .buffer = nullptr, .overwrite_when_full = false};
     PFBQueue<RawModeSPacket> mode_s_queue = PFBQueue<RawModeSPacket>(mode_s_queue_config);
-    PFBQueue<RawSubGHzPacket>::PFBQueueConfig uat_adsb_queue_config = {
+    PFBQueue<RawSubGHzPacket>::PFBQueueConfig sub_ghz_queue_config = {
         .buf_len_num_elements = 10, .buffer = nullptr, .overwrite_when_full = false};
-    PFBQueue<RawSubGHzPacket> uat_adsb_queue = PFBQueue<RawSubGHzPacket>(uat_adsb_queue_config);
+    PFBQueue<RawSubGHzPacket> sub_ghz_queue = PFBQueue<RawSubGHzPacket>(sub_ghz_queue_config);
     PFBQueue<RawUATUplinkPacket>::PFBQueueConfig uat_uplink_queue_config = {
         .buf_len_num_elements = 10, .buffer = nullptr, .overwrite_when_full = false};
     PFBQueue<RawUATUplinkPacket> uat_uplink_queue = PFBQueue<RawUATUplinkPacket>(uat_uplink_queue_config);
@@ -74,7 +74,7 @@ TEST(CompositeArray, PackRawPacketsBufferTooManyMixedPackets) {
     RawSubGHzPacket dummy_uat_adsb_packet;
     for (int i = 0; i < num_uat_adsb_packets_to_enqueue; i++) {
         dummy_uat_adsb_packet.buffer[0] = i;  // Differentiate packets by first word
-        uat_adsb_queue.Enqueue(dummy_uat_adsb_packet);
+        sub_ghz_queue.Enqueue(dummy_uat_adsb_packet);
     }
     RawUATUplinkPacket dummy_uat_uplink_packet;
     for (int i = 0; i < num_uat_uplink_packets_to_enqueue; i++) {
@@ -82,7 +82,7 @@ TEST(CompositeArray, PackRawPacketsBufferTooManyMixedPackets) {
         uat_uplink_queue.Enqueue(dummy_uat_uplink_packet);
     }
     CompositeArray::RawPackets packets =
-        CompositeArray::PackRawPacketsBuffer(buffer, sizeof(buffer), &mode_s_queue, &uat_adsb_queue, &uat_uplink_queue);
+        CompositeArray::PackRawPacketsBuffer(buffer, sizeof(buffer), &mode_s_queue, &sub_ghz_queue, &uat_uplink_queue);
 
     // Expect only 3 packets to be packed due to buffer size
     EXPECT_EQ(packets.len_bytes, sizeof(CompositeArray::RawPackets::Header) +
@@ -121,9 +121,9 @@ TEST(CompositeArray, PackUnpackRawPacketsBufferMixedPackets) {
     PFBQueue<RawModeSPacket>::PFBQueueConfig mode_s_queue_config = {
         .buf_len_num_elements = 10, .buffer = nullptr, .overwrite_when_full = false};
     PFBQueue<RawModeSPacket> mode_s_queue = PFBQueue<RawModeSPacket>(mode_s_queue_config);
-    PFBQueue<RawSubGHzPacket>::PFBQueueConfig uat_adsb_queue_config = {
+    PFBQueue<RawSubGHzPacket>::PFBQueueConfig sub_ghz_queue_config = {
         .buf_len_num_elements = 10, .buffer = nullptr, .overwrite_when_full = false};
-    PFBQueue<RawSubGHzPacket> uat_adsb_queue = PFBQueue<RawSubGHzPacket>(uat_adsb_queue_config);
+    PFBQueue<RawSubGHzPacket> sub_ghz_queue = PFBQueue<RawSubGHzPacket>(sub_ghz_queue_config);
     PFBQueue<RawUATUplinkPacket>::PFBQueueConfig uat_uplink_queue_config = {
         .buf_len_num_elements = 10, .buffer = nullptr, .overwrite_when_full = false};
     PFBQueue<RawUATUplinkPacket> uat_uplink_queue = PFBQueue<RawUATUplinkPacket>(uat_uplink_queue_config);
@@ -136,7 +136,7 @@ TEST(CompositeArray, PackUnpackRawPacketsBufferMixedPackets) {
     RawSubGHzPacket dummy_uat_adsb_packet;
     for (int i = 0; i < num_uat_adsb_packets_to_enqueue; i++) {
         dummy_uat_adsb_packet.buffer[0] = i;  // Differentiate packets by first word
-        uat_adsb_queue.Enqueue(dummy_uat_adsb_packet);
+        sub_ghz_queue.Enqueue(dummy_uat_adsb_packet);
     }
     RawUATUplinkPacket dummy_uat_uplink_packet;
     for (int i = 0; i < num_uat_uplink_packets_to_enqueue; i++) {
@@ -144,24 +144,24 @@ TEST(CompositeArray, PackUnpackRawPacketsBufferMixedPackets) {
         uat_uplink_queue.Enqueue(dummy_uat_uplink_packet);
     }
     CompositeArray::RawPackets packets =
-        CompositeArray::PackRawPacketsBuffer(buffer, sizeof(buffer), &mode_s_queue, &uat_adsb_queue, &uat_uplink_queue);
+        CompositeArray::PackRawPacketsBuffer(buffer, sizeof(buffer), &mode_s_queue, &sub_ghz_queue, &uat_uplink_queue);
 
     EXPECT_TRUE(mode_s_queue.IsEmpty());
-    EXPECT_TRUE(uat_adsb_queue.IsEmpty());
+    EXPECT_TRUE(sub_ghz_queue.IsEmpty());
     EXPECT_TRUE(uat_uplink_queue.IsEmpty());
 
     // Make sure we get an error if we try to unpack without providing all queues.
     EXPECT_FALSE(CompositeArray::UnpackRawPacketsBufferToQueues(buffer, packets.len_bytes, &mode_s_queue,
-                                                                &uat_adsb_queue, nullptr));
-    EXPECT_FALSE(CompositeArray::UnpackRawPacketsBufferToQueues(buffer, packets.len_bytes, nullptr, &uat_adsb_queue,
+                                                                &sub_ghz_queue, nullptr));
+    EXPECT_FALSE(CompositeArray::UnpackRawPacketsBufferToQueues(buffer, packets.len_bytes, nullptr, &sub_ghz_queue,
                                                                 &uat_uplink_queue));
     EXPECT_FALSE(CompositeArray::UnpackRawPacketsBufferToQueues(buffer, packets.len_bytes, &mode_s_queue, nullptr,
                                                                 &uat_uplink_queue));
 
     EXPECT_TRUE(CompositeArray::UnpackRawPacketsBufferToQueues(buffer, packets.len_bytes, &mode_s_queue,
-                                                               &uat_adsb_queue, &uat_uplink_queue));
+                                                               &sub_ghz_queue, &uat_uplink_queue));
     EXPECT_EQ(mode_s_queue.Length(), num_mode_s_packets_to_enqueue);
-    EXPECT_EQ(uat_adsb_queue.Length(), num_uat_adsb_packets_to_enqueue);
+    EXPECT_EQ(sub_ghz_queue.Length(), num_uat_adsb_packets_to_enqueue);
     EXPECT_EQ(uat_uplink_queue.Length(), num_uat_uplink_packets_to_enqueue);
 
     RawModeSPacket dequeued_mode_s_packet;
@@ -171,7 +171,7 @@ TEST(CompositeArray, PackUnpackRawPacketsBufferMixedPackets) {
     }
     RawSubGHzPacket dequeued_uat_adsb_packet;
     for (uint16_t i = 0; i < num_uat_adsb_packets_to_enqueue; i++) {
-        EXPECT_TRUE(uat_adsb_queue.Dequeue(dequeued_uat_adsb_packet));
+        EXPECT_TRUE(sub_ghz_queue.Dequeue(dequeued_uat_adsb_packet));
         EXPECT_EQ(dequeued_uat_adsb_packet.buffer[0], i);
     }
     RawUATUplinkPacket dequeued_uat_uplink_packet;
@@ -407,7 +407,7 @@ TEST(CompositeArray, PackUnpackRawPacketsBufferWithRemoteID) {
     PFBQueue<RawRemoteIDPacket>::PFBQueueConfig rid_cfg = {
         .buf_len_num_elements = 10, .buffer = nullptr, .overwrite_when_full = false};
     PFBQueue<RawModeSPacket> mode_s_queue(ms_cfg);
-    PFBQueue<RawSubGHzPacket> uat_adsb_queue(adsb_cfg);
+    PFBQueue<RawSubGHzPacket> sub_ghz_queue(adsb_cfg);
     PFBQueue<RawUATUplinkPacket> uat_uplink_queue(upl_cfg);
     PFBQueue<RawRemoteIDPacket> remote_id_queue(rid_cfg);
 
@@ -419,7 +419,7 @@ TEST(CompositeArray, PackUnpackRawPacketsBufferWithRemoteID) {
     RawSubGHzPacket adsb_pkt;
     for (int i = 0; i < num_uat_adsb; i++) {
         adsb_pkt.buffer[0] = i;
-        uat_adsb_queue.Enqueue(adsb_pkt);
+        sub_ghz_queue.Enqueue(adsb_pkt);
     }
     RawUATUplinkPacket upl_pkt;
     for (int i = 0; i < num_uat_uplink; i++) {
@@ -435,7 +435,7 @@ TEST(CompositeArray, PackUnpackRawPacketsBufferWithRemoteID) {
     }
 
     CompositeArray::RawPackets packets = CompositeArray::PackRawPacketsBuffer(
-        buffer, sizeof(buffer), &mode_s_queue, &uat_adsb_queue, &uat_uplink_queue, &remote_id_queue);
+        buffer, sizeof(buffer), &mode_s_queue, &sub_ghz_queue, &uat_uplink_queue, &remote_id_queue);
 
     EXPECT_EQ(packets.header->num_mode_s_packets, num_mode_s);
     EXPECT_EQ(packets.header->num_uat_adsb_packets, num_uat_adsb);
@@ -445,10 +445,10 @@ TEST(CompositeArray, PackUnpackRawPacketsBufferWithRemoteID) {
 
     // Unpacking must fail if the Remote ID queue is omitted but the header claims Remote ID packets.
     EXPECT_FALSE(CompositeArray::UnpackRawPacketsBufferToQueues(buffer, packets.len_bytes, &mode_s_queue,
-                                                               &uat_adsb_queue, &uat_uplink_queue, nullptr));
+                                                               &sub_ghz_queue, &uat_uplink_queue, nullptr));
 
     EXPECT_TRUE(CompositeArray::UnpackRawPacketsBufferToQueues(buffer, packets.len_bytes, &mode_s_queue,
-                                                              &uat_adsb_queue, &uat_uplink_queue, &remote_id_queue));
+                                                              &sub_ghz_queue, &uat_uplink_queue, &remote_id_queue));
     EXPECT_EQ(remote_id_queue.Length(), num_remote_id);
     RawRemoteIDPacket dequeued;
     for (uint16_t i = 0; i < num_remote_id; i++) {
@@ -707,7 +707,7 @@ TEST(CompositeArray, FullQueueOnlyDropsItsOwnPacketType) {
 TEST(CompositeArray, PackRawPacketsBufferLimitsCapEachTypeAndLeaveTheRestQueued) {
     PFBQueue<RawModeSPacket> mode_s_queue = PFBQueue<RawModeSPacket>(
         {.buf_len_num_elements = 20, .buffer = nullptr, .overwrite_when_full = false});
-    PFBQueue<RawSubGHzPacket> uat_adsb_queue = PFBQueue<RawSubGHzPacket>(
+    PFBQueue<RawSubGHzPacket> sub_ghz_queue = PFBQueue<RawSubGHzPacket>(
         {.buf_len_num_elements = 10, .buffer = nullptr, .overwrite_when_full = false});
     PFBQueue<RawUATUplinkPacket> uat_uplink_queue = PFBQueue<RawUATUplinkPacket>(
         {.buf_len_num_elements = 4, .buffer = nullptr, .overwrite_when_full = false});
@@ -719,7 +719,7 @@ TEST(CompositeArray, PackRawPacketsBufferLimitsCapEachTypeAndLeaveTheRestQueued)
     RawSubGHzPacket uat_adsb_packet;
     for (uint8_t i = 0; i < 5; i++) {
         uat_adsb_packet.buffer[0] = i;
-        uat_adsb_queue.Enqueue(uat_adsb_packet);
+        sub_ghz_queue.Enqueue(uat_adsb_packet);
     }
     RawUATUplinkPacket uat_uplink_packet;
     for (uint8_t i = 0; i < 3; i++) {
@@ -736,9 +736,9 @@ TEST(CompositeArray, PackRawPacketsBufferLimitsCapEachTypeAndLeaveTheRestQueued)
     uint32_t next_mode_s = 0;
     uint8_t next_uat_adsb = 0, next_uat_uplink = 0;
     uint16_t num_chunks = 0;
-    while (mode_s_queue.Length() > 0 || uat_adsb_queue.Length() > 0 || uat_uplink_queue.Length() > 0) {
+    while (mode_s_queue.Length() > 0 || sub_ghz_queue.Length() > 0 || uat_uplink_queue.Length() > 0) {
         CompositeArray::RawPackets packets = CompositeArray::PackRawPacketsBuffer(
-            buffer, sizeof(buffer), &mode_s_queue, &uat_adsb_queue, &uat_uplink_queue, nullptr, limits);
+            buffer, sizeof(buffer), &mode_s_queue, &sub_ghz_queue, &uat_uplink_queue, nullptr, limits);
         ASSERT_TRUE(packets.IsValid());
         EXPECT_LE(packets.header->num_mode_s_packets, 6);
         EXPECT_LE(packets.header->num_uat_adsb_packets, 2);

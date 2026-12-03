@@ -353,7 +353,7 @@ bool ADSBeeServer::Update() {
     // Run raw packet ingestion and reporting if queues are >50% full or every 200ms.
     bool at_least_one_queue_half_full =
         (raw_mode_s_packet_in_queue.Length() > raw_mode_s_packet_in_queue.MaxNumElements() / 2) ||
-        (raw_uat_adsb_packet_in_queue.Length() > raw_uat_adsb_packet_in_queue.MaxNumElements() / 2) ||
+        (raw_sub_ghz_packet_in_queue.Length() > raw_sub_ghz_packet_in_queue.MaxNumElements() / 2) ||
         (raw_uat_uplink_packet_in_queue.Length() > raw_uat_uplink_packet_in_queue.MaxNumElements() / 2);
 
     if (timestamp_ms - last_raw_packet_process_timestamp_ms_ > kRawPacketProcessingIntervalMs ||
@@ -371,7 +371,7 @@ bool ADSBeeServer::Update() {
         // packet reporting time interval.
         CompositeArray::RawPackets raw_packets = CompositeArray::PackRawPacketsBuffer(
             raw_packets_buf_, CompositeArray::RawPackets::kMaxLenBytes, &(adsbee_server.raw_mode_s_packet_in_queue),
-            &(adsbee_server.raw_uat_adsb_packet_in_queue), &(adsbee_server.raw_uat_uplink_packet_in_queue),
+            &(adsbee_server.raw_sub_ghz_packet_in_queue), &(adsbee_server.raw_uat_uplink_packet_in_queue),
             remote_id_manager.GetFeedQueue());  // Remote ID for feeds; nullptr packs none.
 
         if (!raw_packets.IsValid()) {

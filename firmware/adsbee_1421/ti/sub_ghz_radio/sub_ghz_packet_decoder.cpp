@@ -31,7 +31,7 @@ void SubGHzPacketDecoder::DecodeADSBPackets() {
     while (true) {
         RawSubGHzPacket packet;
         uintptr_t key = HwiP_disable();
-        bool got_packet = raw_uat_adsb_packet_queue.Dequeue(packet);
+        bool got_packet = raw_sub_ghz_packet_queue.Dequeue(packet);
         HwiP_restore(key);
         if (!got_packet) {
             break;

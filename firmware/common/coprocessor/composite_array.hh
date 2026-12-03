@@ -125,7 +125,7 @@ class CompositeArray {
      * @param[out] buf Buffer to fill with header and packed packets.
      * @param[out] buf_len_bytes Length of the buffer, in bytes.
      * @param[in] mode_s_queue Pointer to a PFBQueue of RawModeSPacket to dequeue packets from, or nullptr to skip.
-     * @param[in] uat_adsb_queue Pointer to a PFBQueue of RawSubGHzPacket to dequeue packets from, or nullptr to skip.
+     * @param[in] sub_ghz_queue Pointer to a PFBQueue of RawSubGHzPacket to dequeue packets from, or nullptr to skip.
      * @param[in] uat_uplink_queue Pointer to a PFBQueue of RawUATUplinkPacket to dequeue packets from, or nullptr to
      * skip.
      * @param[in] remote_id_queue Pointer to a PFBQueue of RawRemoteIDPacket to dequeue packets from, or nullptr to skip.
@@ -133,7 +133,7 @@ class CompositeArray {
      * @retval CompositeArray::RawPackets struct that describes the contents of the buffer.
      */
     static RawPackets PackRawPacketsBuffer(uint8_t* buf, uint16_t buf_len_bytes, PFBQueue<RawModeSPacket>* mode_s_queue,
-                                           PFBQueue<RawSubGHzPacket>* uat_adsb_queue,
+                                           PFBQueue<RawSubGHzPacket>* sub_ghz_queue,
                                            PFBQueue<RawUATUplinkPacket>* uat_uplink_queue,
                                            PFBQueue<RawRemoteIDPacket>* remote_id_queue = nullptr,
                                            const PackLimits& limits = PackLimits());
@@ -167,7 +167,7 @@ class CompositeArray {
      * @param[in] buf Buffer containing header and packed packets.
      * @param[in] buf_len_bytes Length of the buffer, in bytes.
      * @param[out] mode_s_queue Pointer to a PFBQueue of RawModeSPacket to enqueue packets into, or nullptr to skip.
-     * @param[out] uat_adsb_queue Pointer to a PFBQueue of RawSubGHzPacket to enqueue packets into, or nullptr to skip.
+     * @param[out] sub_ghz_queue Pointer to a PFBQueue of RawSubGHzPacket to enqueue packets into, or nullptr to skip.
      * @param[out] uat_uplink_queue Pointer to a PFBQueue of RawUATUplinkPacket to enqueue packets into, or nullptr to
      * skip.
      * @param[out] remote_id_queue Pointer to a PFBQueue of RawRemoteIDPacket to enqueue packets into, or nullptr to
@@ -179,7 +179,7 @@ class CompositeArray {
      */
     static bool UnpackRawPacketsBufferToQueues(uint8_t* buf, uint16_t buf_len_bytes,
                                                PFBQueue<RawModeSPacket>* mode_s_queue,
-                                               PFBQueue<RawSubGHzPacket>* uat_adsb_queue,
+                                               PFBQueue<RawSubGHzPacket>* sub_ghz_queue,
                                                PFBQueue<RawUATUplinkPacket>* uat_uplink_queue,
                                                PFBQueue<RawRemoteIDPacket>* remote_id_queue = nullptr);
 
@@ -187,14 +187,14 @@ class CompositeArray {
      * Calculates the length in bytes of a raw packet buffer that would be formed by emptying the contents of the
      * provided queues. This function does not modify the queues; it only calculates the size.
      * @param[in] mode_s_queue Pointer to a PFBQueue of RawModeSPacket to count packets from, or nullptr to skip.
-     * @param[in] uat_adsb_queue Pointer to a PFBQueue of RawSubGHzPacket to count packets from, or nullptr to skip.
+     * @param[in] sub_ghz_queue Pointer to a PFBQueue of RawSubGHzPacket to count packets from, or nullptr to skip.
      * @param[in] uat_uplink_queue Pointer to a PFBQueue of RawUATUplinkPacket to count packets from, or nullptr to
      * skip.
      * @param[in] remote_id_queue Pointer to a PFBQueue of RawRemoteIDPacket to count packets from, or nullptr to skip.
      * @retval The total length in bytes, including the header and all packets from the queues.
      */
     static uint16_t CalculateRawPacketsBufferLength(PFBQueue<RawModeSPacket>* mode_s_queue,
-                                                    PFBQueue<RawSubGHzPacket>* uat_adsb_queue,
+                                                    PFBQueue<RawSubGHzPacket>* sub_ghz_queue,
                                                     PFBQueue<RawUATUplinkPacket>* uat_uplink_queue,
                                                     PFBQueue<RawRemoteIDPacket>* remote_id_queue = nullptr);
 

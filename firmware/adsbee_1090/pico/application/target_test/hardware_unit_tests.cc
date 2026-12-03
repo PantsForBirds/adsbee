@@ -386,7 +386,7 @@ CPP_AT_CALLBACK(ATIngestUATCallback) {
                     CPP_AT_ERROR("Failed to construct UAT ADS-B packet from hex data (%d bytes parsed, expected %d).",
                                  packet.buffer_len_bytes, data_bytes);
                 }
-                if (!adsbee.raw_uat_adsb_packet_queue.Enqueue(packet)) {
+                if (!adsbee.raw_sub_ghz_packet_queue.Enqueue(packet)) {
                     CPP_AT_ERROR("Failed to enqueue UAT ADS-B packet: queue full.");
                 }
             } else {

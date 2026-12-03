@@ -146,7 +146,7 @@ class ADSBeeServer {
     PFBQueue<RawModeSPacket> raw_mode_s_packet_in_queue =
         PFBQueue<RawModeSPacket>({.buf_len_num_elements = kMaxNumModeSPackets,
                                   .buffer = raw_mode_s_packet_in_queue_buffer_});
-    PFBQueue<RawSubGHzPacket> raw_uat_adsb_packet_in_queue =
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_in_queue =
         PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kMaxNumUATADSBPackets,
                                     .buffer = raw_uat_adsb_packet_in_queue_buffer_});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_in_queue =

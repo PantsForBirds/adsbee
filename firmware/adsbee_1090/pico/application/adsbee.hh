@@ -502,7 +502,7 @@ class ADSBee {
                          int tl_min_mv = kTLOffsetMinMV, int tl_max_mv = kTLOffsetMaxMV);
 
     // Raw packet intake queues.
-    PFBQueue<RawSubGHzPacket> raw_uat_adsb_packet_queue = PFBQueue<RawSubGHzPacket>(
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue = PFBQueue<RawSubGHzPacket>(
         {.buf_len_num_elements = kRawSubGHzPacketQueueDepth, .buffer = raw_uat_adsb_packet_queue_buffer_});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_queue = PFBQueue<RawUATUplinkPacket>(
         {.buf_len_num_elements = kRawUATUplinkPacketQueueDepth, .buffer = raw_uat_uplink_packet_queue_buffer_});

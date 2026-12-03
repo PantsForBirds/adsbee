@@ -39,7 +39,7 @@ void SubGHzPacketDecoder::DecodeADSBPackets() {
     while (true) {
         RawSubGHzPacket packet;
         uintptr_t key = HwiP_disable();
-        bool got_packet = raw_uat_adsb_packet_queue.Dequeue(packet);
+        bool got_packet = raw_sub_ghz_packet_queue.Dequeue(packet);
         HwiP_restore(key);
         if (!got_packet) {
             break;
@@ -65,10 +65,10 @@ void SubGHzPacketDecoder::DecodeADSBPackets() {
                          decoded_packet.header.icao_address, packet_len_bytes, raw_packet_buffer, packet.sigs_dbm,
                          static_cast<unsigned long>(packet.mlat_48mhz_64bit_counts));
             key = HwiP_disable();
-            if (object_dictionary.raw_uat_adsb_packet_queue.IsFull()) {
+            if (object_dictionary.raw_sub_ghz_packet_queue.IsFull()) {
                 num_uat_adsb_packets_overwritten_++;
             }
-            bool enqueued = object_dictionary.raw_uat_adsb_packet_queue.Enqueue(decoded_packet.raw);
+            bool enqueued = object_dictionary.raw_sub_ghz_packet_queue.Enqueue(decoded_packet.raw);
             HwiP_restore(key);
             if (!enqueued) {
                 CONSOLE_ERROR("SubGHzPacketDecoder::Update", "Failed to enqueue decoded UAT ADS-B packet.");
@@ -97,7 +97,7 @@ void SubGHzPacketDecoder::DecodeADSLPacket(const RawSubGHzPacket& packet) {
                  adsl_packet.sigq_bits, adsl_packet.buffer_len_bytes, hex, adsl_packet.sigs_dbm, adsl_packet.channel,
                  (uint32_t)adsl_packet.mlat_48mhz_64bit_counts);
     uintptr_t key = HwiP_disable();
-    bool enqueued = object_dictionary.raw_uat_adsb_packet_queue.Enqueue(adsl_packet);
+    bool enqueued = object_dictionary.raw_sub_ghz_packet_queue.Enqueue(adsl_packet);
     HwiP_restore(key);
     if (!enqueued) {
         CONSOLE_ERROR("SubGHzPacketDecoder::Update", "Failed to enqueue decoded ADS-L packet.");
