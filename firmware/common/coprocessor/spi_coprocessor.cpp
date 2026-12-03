@@ -12,6 +12,7 @@
 #endif
 
 #ifdef ON_PICO
+#include "bsp.hh"
 #include "cpu_utils.hh"
 #include "hal.hh"
 #elif defined(ON_coprocessor)
@@ -311,6 +312,19 @@ bool SPICoprocessor::ExecuteSCCommandRequest(const ObjectDictionary::SCCommandRe
                                       request.len, sizeof(settings_manager.settings));
                         return false;
                     }
+#ifdef ON_PICO
+                    // The ESP32 asks for settings once, when it starts: its static board info goes first, so the
+                    // board is known before the settings arrive. Runtime settings pushes don't come through here.
+                    if (config_.send_board_info) {
+                        ObjectDictionary::BoardInfo board_info;
+                        strncpy(board_info.part_code, bsp.part_code, sizeof(board_info.part_code) - 1);
+                        if (!Write(ObjectDictionary::Address::kAddrBoardInfo, board_info, true)) {
+                            CONSOLE_ERROR("SPICoprocessor::ExecuteSCCommandRequest",
+                                          "Unable to write board info to coprocessor.");
+                            return false;  // The request stays queued and is retried on the next update.
+                        }
+                    }
+#endif
                     if (!Write(request.addr, settings_manager.settings, write_requires_ack)) {
                         CONSOLE_ERROR("SPICoprocessor::ExecuteSCCommandRequest",
                                       "Unable to write settings data to coprocessor.");

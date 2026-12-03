@@ -62,7 +62,7 @@ ESP32 esp32_ll = ESP32({});
 
 // Provide high-level coprocessor objects for interacting with coprocessor devices via low level class definitions.
 SPICoprocessor esp32 = SPICoprocessor(
-    {.interface = esp32_ll, .tag_str = "ESP32"});  // Use the low-level ESP32 interface to communicate with the ESP32.
+    {.interface = esp32_ll, .tag_str = "ESP32", .send_board_info = true});  // Use the low-level ESP32 interface to communicate with the ESP32.
 // Off switch for all Mode S bit error correction.
 static constexpr bool kEnable1090ErrorCorrection = true;
 ModeSPacketDecoder decoder = ModeSPacketDecoder({.enable_1090_error_correction = kEnable1090ErrorCorrection});

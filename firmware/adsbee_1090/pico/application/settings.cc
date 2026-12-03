@@ -223,26 +223,22 @@ void SettingsManager::ResetToDefaults() {
     settings = default_settings;
 
     // Override default settings with board-specific defaults.
-    // NOTE: This section is not currently used.
-    DeviceInfo device_info;
-    if (GetDeviceInfo(device_info)) {
-        switch (device_info.GetPartNumber()) {
-            case DeviceInfo::kPNADSBeeWinglet:
-                // The Winglet's own MAX-M10S GNSS module gives the receiver position.
-                settings.gnss_enabled = true;
-                settings.gnss_receiver_type = kGNSSReceiverUBXMIA;
-                settings.rx_position.source = RxPosition::kPositionSourceGNSS;
-                break;
-            case DeviceInfo::kPNADSBee1090:
-            case DeviceInfo::kPNGS3MPoE:  // Nothing special needed for GS3M PoE since it's all taken care of by core
-                                          // network settings.
-            case DeviceInfo::kPNADSBee1090U:
-            case DeviceInfo::kPNADSBeem1090:
-            case DeviceInfo::kPNADSBeem1090EvalBoard:
-            default:
-                // No changes needed, these use the default settings.
-                break;
-        }
+    switch (bsp.part_number) {
+        case DeviceInfo::kPNADSBeeWinglet:
+            // The Winglet's own MAX-M10S GNSS module gives the receiver position.
+            settings.gnss_enabled = true;
+            settings.gnss_receiver_type = kGNSSReceiverUBXMIA;
+            settings.rx_position.source = RxPosition::kPositionSourceGNSS;
+            break;
+        case DeviceInfo::kPNADSBee1090:
+        case DeviceInfo::kPNGS3MPoE:  // Nothing special needed for GS3M PoE since it's all taken care of by core
+                                      // network settings.
+        case DeviceInfo::kPNADSBee1090U:
+        case DeviceInfo::kPNADSBeem1090:
+        case DeviceInfo::kPNADSBeem1090EvalBoard:
+        default:
+            // No changes needed, these use the default settings.
+            break;
     }
 }
 
