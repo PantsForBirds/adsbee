@@ -27,7 +27,7 @@ extern rfc_CMD_PROP_RX_ADV_t RF_cmdPropRxAdv;
 extern rfc_CMD_PROP_RADIO_DIV_SETUP_t RF_cmdPropRadioDivSetupADSL;
 
 // RF Core API Overrides
-extern uint32_t pOverrides[];
+extern uint32_t pOverridesUAT[];
 extern uint32_t pOverridesADSL[];
 
 #endif  // _SMARTRF_SETTINGS_H_

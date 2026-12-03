@@ -37,7 +37,7 @@ RF_Mode RF_prop = {
     .rfMode = RF_MODE_AUTO, .cpePatchFxn = &rf_patch_cpe_multi_protocol, .mcePatchFxn = 0, .rfePatchFxn = 0};
 
 // Overrides for CMD_PROP_RADIO_DIV_SETUP
-uint32_t pOverrides[] = {
+uint32_t pOverridesUAT[] = {
     // override_txsub1_placeholder.xml
     // TX sub-1GHz power override. Use the 12 dBm non-boost PA entry (0x008E19) rather than the
     // 14 dBm entry (0x00013F), which requires CCFG_FORCE_VDDR_HH=1 (disabled on this board) and so
@@ -106,7 +106,7 @@ rfc_CMD_PROP_RADIO_DIV_SETUP_t RF_cmdPropRadioDivSetup = {.commandNo = 0x3807,
                                                           .config.bNoFsPowerUp = 0x0,
                                                           .config.bSynthNarrowBand = 0x0,
                                                           .txPower = 0x003F,
-                                                          .pRegOverride = pOverrides,
+                                                          .pRegOverride = pOverridesUAT,
                                                           .centerFreq = 0x03D2,
                                                           .intFreq = 0x0D99,
                                                           .loDivider = 0x05};
@@ -226,7 +226,7 @@ rfc_CMD_PROP_RX_ADV_t RF_cmdPropRxAdv = {
 // "2gfsk100kbps50dev915wsun2b" CC1314 preset (SmartRF test case 136) at 868 MHz, with no whitening and a 32-bit sync
 // word.
 uint32_t pOverridesADSL[] = {
-    // override_txsub1_placeholder.json. The radio never transmits in this mode; same PA entry as pOverrides.
+    // override_txsub1_placeholder.json. The radio never transmits in this mode; same PA entry as pOverridesUAT.
     TXSUB1_POWER_OVERRIDE(0x008E19),
     // override_prop_common.json
     // Tx: Set DCDC settings IPEAK=7, dither = off
