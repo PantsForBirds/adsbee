@@ -147,7 +147,6 @@ bool SubGHzRadio::Init() {
     RF_Params_init(&rf_params);
 
     mode_ = requested_mode_;
-    bool adsl = SettingsManager::SubGHzModeIsADSL(mode_);
 
     // Overriding settings from smartrf/smartrf_settings.c.
     /* RF_cmdPropRxAdv  - Advanced Rx command settings. */
@@ -167,15 +166,6 @@ bool SubGHzRadio::Init() {
     };
     // The command ends after every packet (bRepeatOk = bRepeatNok = 0). In repeat mode the RF core appends the next
     // packet to the partial data entry of the previous one.
-    // Sync on the most significant 32 bits of the 36 bit sync word. Save the last 4 bits of sync for discrimination
-    // between uplink and ADSB packets in the payload. RF_cmdPropRx.syncWord = RawSubGHzPacket::kUATSyncWordMS32;
-    RF_cmdPropRxAdv.syncWord0 = RawSubGHzPacket::kUATSyncWordMS32;
-    RF_cmdPropRxAdv.syncWord1 = RawUATUplinkPacket::kSyncWordMS32;
-    if (adsl) {
-        // ADS-L syncs on the Manchester coded sync word. The radio stores raw chips; software decodes them.
-        RF_cmdPropRxAdv.syncWord0 = RawADSLPacket::kSyncWordChips;
-        RF_cmdPropRxAdv.syncWord1 = 0;  // No alternative sync word.
-    }
 
     // Must be 0 (unlimited) so that CMD_PROP_SET_LEN (called in RF_EventNDataWritten) can shorten reception for
     // ADSB packets instead of always receiving the full 552-byte uplink length. If the RF callback is preempted
@@ -184,19 +174,13 @@ bool SubGHzRadio::Init() {
     // than SPI priority; 1 point higher works well, higher values cause instability.
     RF_cmdPropRxAdv.maxPktLen = 0;
 
-    // The last 4 bits of the Sync word are interpreted as the header, so the rest of the packet stays byte-aligned.
-    RF_cmdPropRxAdv.hdrConf = {.numHdrBits = 4, .lenPos = 0, .numLenBits = 0};
-    if (adsl) {
-        // ADS-L: the first chip byte is stored as the header byte, so the data entry layout matches UAT.
-        RF_cmdPropRxAdv.hdrConf = {.numHdrBits = 8, .lenPos = 0, .numLenBits = 0};
-    }
-
     // No address field.
     RF_cmdPropRxAdv.addrConf = {0};
 
-    /* RF_cmdPropRadioDivSetup - Radio setup command settings. */
-    RF_cmdPropRadioDivSetup.formatConf.nSwBits =
-        32;  // Use a 32-bit sync word to allow the last 4 bits of the sync to be used for format discrimination.
+    // Radio setup commands: both use a 32-bit sync word (UAT: the last 4 bits of its 36-bit sync word discriminate the
+    // format; ADS-L: the Manchester coded sync word).
+    RF_cmdPropRadioDivSetup.formatConf.nSwBits = 32;
+    RF_cmdPropRadioDivSetupADSL.formatConf.nSwBits = 32;
 
     // Set up the data queue.
     for (uint16_t i = 0; i < kNumPartialDataEntries; i++) {
@@ -225,22 +209,41 @@ bool SubGHzRadio::Init() {
 
     current_read_entry = (rfc_dataEntryPartial_t*)(rx_data_queue.pCurrEntry);
 
-    RF_cmdPropRadioDivSetupADSL.formatConf.nSwBits = 32;
-    if (adsl) {
-        RF_cmdFs.frequency = kADSLFreqMHz;
-        RF_cmdFs.fractFreq = mode_ == SettingsManager::kSubGHzRadioModeADSLRx868_4MHz ? kADSLFractFreq868_4MHz
-                                                                                     : kADSLFractFreq868_2MHz;
-        adsl_channel = mode_ == SettingsManager::kSubGHzRadioModeADSLRx868_4MHz ? RawADSLPacket::kChannel868_4MHz
-                                                                               : RawADSLPacket::kChannel868_2MHz;
-    } else {
-        RF_cmdFs.frequency = kUATFreqMHz;
-        RF_cmdFs.fractFreq = 0;
+    // Protocol configuration: each receive mode sets its own sync words, header, radio setup command and frequency.
+    RF_RadioSetup* radio_setup;
+    switch (mode_) {
+        case SettingsManager::kSubGHzRadioModeADSLRx868_2MHz:
+        case SettingsManager::kSubGHzRadioModeADSLRx868_4MHz: {
+            // ADS-L (M-band, 868.2 or 868.4 MHz). Syncs on the Manchester coded sync word; the radio stores raw chips
+            // and software decodes them.
+            const bool channel_868_4 = mode_ == SettingsManager::kSubGHzRadioModeADSLRx868_4MHz;
+            RF_cmdPropRxAdv.syncWord0 = RawADSLPacket::kSyncWordChips;
+            RF_cmdPropRxAdv.syncWord1 = 0;  // No alternative sync word.
+            // The first chip byte is stored as the header byte, so the data entry layout matches UAT.
+            RF_cmdPropRxAdv.hdrConf = {.numHdrBits = 8, .lenPos = 0, .numLenBits = 0};
+            RF_cmdFs.frequency = kADSLFreqMHz;
+            RF_cmdFs.fractFreq = channel_868_4 ? kADSLFractFreq868_4MHz : kADSLFractFreq868_2MHz;
+            adsl_channel = channel_868_4 ? RawADSLPacket::kChannel868_4MHz : RawADSLPacket::kChannel868_2MHz;
+            radio_setup = (RF_RadioSetup*)&RF_cmdPropRadioDivSetupADSL;
+            break;
+        }
+        case SettingsManager::kSubGHzRadioModeUATRx:
+        default:
+            // UAT (978 MHz), also the default mode.
+            // Sync on the most significant 32 bits of the 36 bit sync word. Save the last 4 bits of sync for
+            // discrimination between uplink and ADSB packets in the payload; syncWord1 receives ground uplinks.
+            RF_cmdPropRxAdv.syncWord0 = RawSubGHzPacket::kUATSyncWordMS32;
+            RF_cmdPropRxAdv.syncWord1 = RawUATUplinkPacket::kSyncWordMS32;
+            // The last 4 bits of the sync word are the header byte, so the rest of the packet stays byte-aligned.
+            RF_cmdPropRxAdv.hdrConf = {.numHdrBits = 4, .lenPos = 0, .numLenBits = 0};
+            RF_cmdFs.frequency = kUATFreqMHz;
+            RF_cmdFs.fractFreq = 0;
+            radio_setup = (RF_RadioSetup*)&RF_cmdPropRadioDivSetup;
+            break;
     }
-    adsl_rx = adsl;
+    adsl_rx = SettingsManager::SubGHzModeIsADSL(mode_);
 
-    rf_handle_ = RF_open(&rf_object_, &RF_prop,
-                         adsl ? (RF_RadioSetup*)&RF_cmdPropRadioDivSetupADSL : (RF_RadioSetup*)&RF_cmdPropRadioDivSetup,
-                         &rf_params);
+    rf_handle_ = RF_open(&rf_object_, &RF_prop, radio_setup, &rf_params);
     if (!rf_handle_) {
         CONSOLE_ERROR("SubGHzRadio::Init", "Failed to open RF device.");
         return false;  // Failed to open RF handle.
