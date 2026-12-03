@@ -15,7 +15,7 @@ class GNSSNavigation {
             gga_valid_ = rmc_valid_ = false;
         } else if (sentence == NMEAParser::kSentenceGGA) {
             last_gga_us_ = now_us;
-            gga_valid_ = parser_.fix().valid;
+            gga_valid_ = parser_.fix().valid && parser_.fix().altitude_valid;
         } else if (sentence == NMEAParser::kSentenceRMC) {
             last_rmc_us_ = now_us;
             rmc_valid_ = parser_.fix().valid;

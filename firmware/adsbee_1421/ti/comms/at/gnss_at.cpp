@@ -63,6 +63,7 @@ CPP_AT_CALLBACK(CommsManager::ATGNSSCallback) {
                 if (args[3] != "0" && args[3] != "1") CPP_AT_ERROR("GNSS diagnostics must be 0 or 1.");
                 diagnostics = args[3] == "1";
             }
+            auto antenna = settings.gnss_antenna;
             if (CPP_AT_HAS_ARG(4)) {
                 uint8_t mode = 0;
                 while (mode < SettingsManager::kNumGNSSAntennaModes &&
@@ -70,13 +71,9 @@ CPP_AT_CALLBACK(CommsManager::ATGNSSCallback) {
                     mode++;
                 if (mode == SettingsManager::kNumGNSSAntennaModes)
                     CPP_AT_ERROR("GNSS antenna must be UNKNOWN, PASSIVE, ACTIVE, or ACTIVE_SUPERVISED.");
-                settings.gnss_antenna = static_cast<SettingsManager::GNSSAntennaMode>(mode);
+                antenna = static_cast<SettingsManager::GNSSAntennaMode>(mode);
             }
-            settings.gnss_diagnostics = diagnostics;
-            settings.gnss_enabled = enabled && type != SettingsManager::kGNSSReceiverNone;
-            settings.gnss_receiver_type = type;
-            settings.gnss_notify = notify;
-            if (!gnss_receiver.Configure(settings.gnss_enabled, type)) {
+            if (!settings.SetGNSS(gnss_receiver, enabled, type, notify, diagnostics, antenna)) {
                 CPP_AT_ERROR("GNSS receiver did not initialize successfully.");
             }
             CPP_AT_SUCCESS();

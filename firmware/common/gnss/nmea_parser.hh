@@ -42,6 +42,7 @@ class NMEAParser {
     // (position / speed / course / validity) and GST (error estimates).
     struct GNSSFix {
         bool valid = false;             // True if the last position-bearing sentence reported a fix.
+        bool altitude_valid = false;
         uint32_t latitude_awb = 0;      // WGS84 AWB (see geo_utils.hh), north positive.
         uint32_t longitude_awb = 0;     // WGS84 AWB, east positive.
         int32_t altitude_ft = 0;        // MSL altitude, feet (converted from meters).

@@ -33,6 +33,25 @@ TEST(GNSSNavigation, ReportsFreshPositionAndPPSTimeIndependently) {
     EXPECT_FALSE(nav.GetUTCUnixMs(4250000, utc));
 }
 
+TEST(GNSSNavigation, RequiresCurrentGgaAltitudeAndAcceptsSeaLevel) {
+    GNSSNavigation nav;
+    Feed(nav, kGga, 1100000, 1000000);
+    Feed(nav, kRmc, 1200000, 1000000);
+    ASSERT_NE(nullptr, nav.GetFix(1200000));
+    ASSERT_GT(nav.fix().altitude_ft, 0);
+    Feed(nav, "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,,M,,,,\r\n", 1300000, 1000000);
+    Feed(nav, kRmc, 1400000, 1000000);
+    EXPECT_EQ(nullptr, nav.GetFix(1400000));
+    EXPECT_EQ(0, nav.fix().altitude_ft);
+    uint64_t utc;
+    EXPECT_TRUE(nav.GetUTCUnixMs(1400000, utc));
+    Feed(nav, "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,12x,M,,,,\r\n", 1500000, 1000000);
+    EXPECT_EQ(nullptr, nav.GetFix(1500000));
+    Feed(nav, "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,0,M,,,,\r\n", 1600000, 1000000);
+    ASSERT_NE(nullptr, nav.GetFix(1600000));
+    EXPECT_EQ(0, nav.fix().altitude_ft);
+}
+
 TEST(GNSSNavigation, RejectsLateOrStraddlingPulseLabels) {
     GNSSNavigation nav;
     uint64_t utc = 0;

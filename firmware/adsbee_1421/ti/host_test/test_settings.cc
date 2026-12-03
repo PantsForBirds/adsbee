@@ -2,9 +2,34 @@
 #include <cstring>
 
 #include "gtest/gtest.h"
+#include "m10_profile.hh"
 #include "settings.hh"
 
 using SM = SettingsManager;
+
+TEST(Settings, GNSSChangesRequireSuccessfulReceiverConfiguration) {
+    struct Receiver {
+        bool ready = false;
+        bool Configure(bool enabled, SM::GNSSReceiverType type, const M10Options& options) {
+            EXPECT_TRUE(enabled);
+            EXPECT_EQ(SM::kGNSSReceiverUBXMIA, type);
+            EXPECT_EQ(SM::kGNSSAntennaActive, options.antenna);
+            EXPECT_TRUE(options.diagnostics);
+            return ready;
+        }
+    } receiver;
+    SM::Settings settings;
+    settings.Stamp();
+    EXPECT_FALSE(settings.SetGNSS(receiver, true, SM::kGNSSReceiverUBXMIA, true, true, SM::kGNSSAntennaActive));
+    EXPECT_TRUE(settings.IsValid());
+    receiver.ready = true;
+    EXPECT_TRUE(settings.SetGNSS(receiver, true, SM::kGNSSReceiverUBXMIA, true, true, SM::kGNSSAntennaActive));
+    EXPECT_TRUE(settings.gnss_enabled);
+    EXPECT_EQ(SM::kGNSSReceiverUBXMIA, settings.gnss_receiver_type);
+    EXPECT_TRUE(settings.gnss_notify);
+    EXPECT_TRUE(settings.gnss_diagnostics);
+    EXPECT_EQ(SM::kGNSSAntennaActive, settings.gnss_antenna);
+}
 
 // Same lookup as CommsManager::ATR1090PreambleCallback; -1 if the name is rejected.
 static int ModeForName(const char* name) {

@@ -11,7 +11,7 @@ class GNSSReceiver : private M10Port {
    public:
     explicit GNSSReceiver(bool (*service_during_poll)())
         : service_during_poll_(service_during_poll), m10_(*this, kM10ActiveProfile, kMaxTxFrameSize - 8) {}
-    bool Configure(bool enabled, SettingsManager::GNSSReceiverType type);
+    bool Configure(bool enabled, SettingsManager::GNSSReceiverType type, const M10Options& options);
     bool SetBaudrate(uint32_t baud);
     void Update();
     // Returns false while the last configuration frame is still on the wire.
@@ -34,7 +34,7 @@ class GNSSReceiver : private M10Port {
     bool Transmitting() const override;
     uint32_t baudrate() const override { return baud_; }
     bool Service() override;
-    bool ApplySettings(bool enabled, SettingsManager::GNSSReceiverType type);
+    bool ApplySettings(bool enabled, SettingsManager::GNSSReceiverType type, const M10Options& options);
     bool Read();
     bool SendUbx(uint8_t cls, uint8_t id, const uint8_t* payload, uint16_t length) override;
     void NotifyFix();

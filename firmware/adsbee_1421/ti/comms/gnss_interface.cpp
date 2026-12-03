@@ -117,7 +117,8 @@ bool GNSSReceiver::Stop() {
     return true;
 }
 
-bool GNSSReceiver::Configure(bool enabled, SettingsManager::GNSSReceiverType type) {
+bool GNSSReceiver::Configure(bool enabled, SettingsManager::GNSSReceiverType type, const M10Options& options) {
+    if (!ApplySettings(enabled, type, options)) return false;
     const uintptr_t key = HwiP_disable();
     pulse_count = 0;
     last_pps_us = 0;
@@ -127,28 +128,27 @@ bool GNSSReceiver::Configure(bool enabled, SettingsManager::GNSSReceiverType typ
     if (uart_) UART2_flushRx(uart_);
     notified_fix_ = false;
     next_notification_us_ = 0;
-    return ApplySettings(enabled, type);
+    return true;
 }
 
-bool GNSSReceiver::ApplySettings(bool enabled, SettingsManager::GNSSReceiverType type) {
+bool GNSSReceiver::ApplySettings(bool enabled, SettingsManager::GNSSReceiverType type, const M10Options& options) {
     const auto requested = enabled ? type : SettingsManager::kGNSSReceiverNone;
     if (requested != type_) {
-        gnss = nullptr;
-        if (uart_ && !Stop()) return true;  // Update retries after the last stop bit.
+        if (uart_ && !Stop()) return false;
         if (requested != SettingsManager::kGNSSReceiverNone && !Open(settings_manager.settings.gnss_baud_rate)) return false;
         type_ = requested;
     }
     if (uart_) gnss = this;
     const auto& settings = settings_manager.settings;
-    if (M10()) m10_.Configure({settings.gnss_antenna, settings.gnss_diagnostics}, settings.gnss_baud_rate);
+    if (M10()) m10_.Configure(options, settings.gnss_baud_rate);
     if (type_ == SettingsManager::kGNSSReceiverGeneric && !SwitchBaudrate(settings.gnss_baud_rate)) return false;
     return true;
 }
 
 void GNSSReceiver::Update() {
     const auto& settings = settings_manager.settings;
-    if (!ApplySettings(settings.gnss_enabled, settings.gnss_receiver_type) || !uart_ ||
-        !settings.gnss_enabled || type_ != settings.gnss_receiver_type) return;
+    if (!ApplySettings(settings.gnss_enabled, settings.gnss_receiver_type,
+                       {settings.gnss_antenna, settings.gnss_diagnostics}) || !uart_) return;
     if (!Read()) return;
     if (M10()) m10_.Update(get_time_since_boot_us());
     if (settings.gnss_notify) NotifyFix();

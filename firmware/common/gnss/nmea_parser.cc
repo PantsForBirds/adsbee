@@ -263,6 +263,8 @@ NMEAParser::SentenceType NMEAParser::ParseLine() {
 //   7: num satellites  8: HDOP  9: altitude (MSL)  10: altitude units (M)  11: geoid separation
 //   12: geoid separation units (M)  ...
 NMEAParser::SentenceType NMEAParser::ParseGGA(const char* const* fields, uint8_t num_fields) {
+    fix_.altitude_valid = false;
+    fix_.altitude_ft = 0;
     if (num_fields < 11) {
         fix_.valid = false;
         return kSentenceMalformed;
@@ -275,9 +277,13 @@ NMEAParser::SentenceType NMEAParser::ParseGGA(const char* const* fields, uint8_t
     ParseUTCTime(fields[1], time, fix_);
     fix_.hdop = fields[8][0] != '\0' ? strtof(fields[8], nullptr) : -1.0f;
 
-    if (fields[9][0] != '\0') {
-        float altitude_m = strtof(fields[9], nullptr);
-        fix_.altitude_ft = static_cast<int32_t>(altitude_m * kMetersToFeet);
+    if (strcmp(fields[10], "M") == 0) {
+        char* end;
+        const float feet = strtof(fields[9], &end) * kMetersToFeet;
+        if (end != fields[9] && *end == '\0' && feet >= INT32_MIN && feet < -static_cast<float>(INT32_MIN)) {
+            fix_.altitude_ft = static_cast<int32_t>(feet);
+            fix_.altitude_valid = true;
+        }
     }
     // An empty field means the receiver does not know the geoid; older receivers end the sentence before it.
     fix_.geoid_separation_valid = num_fields > 11 && ParseHundredths(fields[11], fix_.geoid_separation_cm);

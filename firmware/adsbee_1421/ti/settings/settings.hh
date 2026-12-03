@@ -236,6 +236,19 @@ class SettingsManager : public GNSSSettingsOptions {
          */
         Settings() {}
 
+        template <typename Receiver>
+        bool SetGNSS(Receiver& receiver, bool enabled, GNSSReceiverType type, bool notify, bool diagnostics,
+                     GNSSAntennaMode antenna) {
+            enabled = enabled && type != kGNSSReceiverNone;
+            if (!receiver.Configure(enabled, type, {antenna, diagnostics})) return false;
+            gnss_enabled = enabled;
+            gnss_receiver_type = type;
+            gnss_notify = notify;
+            gnss_diagnostics = diagnostics;
+            gnss_antenna = antenna;
+            return true;
+        }
+
         /**
          * The distance filter as Aircraft::IsBeyondDistance() takes it.
          * @retval Filter distance in meters, or 0 when the filter is off.
