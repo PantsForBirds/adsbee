@@ -161,6 +161,21 @@ class KeyLatency {
         if (why < 0) live_.push_passes++;
         else if (why < kNoPushReasons) live_.no_push[why]++;
     }
+    // t-0589: where key presses came from. press: a debounced press edge (bit k), injected: those the KEY / KEYS
+    // injector was holding; glitch: contacts rejected by the debouncer; read_fail: a key read that failed (no key).
+    void OnKeySource(uint8_t press, uint8_t injected, uint8_t glitch, bool read_fail) {
+        for (int k = 0; k < 4; k++) {
+            const uint8_t m = (uint8_t)(1u << k);
+            if (press & m) ((injected & m) ? src_.injected : src_.real)++;
+            if (glitch & m) src_.glitches++;
+        }
+        if (read_fail) src_.read_fails++;
+    }
+    void OnInjectorStoppedByKey() { src_.stopped_by_key++; }
+    struct SourceStat {
+        uint32_t real = 0, injected = 0, glitches = 0, read_fails = 0, stopped_by_key = 0;
+    };
+    const SourceStat& source() const { return src_; }
     void SetFifoSamples(uint32_t hz) { live_.fifo_samples = hz; }  // the AHRS FIFO sample rate, Hz (printed as is)
     struct LiveStat {
         uint32_t n = 0, steady = 0, periods = 0, period_sum = 0, period_min = 0, period_max = 0, age_sum = 0, age_max = 0,
@@ -198,6 +213,12 @@ class KeyLatency {
         snprintf(b, sizeof b, "KEYLAT: n=%lu (press-edge %lu, release %lu, long %lu), aborted %lu, coalesced %lu",
                  (unsigned long)n_, (unsigned long)n_fire_[0], (unsigned long)n_fire_[1], (unsigned long)n_fire_[2],
                  (unsigned long)n_aborted_, (unsigned long)coalesced_);
+        print(b);
+        snprintf(b, sizeof b,
+                 "KEYLAT: key presses real %lu injected %lu; glitches rejected %lu; key reads failed %lu; injector "
+                 "stopped by a real key %lu",
+                 (unsigned long)src_.real, (unsigned long)src_.injected, (unsigned long)src_.glitches,
+                 (unsigned long)src_.read_fails, (unsigned long)src_.stopped_by_key);
         print(b);
         if (n_ == 0) return;
         snprintf(b, sizeof b, "KEYLAT: contact->push ms (last %d): p50=%lu p90=%lu p99=%lu max=%lu; contact->done max=%lu",
@@ -392,6 +413,7 @@ class KeyLatency {
     int n_trans_ = 0;
     DrawStat draw_[kScreens];
     LiveStat live_;
+    SourceStat src_;
     const char* (*screen_name_)(int) = nullptr;
 };
 

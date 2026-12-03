@@ -47,6 +47,7 @@ class ButtonDebouncer {
     uint8_t Update(uint8_t raw_bits, uint32_t now_ms) {
         long_press_events_ = 0;
         short_events_ = 0;
+        glitch_events_ = 0;
         const uint8_t prev = stable_;
         for (int k = 0; k < kNumKeys; k++) {
             const uint8_t m = (uint8_t)(1u << k);
@@ -69,6 +70,7 @@ class ButtonDebouncer {
                     }
                 }
             } else {
+                if ((pending_ & m) && !deb_down) glitch_events_ |= m;  // a contact shorter than kDebounceMs (t-0589)
                 pending_ &= (uint8_t)~m;  // bounced back: discard the candidate change
             }
             if ((stable_ & m) == 0 && !(long_fired_ & m) && now_ms - down_ms_[k] >= kLongPressMs) {
@@ -97,6 +99,8 @@ class ButtonDebouncer {
     uint8_t long_press_events() const { return long_press_events_; }
     // Keys released on the last Update() before their long press fired: a short press (bit k = key k).
     uint8_t short_events() const { return short_events_; }
+    // Keys whose contact ended before kDebounceMs on the last Update() (rejected glitches, t-0589).
+    uint8_t glitch_events() const { return glitch_events_; }
 
    private:
     uint8_t stable_ = 0xFF;  // all released (active-low)
@@ -106,6 +110,7 @@ class ButtonDebouncer {
     uint8_t long_press_events_ = 0;
     uint8_t short_events_ = 0;
     uint8_t press_events_ = 0;
+    uint8_t glitch_events_ = 0;
     uint8_t raw_down_ = 0;
     uint32_t contact_ms_[kNumKeys] = {};
     uint32_t change_ms_[kNumKeys] = {};

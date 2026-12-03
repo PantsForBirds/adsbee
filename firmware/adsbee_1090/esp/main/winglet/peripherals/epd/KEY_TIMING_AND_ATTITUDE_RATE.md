@@ -309,3 +309,25 @@ Not changed (the rules are the owner's decision). What can fire, and how to tell
   single fast tilt.
 * For an EFB both are right to report (an unaided turn levels the horizon wrongly; recovery means the accelerometer
   is not trusted). For the backup page in the hand, options: GATE NEW by default; or a shorter hold than 10 s.
+
+## t-0589: phantom key presses = the KEYS injector outliving the bench session
+
+Board 2 reported "phantom button presses" in the owner's hand on key-latency5. Read without reboot (ESP32 still boot
+602, up 1809 s, never power-cycled: it ran on battery after the USB cable was pulled): KEYLAT n=228 since a
+KEYLAT,RESET at the start of a KEYS,200 soak (t-0588, ~uptime 1460 s), `injector 200 presses done, 0 left`. The
+board left the bench at ~uptime 1640 s with ~100 random UP/DOWN presses (0.4-3 s apart) still to go; they kept
+coming in the owner's hand (UP/DOWN in menu and diag after his own BACK / OK). The injector is RAM only but does not
+end with the console session.
+
+The real key path was checked and is not a source: a failed expander read leaves `button_bits` at 0xFF (no key;
+WingletI2c copies rx only on success), `I2C off until restart` = every read fails = no key; the debouncer accepts a
+level only after it has held >= 25 ms over several samples (press-edge acts on that debounced edge, never on one raw
+sample); nothing in key-latency4..5 touched key sampling, debounce, press-edge or PREEMPT.
+
+Fix (gui/key_injector.hh, moved out of WingletApp so the host test runs it): any real key contact disarms the
+injector and releases a held synthetic key at once; KEYS,STOP and EPD,DEFAULTS disarm it too. New KEYLAT line:
+`key presses real N injected N; glitches rejected N; key reads failed N; injector stopped by a real key N`
+(ButtonDebouncer::glitch_events(): contacts shorter than the debounce time). Host test tools/test_key_injector.cpp
+(app order read -> inject -> debounce -> counters, 4 ms passes; KEYS,200 with the owner pressing BACK at 20 s: no
+injected press after it; glitches, bouncy presses, failed reads, I2C-off); the old behaviour fails 7 checks; 9
+mutations caught. Lesson for bench agents: KEYS,STOP before a board leaves the bench.

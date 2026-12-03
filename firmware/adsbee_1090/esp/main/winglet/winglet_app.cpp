@@ -187,35 +187,30 @@ void WingletApp::Update() {
 
     // Front-panel buttons (Expander B, active-low), read once per loop for the self-test and the screen navigation.
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWButtons);
-    uint8_t button_bits = 0xFF;  // default: none pressed (active-low)
-    d.gpio_b.ReadInputs(&button_bits);
+    uint8_t button_bits = 0xFF;  // default: none pressed (active-low); also what a failed read leaves
+    key_read_ok_ = d.gpio_b.ReadInputs(&button_bits);
     {
         // Synthetic key presses (t-0560, AT+WINGLET_TEST=KEY / KEYS): held down in the raw bits, so they take the same
         // debounce / event path as a finger. KEYS presses only UP / DOWN and stops on a settings or GNSS-options screen.
+        // t-0589: a real key contact disarms the injector (it outlives a pulled USB cable).
         const uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
-        KeyInjector& in = inject_;
-        if (in.mask && static_cast<int32_t>(ms - in.until_ms) >= 0) in.mask = 0;
-        if (!in.mask && in.left && static_cast<int32_t>(ms - in.next_ms) >= 0) {
-            using winglet_ui::ScreenId;
-            const int scr = d.screens.current_screen();
-            if (scr == (int)ScreenId::kSettings || scr == (int)ScreenId::kOptions || scr == (int)ScreenId::kGopts ||
-                scr == (int)ScreenId::kGclear || scr == (int)ScreenId::kGresult) {
-                CONSOLE_PRINTF("KEYS: stopped after %lu presses: on a settings / GNSS options screen\r\n",
-                               (unsigned long)in.done);
-                in.left = 0;
-            } else {
-                in.seed = in.seed * 1664525u + 1013904223u;
-                const uint32_t r = in.seed >> 8;
-                in.mask = (r & 1) ? 0x08 : 0x02;  // UP : DOWN
-                in.until_ms = ms + 60 + (r >> 1) % 141;  // hold 60..200 ms
-                const uint32_t span = in.gap_max_ms > in.gap_min_ms ? in.gap_max_ms - in.gap_min_ms : 0;
-                in.next_ms = in.until_ms + in.gap_min_ms + (span ? (r >> 9) % (span + 1) : 0);
-                in.left--;
-                in.done++;
-                if (!in.left) CONSOLE_PRINTF("KEYS: %lu presses done\r\n", (unsigned long)in.done);
-            }
+        using winglet_ui::ScreenId;
+        const int scr = d.screens.current_screen();
+        const bool forbidden = scr == (int)ScreenId::kSettings || scr == (int)ScreenId::kOptions ||
+                               scr == (int)ScreenId::kGopts || scr == (int)ScreenId::kGclear ||
+                               scr == (int)ScreenId::kGresult;
+        winglet_ui::KeyInjector::Stop stop;
+        button_bits = inject_.Apply(button_bits, key_read_ok_, ms, forbidden, &stop);
+        inject_held_ = inject_.mask;
+        if (stop == winglet_ui::KeyInjector::Stop::kForbiddenScreen)
+            CONSOLE_PRINTF("KEYS: stopped after %lu presses: on a settings / GNSS options screen\r\n",
+                           (unsigned long)inject_.done);
+        else if (stop == winglet_ui::KeyInjector::Stop::kDone)
+            CONSOLE_PRINTF("KEYS: %lu presses done\r\n", (unsigned long)inject_.done);
+        else if (stop == winglet_ui::KeyInjector::Stop::kRealKey) {
+            keylat_.OnInjectorStoppedByKey();
+            CONSOLE_PRINTF("KEYS: stopped after %lu presses: a real key was pressed\r\n", (unsigned long)inject_.done);
         }
-        button_bits &= (uint8_t)~in.mask;
     }
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWSelfTest);
 
@@ -254,6 +249,7 @@ void WingletApp::Update() {
         // that leads to a frame opens a latency record (contact = the first raw sample of the press).
         const uint32_t key_ms = (uint32_t)(esp_timer_get_time() / 1000);
         d.nav_keys.Update(button_bits, key_ms);
+        keylat_.OnKeySource(d.nav_keys.press_events(), inject_held_, d.nav_keys.glitch_events(), !key_read_ok_);
         winglet_ui::Shell::KeyFires fires;
         // t-0572 (EPD,PREEMPT): a key with a long meaning also acts on its press edge; a completed hold replaces it.
         const int from_screen = d.screens.current_screen();
@@ -528,6 +524,10 @@ bool WingletApp::HandleKeyTest(const char* command) {
     if (n == 0) return false;
     const auto arg = [&](int i, uint32_t def) { return (i < n && tok[i][0]) ? (uint32_t)strtoul(tok[i], nullptr, 0) : def; };
     Devices& d = *d_;
+    if (strcasecmp(tok[0], "EPD") == 0 && n > 1 && strcasecmp(tok[1], "DEFAULTS") == 0 && inject_.armed()) {
+        inject_.Disarm();  // t-0589: back to defaults = no synthetic keys either
+        CONSOLE_PRINTF("KEYS: injector stopped (EPD,DEFAULTS)\r\n");
+    }
     if (strcasecmp(tok[0], "KEYLAT") == 0) {
         // Paced: the RP2040 keeps only ObjectDictionary::kLogMessageQueueDepth (10) queued ESP32 messages and drops the
         // oldest, so a burst of 20 lines loses its start. 50 ms per line blocks the loop ~1 s (diagnostic only).
@@ -586,7 +586,7 @@ bool WingletApp::HandleKeyTest(const char* command) {
                                scr == (int)ScreenId::kGopts || scr == (int)ScreenId::kGclear ||
                                scr == (int)ScreenId::kGresult;
         if (strcasecmp(tok[0], "KEYS") == 0 && n > 1 && strcasecmp(tok[1], "STOP") == 0) {
-            inject_.left = 0;
+            inject_.Disarm();
             CONSOLE_PRINTF("KEYS: stopped after %lu presses\r\n", (unsigned long)inject_.done);
             return true;
         }
@@ -596,14 +596,11 @@ bool WingletApp::HandleKeyTest(const char* command) {
         }
         const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
         if (strcasecmp(tok[0], "KEYS") == 0) {
-            inject_.left = std::min<uint32_t>(arg(1, 100), 5000);
-            inject_.done = 0;
-            inject_.seed = arg(2, 1);
-            inject_.gap_min_ms = std::max<uint32_t>(arg(3, 400), 50);
-            inject_.gap_max_ms = std::max<uint32_t>(arg(4, 3000), inject_.gap_min_ms);
-            inject_.next_ms = now_ms;
-            CONSOLE_PRINTF("KEYS: %lu random UP/DOWN presses, gaps %lu-%lu ms, seed %lu\r\n", (unsigned long)inject_.left,
-                           (unsigned long)inject_.gap_min_ms, (unsigned long)inject_.gap_max_ms, (unsigned long)inject_.seed);
+            inject_.Start(std::min<uint32_t>(arg(1, 100), 5000), arg(2, 1), std::max<uint32_t>(arg(3, 400), 50),
+                          arg(4, 3000), now_ms);
+            CONSOLE_PRINTF("KEYS: %lu random UP/DOWN presses, gaps %lu-%lu ms, seed %lu; any real key stops it\r\n",
+                           (unsigned long)inject_.left, (unsigned long)inject_.gap_min, (unsigned long)inject_.gap_max,
+                           (unsigned long)inject_.seed);
             return true;
         }
         if (n < 2) {
@@ -625,12 +622,10 @@ bool WingletApp::HandleKeyTest(const char* command) {
             }
             hold = std::min<uint32_t>(hold, 600);
         }
-        if (!m || inject_.mask) {
+        if (!inject_.Hold(m, hold, now_ms)) {
             CONSOLE_PRINTF("KEY: %s\r\n", m ? "busy (a key is held)" : "unknown key");
             return true;
         }
-        inject_.mask = m;
-        inject_.until_ms = now_ms + hold;
         CONSOLE_PRINTF("KEY: %s held %lu ms\r\n", tok[1], (unsigned long)hold);
         return true;
     }

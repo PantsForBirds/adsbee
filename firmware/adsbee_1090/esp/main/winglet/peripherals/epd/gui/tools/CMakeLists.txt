@@ -1,5 +1,5 @@
 # ADSBee Winglet UI host tests, run by the ADSBee 1090 host tests (pico/host_test: make && ctest). The same tests as
-# run_host_tests.sh: ui_input, key_latency, epd_plan, ui_history, ui_scope, ui_settings, frame_sources, epd_loop, turn_gate; and, given a winglet-ui-sim checkout
+# run_host_tests.sh: ui_input, key_injector, key_latency, epd_plan, ui_history, ui_scope, ui_settings, frame_sources, epd_loop, turn_gate; and, given a winglet-ui-sim checkout
 # with data/ (cmake -DWINGLET_UI_SIM_DIR=<checkout>, needs node), the parity harness with the fit gate on states.json
 # and states_worst.json. The parity harness is always built.
 
@@ -26,6 +26,7 @@ function(winglet_ui_test name)
 endfunction()
 
 winglet_ui_test(ui_input test_ui_input.cpp)
+winglet_ui_test(key_injector test_key_injector.cpp)  # t-0589: KEY/KEYS injector, key source counters
 winglet_ui_test(key_latency test_key_latency.cpp)
 winglet_ui_test(epd_plan test_epd_plan.cpp)
 target_include_directories(winglet_epd_plan PRIVATE ${E}/epaper_display)

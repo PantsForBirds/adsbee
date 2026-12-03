@@ -10,6 +10,7 @@
 #include "peripherals/co_sensor.hh"
 #include "peripherals/epd/epaper_display/Display_EPD_W21_spi.hh"
 #include "peripherals/epd/gui/epd_loop.hh"
+#include "peripherals/epd/gui/key_injector.hh"
 #include "peripherals/epd/gui/key_latency.hh"
 #include "peripherals/epd/gui/screens/screen_manager.hh"
 #include "peripherals/epd/gui/ui_input.hh"
@@ -103,15 +104,9 @@ class WingletApp {
     bool att_lut_on_ = false;          // ATT,LUT applied to the driver while the page is shown
     int att_saved_lut_ = -1;
     uint8_t att_saved_lut_frames_ = 0;
-    struct KeyInjector {
-        uint8_t mask = 0;          // debouncer bits held down now (active-high here)
-        uint32_t until_ms = 0;     // release time of the held key
-        uint32_t left = 0;         // KEYS: presses still to do
-        uint32_t next_ms = 0;      // KEYS: next press
-        uint32_t seed = 1;
-        uint32_t gap_min_ms = 400, gap_max_ms = 3000;
-        uint32_t done = 0;
-    } inject_;
+    winglet_ui::KeyInjector inject_;  // AT+WINGLET_TEST=KEY / KEYS (t-0560; gui/key_injector.hh since t-0589)
+    uint8_t inject_held_ = 0;         // synthetic keys held in this pass's raw bits
+    bool key_read_ok_ = true;
 
     // GNSS diagnostics from the RP2040 (kAddrGnssDiag), asked for once a second by UpdateGnssDiag().
     void UpdateGnssDiag(int64_t now_us);

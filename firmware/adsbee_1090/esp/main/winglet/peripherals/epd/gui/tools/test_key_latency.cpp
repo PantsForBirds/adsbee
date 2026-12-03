@@ -245,13 +245,18 @@ static void TestInstrument() {
     CHECK(k.num_worst() == 4 && k.worst(3).total() == 66);
     CHECK(k.Pct(50) == 100 && k.Pct(100) == 300);
     int lines = 0;
-    bool saw_hist = false;
+    bool saw_hist = false, saw_src = false;
+    k.OnKeySource(0x03, 0x02, 0x08, true);  // t-0589: BACK real, DOWN injected, a glitch on UP, a failed read
+    k.OnInjectorStoppedByKey();
     k.Print([&](const char* l) {
         lines++;
         if (strstr(l, "hist") && strstr(l, " 50-100:1 100-150:1 150-200:1 200-300:0 300-400:1")) saw_hist = true;
+        if (strstr(l, "key presses real 1 injected 1; glitches rejected 1; key reads failed 1; injector stopped by a "
+                      "real key 1"))
+            saw_src = true;
         if (g_verbose) printf("  %s\n", l);
     });
-    CHECK(saw_hist && lines == 5 + 1 + 4);  // + one "by transition" line (t-0572; screens unknown here)
+    CHECK(saw_hist && saw_src && lines == 5 + 1 + 4 + 1);  // + one "by transition" line (t-0572), the source line (t-0589)
     // more than kMaxOpen events before a push: the oldest are dropped (counted), the newest kept
     KeyLatency c;
     for (int i = 0; i < 6; i++) c.OnEvent(3, KeyFire::kPressEdge, 100 * i, 100 * i + 30, PanelState::kFull);
