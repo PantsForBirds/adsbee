@@ -100,6 +100,7 @@ class WingletApp {
     winglet_ui::KeyLatency keylat_;
     bool epd_running_key_ = false;     // the update running now (or last) was a key / urgent frame
     bool epd_key_outstanding_ = false; // a key frame was pushed and its BUSY end is not seen yet
+    uint8_t press_from_[4] = {0xFF, 0xFF, 0xFF, 0xFF};  // screen at each key's last press edge (KEYLAT long labels)
     // Live attitude page (t-0572)
     winglet_ui::LiveAttitude live_att_;
     bool epd_running_live_ = false;    // the update running now is a live attitude partial (a key may abort it)

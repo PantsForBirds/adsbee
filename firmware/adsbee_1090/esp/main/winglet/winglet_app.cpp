@@ -257,6 +257,8 @@ void WingletApp::Update() {
         winglet_ui::Shell::KeyFires fires;
         // t-0572 (EPD,PREEMPT): a key with a long meaning also acts on its press edge; a completed hold replaces it.
         const int from_screen = d.screens.current_screen();
+        for (int k = 0; k < 4; k++)  // a long press is labelled with the screen of its press (before any pre-empt)
+            if (d.nav_keys.press_events() & (1u << k)) press_from_[k] = (uint8_t)from_screen;
         const bool key_event = d.screens.HandleKeys(d.nav_keys, d.epd.tuning().key_press_edge, &fires,
                                                     d.epd.tuning().key_preempt);
         if (key_event) d.epd_refresh.NoteInput();
@@ -269,7 +271,8 @@ void WingletApp::Update() {
                                               : (fires.release & m) ? winglet_ui::KeyFire::kRelease
                                                                     : winglet_ui::KeyFire::kLong;
                 if ((fires.press_edge | fires.release | fires.longp) & m)
-                    keylat_.OnEvent(k, f, d.nav_keys.contact_ms(k), key_ms, panel, from_screen);
+                    keylat_.OnEvent(k, f, d.nav_keys.contact_ms(k), key_ms, panel,
+                                    f == winglet_ui::KeyFire::kLong && press_from_[k] != 0xFF ? press_from_[k] : from_screen);
             }
         }
     }

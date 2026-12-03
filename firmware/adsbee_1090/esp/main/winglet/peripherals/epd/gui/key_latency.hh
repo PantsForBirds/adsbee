@@ -260,11 +260,9 @@ class KeyLatency {
     const char* Name(uint8_t s) const {
         if (s == 0xFF) return "?";
         if (screen_name_) return screen_name_(s);
-        static char buf[4][4];
-        static int i = 0;
-        char* p = buf[i++ & 3];
-        snprintf(p, 4, "%u", (unsigned)s);
-        return p;
+        static const char* const kNum[kScreens] = {"0", "1", "2",  "3",  "4",  "5",  "6",  "7",
+                                                   "8", "9", "10", "11", "12", "13", "14", "15"};  // const: flash
+        return s < kScreens ? kNum[s] : "?";
     }
     void AddTrans(const Rec& x, uint32_t t) {
         int i = 0;
