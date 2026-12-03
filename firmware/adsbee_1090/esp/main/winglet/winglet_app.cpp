@@ -432,8 +432,9 @@ void WingletApp::Update() {
                 d.epd_refresh.NoteUrgent();
             }
         }
-        if (att_live && !epd_busy) {
-            // the newest fused sample (fusion ran earlier in this loop pass), not the one of the last 200 ms frame
+        if (att_live && !epd_busy && live_ahead_ == winglet_ui::RefreshKind::kNone) {
+            // the newest fused sample (fusion ran earlier in this loop pass), not the one of the last 200 ms frame;
+            // not while a frame drawn ahead waits for its push (the frame, and its sample time, are that frame's)
             d.screens.RefreshAhrs(d.fusion);
             att_sample_ms_ = fusion_ms_;
             d.epd_refresh.set_live_due(live_att_.Due(d.screens.ahrs_pitch(), d.screens.ahrs_roll(),
