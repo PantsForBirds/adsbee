@@ -22,6 +22,9 @@ class AHRSSource {
         return HasAttitude() && sample_us != 0 && get_time_since_boot_us() - sample_us <= kStaleTimeoutUs;
     }
 
+    // Time of the newest input of the current attitude, us since boot (0: none yet); t-0577 KEYLAT sample age / rate.
+    uint64_t FusedSampleUs() const { return LastFusedSampleUs(); }
+
     // Attitude good enough to report as valid (GDL90 0x7FFF / 0xFFFF fields otherwise).
     virtual bool IsAttitudeValid() const = 0;
     virtual float GetRollDeg() const = 0;   // + = right side down
