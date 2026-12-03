@@ -1,6 +1,8 @@
 // Host unit test for ui_input.hh (ButtonDebouncer, RefreshPolicy) and their effect on
 // ScreenManager navigation. Not part of the ESP-IDF build (tools/ is not a source dir).
 //   g++ -std=c++17 -I.. test_ui_input.cpp -o /tmp/test_ui_input && /tmp/test_ui_input
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -634,9 +636,9 @@ static void TestFixDefaults() {
     }
 }
 
-// ---- t-0572: live attitude page ----------------------------------------------------------------------------------
-// A loop model of WingletApp on the attitude page: 5 ms passes; when the panel is idle: the newest sample (att(t)),
-// LiveAttitude::Due, WantsFrame, draw (30 ms), Decide, push; partial / settle BUSY 365 ms, full 1758 ms (board 2).
+// ---- t-0572 / t-0577: live attitude page -------------------------------------------------------------------------
+// Policy loop model: 5 ms passes; when the panel is idle: the newest sample (att(t)), LiveAttitude::Due, WantsFrame,
+// draw (30 ms), Decide, push; partial / settle BUSY 365 ms, full 1758 ms (board 2).
 struct LivePush { uint32_t t; RefreshKind kind; bool settle, live; uint32_t sample_t; };
 struct LiveSim {
     RefreshPolicy p;
@@ -649,7 +651,7 @@ struct LiveSim {
             if (t < busy_until) continue;
             p.set_live(live ? 11 : -1);
             const double a = att(t);
-            p.set_live_due(la.Due(a, 0, 0, true, t));
+            p.set_live_due(la.Due(a, 0, true, t));
             if (!p.WantsFrame(screen, t)) {
                 if (p.TakeSettlePass(t)) { v.push_back({t, RefreshKind::kSettle, true, false, t}); busy_until = t + 365; }
                 continue;
@@ -658,8 +660,9 @@ struct LiveSim {
             const uint32_t pt = t + 30;  // draw
             const RefreshKind k = p.Decide(hash, screen, pt);
             if (k == RefreshKind::kNone) continue;
+            la.Drawn(a, 0, true);
             v.push_back({pt, k, k == RefreshKind::kSettle, p.last_was_live(), t});
-            la.Pushed(a, 0, 0, pt);
+            la.Pushed(pt);
             busy_until = pt + (k == RefreshKind::kFull ? 1758 : 365);
             t = pt;
         }
@@ -667,6 +670,7 @@ struct LiveSim {
 };
 static double Swing(uint32_t t) { return 20.0 * ((t / 7) % 1000) / 1000.0; }  // pitch sweeping ~2.9 deg/s .. fast
 static double Steady(uint32_t) { return 3.0; }
+static double Creep(uint32_t t) { return t * 0.0001; }  // 0.1 deg/s: below the threshold per frame
 static void TestLiveAttitude() {
     using K = RefreshKind;
     {   // moving attitude: back-to-back partials, no settle passes, ~2.5 frames/s, sample age at push = draw time
@@ -695,24 +699,26 @@ static void TestLiveAttitude() {
         }
         CHECK(fulls == 2);  // ~320 live partials in 130 s
     }
-    {   // steady attitude: the 1 Hz fallback (identical frames are not pushed at all unless FORCE)
+    {   // a still attitude: nothing after the first frame, even with FORCE off and the 1 s fallback (t-0577: the
+        // fallback needs a quarter-threshold change); FORCE pushes identical frames at 1 Hz; FORCE + no threshold as
+        // fast as the panel goes
         LiveSim s;
         s.Run(0, 20000, Steady);
-        CHECK(s.v.size() == 1u);  // the first full only: nothing new to show
+        CHECK(s.v.size() == 1u);
         LiveSim f;
         f.p.set_live_force(true);
+        f.la.steady_ms = 1000;
+        f.la.threshold_cdeg = 0;
         f.Run(0, 20000, Steady);
+        CHECK(f.v.size() >= 45u);
+        LiveSim c;  // a slow creep (0.1 deg/s) shows through the 1 s fallback once it passes 0.05 deg
+        c.Run(0, 20000, Creep);
         int n = 0;
-        for (size_t i = 1; i < f.v.size(); i++) {
+        for (size_t i = 1; i < c.v.size(); i++) {
             n++;
-            if (i >= 2) CHECK(f.v[i].t - f.v[i - 1].t >= 1000 && f.v[i].t - f.v[i - 1].t <= 1400);  // 1 Hz (0.5 deg)
+            if (i >= 2) CHECK(c.v[i].t - c.v[i - 1].t >= 1000);
         }
-        CHECK(n >= 15 && n <= 20);
-        LiveSim g;  // FORCE + no threshold = as fast as the panel goes (bench cadence)
-        g.p.set_live_force(true);
-        g.la.threshold_cdeg = 0;
-        g.Run(0, 20000, Steady);
-        CHECK(g.v.size() >= 45u);
+        CHECK(n >= 9 && n <= 20);
     }
     {   // LIVE OFF (t-0560 page): at most ~1 Hz content partials plus their settle passes
         LiveSim s;
@@ -735,24 +741,174 @@ static void TestLiveAttitude() {
         s.p.set_live(-1);
         CHECK(s.p.Decide(78, 1, 33000) == K::kFull);  // > kPartialsPerFull partials since the last full
     }
-    {   // LiveAttitude: thresholds on pitch / roll (0.5 deg) and heading (1 deg, wrapping), invalid, the 1 Hz fallback
+    {   // LiveAttitude (t-0577): the base is the DRAWN attitude, committed at the push; 0.2 deg on pitch or roll; the
+        // 1 s fallback needs 0.05 deg; Moving() for steady_ms after a moved push
         LiveAttitude a;
-        CHECK(a.Due(0, 0, 0, true, 0));  // nothing pushed yet
-        a.Pushed(10, -5, 359.5, 1000);
-        CHECK(!a.Due(10.4, -5.4, 359.9, true, 1500) && !a.Moved(9.6, -4.6, 0.4, true));
-        CHECK(a.Due(10.5, -5, 359.5, true, 1500) && a.Due(10, -5.5, 359.5, true, 1500));
-        CHECK(a.Moved(10, -5, 0.5, true) && a.Moved(10, -5, 358.5, true) && !a.Moved(10, -5, 0.4, true));
-        CHECK(!a.Moved(30, 30, 0, false) && !a.Due(30, 30, 0, false, 1999) && a.Due(10, -5, 359.5, true, 2000));
-        LiveAttitude w;  // wrap the other way: pushed at 0.4 deg, now 359.9 (0.5 deg turn) and 358.9 (1.5 deg)
-        w.Pushed(0, 0, 0.4, 0);
-        CHECK(!w.Moved(0, 0, 359.9, true) && w.Moved(0, 0, 358.9, true));
+        CHECK(a.threshold_cdeg == 20 && a.Due(0, 0, true, 0) && !a.Moving(0));
+        a.Drawn(10, -5, true);
+        CHECK(a.pending && a.Pushed(1000));  // first frame counts as moved
+        CHECK(!a.pending && !a.Pushed(1001));  // nothing pending: no change
+        CHECK(a.Moving(1999) && !a.Moving(2000));
+        CHECK(!a.Due(10.19, -5.19, true, 1500) && a.Due(10.2, -5, true, 1500) && a.Due(10, -5.2, true, 1500));
+        CHECK(a.Due(9.8, -5, true, 1500) && a.Due(10, -4.8, true, 1500));
+        CHECK(!a.Due(10.04, -5.04, true, 1999) && !a.Due(10.04, -5.04, true, 2000) && a.Due(10.05, -5, true, 2000));
+        CHECK(a.Due(10, -5.05, true, 2000) && a.Due(9.95, -5, true, 2000) && a.Due(10, -4.95, true, 2000));
+        CHECK(!a.Due(30, 30, false, 1500) && !a.Due(30, 30, false, 5000));  // invalid: never (the page says so)
+        // a drawn frame that is replaced before its push (a key frame drawn over it) commits the later one
+        a.Drawn(11, -5, true);
+        a.Drawn(12, -6, true);
+        CHECK(a.Pushed(3000) && a.pitch == 12 && a.roll == -6 && a.moved_ms == 3000);
+        a.Drawn(12.1, -6, true);  // a steady frame (fallback): not moved
+        CHECK(!a.Pushed(4000) && a.pitch == 12.1 && a.moved_ms == 3000 && a.pushed_ms == 4000);
+        // at rest (the AHRS rest detector): only >= 0.5 deg, no 1 s fallback
+        CHECK(!a.Due(12.45, -6.45, true, 9000, true) && a.Due(12.6, -6, true, 4100, true) &&
+              a.Due(12.1, -5.5, true, 4100, true) && !a.Due(12.1, -5.6, true, 4100, true) && !a.Due(12.6, -6, false, 4100, true));
+        CHECK(a.Due(12.35, -6, true, 4100, false));  // the same change moving: due (0.2 deg)
         a.threshold_cdeg = 0;
-        CHECK(a.Due(10, -5, 359.5, true, 1001));
+        CHECK(a.Due(12.1, -6, true, 4001) && a.Moved(12.1, -6, false) && a.Due(12.1, -6, true, 4001, true));
     }
+}
+
+// ---- t-0577: why the page looked ~1 Hz: the app loop with a tilting board ------------------------------------------
+// The WingletApp live path, modelled: 4 ms loop passes; fusion samples at 120 Hz; the UI frame rebuilt from the
+// fusion every 200 ms (BuildFrame) and refreshed right before a live draw; draw 50 ms (attitude page, board 2);
+// partial BUSY 363 ms; draw-ahead from one draw time + 5 ms before the expected end of the running partial.
+// t0572 = the t-0572 logic: base = the frame's attitude at PUSH time (BuildFrame may have replaced the drawn one),
+// 0.5 deg vs that base, the 1 s fallback pushes any picture change, one draw-ahead check per partial.
+struct TiltResult { int pushes = 0, distinct = 0; double rate = 0, age_mean = 0, err_max = 0; };
+static TiltResult TiltRun(bool t0572, double (*pitch)(double), uint32_t t_end, uint32_t meas_from = 2000) {
+    RefreshPolicy p;
+    p.set_live(11);
+    p.set_live_partials_per_full(150);
+    LiveAttitude la;
+    if (t0572) la.threshold_cdeg = 50;
+    // t-0572 base (pushed-frame attitude) kept here
+    bool ohave = false; double obase_p = 0, obase_r = 0; uint32_t opushed = 0;
+    auto sample = [&](uint32_t t, double& sp, double& sr, uint32_t& st) {
+        st = (uint32_t)((t * 120ull) / 1000ull * 1000ull / 120ull);  // last 120 Hz sample time
+        sp = pitch(st / 1000.0);
+        sr = 2 * sp;
+    };
+    auto pic = [](double pp, double rr) { return (uint32_t)(std::lround(pp * 2) * 1000 + std::lround(rr * 1.2) + 500000); };
+    double fp = 0, fr = 0; uint32_t fst = 0, frame_t = 0;  // the UI frame
+    uint32_t busy_until = 0, live_push = 0;
+    bool running_live = false, ahead = false, tried = false;
+    double ahead_p = 0, ahead_r = 0; uint32_t ahead_st = 0;
+    std::vector<double> drawn_p; std::vector<uint32_t> push_t, ages; std::vector<double> errs;
+    TiltResult res;
+    // the AHRS rest detector: |pitch rate| (roll = 2 x pitch) under 2 deg/s for 1.5 s
+    double rest_s = 0, last_sp = pitch(0);
+    bool at_rest = false;
+    auto due = [&](uint32_t t) {
+        if (!t0572) return la.Due(fp, fr, true, t, at_rest);
+        if (!ohave) return true;
+        if (std::fabs(fp - obase_p) >= 0.5 || std::fabs(fr - obase_r) >= 0.5) return true;
+        return t - opushed >= 1000;
+    };
+    auto do_push = [&](uint32_t t, RefreshKind k, double dp, double dr, uint32_t st) {
+        if (t0572) { ohave = true; obase_p = fp; obase_r = fr; opushed = t; }  // the frame at push time
+        else la.Pushed(t);
+        busy_until = t + (k == RefreshKind::kFull ? 1758 : 363);
+        running_live = p.last_was_live() && k == RefreshKind::kPartial;
+        live_push = t;
+        tried = false;
+        if (t >= meas_from) {
+            res.pushes++;
+            if (drawn_p.empty() || std::fabs(dp - drawn_p.back()) >= 0.05) res.distinct++;
+            drawn_p.push_back(dp);
+            ages.push_back(t - st);
+            double sp, sr; uint32_t s2; sample(t, sp, sr, s2);
+            errs.push_back(std::fabs(sp - dp));
+        }
+    };
+    auto draw_decide = [&](uint32_t& t, RefreshKind& k) {
+        const double dp = fp, dr = fr; const uint32_t st = fst;
+        t += 50;  // the draw
+        k = p.Decide(pic(dp, dr), 11, t);
+        if (k != RefreshKind::kNone && !t0572) la.Drawn(dp, dr, true);
+        ahead_p = dp; ahead_r = dr; ahead_st = st;
+    };
+    for (uint32_t t = 0; t < t_end; t += 4) {
+        {
+            const double sp = pitch(t / 1000.0), rate = std::fabs(sp - last_sp) / 0.004;
+            last_sp = sp;
+            rest_s = std::max(rate, 2 * rate) < 2.0 ? rest_s + 0.004 : 0;
+            at_rest = rest_s >= 1.5;
+        }
+        if (t - frame_t >= 200) { sample(t, fp, fr, fst); frame_t = t; }  // BuildFrame
+        if (t >= busy_until) {
+            if (ahead) { ahead = false; do_push(t, RefreshKind::kPartial, ahead_p, ahead_r, ahead_st); continue; }
+            sample(t, fp, fr, fst);  // RefreshAhrs
+            p.set_live_due(due(t));
+            if (!p.WantsFrame(11, t)) continue;
+            RefreshKind k;
+            draw_decide(t, k);
+            if (k != RefreshKind::kNone) do_push(t, k, ahead_p, ahead_r, ahead_st);
+        } else if (running_live && !ahead && !(t0572 && tried) && t - live_push + 50 + 5 >= 363) {
+            tried = true;
+            sample(t, fp, fr, fst);
+            p.set_live_due(due(t));
+            if (p.WantsFrame(11, t)) {
+                RefreshKind k;
+                draw_decide(t, k);
+                if (k == RefreshKind::kPartial) ahead = true;
+            }
+        }
+    }
+    const double secs = (t_end - meas_from) / 1000.0;
+    res.rate = res.distinct / secs;
+    double sum = 0; for (uint32_t a : ages) sum += a;
+    res.age_mean = ages.empty() ? 0 : sum / ages.size();
+    for (double e : errs) res.err_max = std::max(res.err_max, e);
+    return res;
+}
+static double Tri(double t, double rate) {  // the RAMP test input: +-10 deg triangle at rate deg/s
+    const double ph = std::fmod(t * rate, 40.0);
+    return ph < 20 ? ph - 10 : 30 - ph;
+}
+static double Ramp5(double t) { return Tri(t, 5); }
+static double Ramp2(double t) { return Tri(t, 2); }
+static double Ramp1(double t) { return Tri(t, 1); }
+static double Ramp05(double t) { return Tri(t, 0.5); }
+static double HandTilt(double t) {  // tilt 15 deg in 1.5 s (smooth), hold 2 s, back, hold
+    const double ph = std::fmod(t, 7.0);
+    auto ease = [](double x) { return x <= 0 ? 0 : x >= 1 ? 1 : 0.5 - 0.5 * std::cos(x * 3.141592653589793); };
+    return ph < 3.5 ? 15 * ease(ph / 1.5) : 15 - 15 * ease((ph - 3.5) / 1.5);
+}
+static double Still(double t) { return 2.0 + 0.02 * std::sin(t * 37.0); }  // AHRS noise on a still board
+static double Wander(double t) { return 2.0 + 0.2 * std::sin(t * 0.9); }  // a still board's slow +-0.2 deg wander
+static void TestTiltingBoard() {
+    struct Case { const char* name; double (*f)(double); double min_new; };
+    const Case cases[] = {{"ramp 5 deg/s", Ramp5, 2.6}, {"ramp 2 deg/s", Ramp2, 2.6}, {"ramp 1 deg/s", Ramp1, 2.6},
+                          {"ramp 0.5 deg/s", Ramp05, 1.3}, {"hand tilt 15 deg", HandTilt, 0}};
+    for (const Case& c : cases) {
+        const TiltResult o = TiltRun(true, c.f, 62000), n = TiltRun(false, c.f, 62000);
+        printf("  %-18s t-0572: %.2f distinct/s (%d pushes, age %.0f ms, max error %.2f deg) | t-0577: %.2f distinct/s (%d"
+               " pushes, age %.0f ms, max error %.2f deg)\n", c.name, o.rate, o.pushes, o.age_mean, o.err_max, n.rate,
+               n.pushes, n.age_mean, n.err_max);
+        CHECK(n.rate >= c.min_new);
+        CHECK(n.rate >= o.rate - 0.01);
+        CHECK(n.age_mean <= 70);  // the sample drawn + at most a few ms to the end of the partial
+    }
+    // slow tilts: at 0.5 deg/s t-0572 fell back to ~1.8 frames/s (0.5 deg vs the pushed attitude), t-0577 ~2.2;
+    // from ~1 deg/s both reach the panel rate (the decision logic was not the ~1 Hz the owner saw)
+    CHECK(TiltRun(true, Ramp05, 62000).rate < 1.9 && TiltRun(false, Ramp05, 62000).rate >= 2.1);
+    CHECK(TiltRun(true, Ramp1, 62000).rate >= 2.6);
+    // hand tilting: frames/s while the board moves (1.5 s tilt + 1.5 s back per 7 s) close to the panel rate
+    const TiltResult h = TiltRun(false, HandTilt, 72000, 2000);
+    CHECK(h.distinct >= 0.8 * 2.6 * 3.0 * 10);
+    // a still board: quiet after the first frames (no 1 Hz pushes of noise)
+    const TiltResult s = TiltRun(false, Still, 62000), so = TiltRun(true, Still, 62000);
+    printf("  still board        t-0572: %d pushes in 60 s | t-0577: %d pushes in 60 s\n", so.pushes, s.pushes);
+    CHECK(s.pushes == 0);
+    const TiltResult w = TiltRun(false, Wander, 62000), wo = TiltRun(true, Wander, 62000);
+    printf("  wandering still    t-0572: %d pushes in 60 s | t-0577: %d pushes in 60 s\n", wo.pushes, w.pushes);
+    CHECK(w.pushes == 0 && wo.pushes >= 10);  // t-0572: the 1 s fallback pushed every pixel of wander
 }
 
 int main() {
     TestLiveAttitude();
+    TestTiltingBoard();
     TestShortLong();
     TestWarningRefresh();
     TestDebounce();

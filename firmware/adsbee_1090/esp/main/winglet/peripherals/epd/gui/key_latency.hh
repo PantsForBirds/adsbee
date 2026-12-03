@@ -113,8 +113,15 @@ class KeyLatency {
     }
     // Live attitude page (t-0572): a live frame was pushed at now_ms showing the sample taken at sample_ms; steady =
     // it was the 1 Hz fallback (the attitude had not moved). A gap over kLiveGapMs starts a new run (not a period).
-    void OnLivePush(uint32_t now_ms, uint32_t sample_ms, bool steady) {
+    // pitch / roll: the attitude drawn in the pushed frame (t-0577): a frame whose attitude differs from the previous
+    // pushed one by >= 0.05 deg counts as a distinct attitude.
+    void OnLivePush(uint32_t now_ms, uint32_t sample_ms, bool steady, double pitch = 0, double roll = 0) {
         LiveStat& l = live_;
+        if (!l.n || pitch - l.last_pitch >= 0.05 || l.last_pitch - pitch >= 0.05 || roll - l.last_roll >= 0.05 ||
+            l.last_roll - roll >= 0.05)
+            l.distinct++;
+        l.last_pitch = pitch;
+        l.last_roll = roll;
         if (l.n && now_ms - l.last_ms <= kLiveGapMs) {
             const uint32_t p = now_ms - l.last_ms;
             l.periods++;
@@ -129,9 +136,27 @@ class KeyLatency {
         if (steady) l.steady++;
         l.last_ms = now_ms;
     }
+    // The live page's state each loop pass while it is shown (t-0577): moving (the attitude moved within the steady
+    // interval) or steady; the gaps between calls (capped at 1 s) add to that state's time.
+    void OnLiveState(uint32_t now_ms, bool moving) {
+        LiveStat& l = live_;
+        if (l.state_ms) {
+            const uint32_t dt = now_ms - l.state_ms;
+            if (dt <= 1000) (moving ? l.moving_ms : l.steady_ms) += dt;
+        }
+        l.state_ms = now_ms;
+    }
+    // A new attitude sample reached the UI loop (the fused attitude changed its sample time), t-0577.
+    void OnSourceSample() { live_.source_samples++; }
+    void SetFifoSamples(uint32_t hz) { live_.fifo_samples = hz; }  // the AHRS FIFO sample rate, Hz (printed as is)
     struct LiveStat {
         uint32_t n = 0, steady = 0, periods = 0, period_sum = 0, period_min = 0, period_max = 0, age_sum = 0, age_max = 0,
                  last_ms = 0;
+        uint32_t distinct = 0, moving_ms = 0, steady_ms = 0, state_ms = 0, source_samples = 0, fifo_samples = 0;
+        double last_pitch = 0, last_roll = 0;
+        uint32_t page_ms() const { return moving_ms + steady_ms; }
+        // distinct attitudes on the glass per second x 100, over the time the page was shown
+        uint32_t distinct_x100() const { return page_ms() ? (uint32_t)(100000ull * distinct / page_ms()) : 0; }
         // frames per second x 100 over the measured periods (0: none)
         uint32_t fps_x100() const { return periods ? (uint32_t)(100000ull * periods / period_sum) : 0; }
     };
@@ -233,6 +258,15 @@ class KeyLatency {
                  (unsigned long)l.n, (unsigned long)l.steady, (unsigned long)(f / 100), (unsigned long)(f % 100),
                  (unsigned long)l.period_min, (unsigned long)(l.periods ? l.period_sum / l.periods : 0),
                  (unsigned long)l.period_max, (unsigned long)(l.n ? l.age_sum / l.n : 0), (unsigned long)l.age_max);
+        print(b);
+        const uint32_t d = l.distinct_x100(), pm = l.page_ms();
+        snprintf(b, sizeof b,
+                 "KEYLAT: attitude distinct=%lu (%lu.%02lu/s over %lu.%01lu s shown: moving %lu.%01lu s, steady %lu.%01lu s); "
+                 "source %lu new samples/s seen by the UI loop, AHRS FIFO %lu Hz",
+                 (unsigned long)l.distinct, (unsigned long)(d / 100), (unsigned long)(d % 100), (unsigned long)(pm / 1000),
+                 (unsigned long)(pm / 100 % 10), (unsigned long)(l.moving_ms / 1000), (unsigned long)(l.moving_ms / 100 % 10),
+                 (unsigned long)(l.steady_ms / 1000), (unsigned long)(l.steady_ms / 100 % 10),
+                 (unsigned long)(pm ? 1000ull * l.source_samples / pm : 0), (unsigned long)l.fifo_samples);
         print(b);
     }
 

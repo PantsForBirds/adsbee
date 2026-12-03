@@ -115,8 +115,9 @@ void PrintEpdTuning(const DisplayEpdW21::Tuning& n, const char* suffix) {
                    n.key_press_edge ? "ON" : "OFF", n.quiet_ms, n.settle_delay_ms, n.clean_idle_ms,
                    kAborts[(int)n.abort_mode], kBases[(int)n.abort_base], n.abort_full ? "ON" : "OFF", n.abort_key ? "ON" : "OFF", n.abort_gap_ms,
                    n.abort_rst_low_ms, suffix);
-    CONSOLE_PRINTF("EPD: tuning PREEMPT=%s ATT LIVE=%s STEADY=%d FORCE=%s AHEAD=%s KEYABORT=%s PERFULL=%d LUT=%s,%u\r\n",
-                   n.key_preempt ? "ON" : "OFF", n.att_live ? "ON" : "OFF", n.att_threshold_cdeg, n.att_force ? "ON" : "OFF",
+    CONSOLE_PRINTF("EPD: tuning PREEMPT=%s ATT LIVE=%s STEADY=%d RAMP=%d FORCE=%s AHEAD=%s KEYABORT=%s PERFULL=%d LUT=%s,%u\r\n",
+                   n.key_preempt ? "ON" : "OFF", n.att_live ? "ON" : "OFF", n.att_threshold_cdeg, n.att_ramp_dps,
+                   n.att_force ? "ON" : "OFF",
                    n.att_ahead ? "ON" : "OFF",
                    n.att_key_abort ? "ON" : "OFF", n.att_partials_per_full, n.att_lut < 0 ? "OTP" : kLuts[n.att_lut],
                    n.att_lut_frames);
@@ -220,6 +221,7 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
             else if (strcasecmp(val, "STEADY") == 0) t.att_threshold_cdeg = std::max(0, (int)strtol(v2, nullptr, 0));
             else if (strcasecmp(val, "FORCE") == 0) t.att_force = on;
             else if (strcasecmp(val, "AHEAD") == 0) t.att_ahead = on;
+            else if (strcasecmp(val, "RAMP") == 0) t.att_ramp_dps = std::min(100, std::max(0, (int)strtol(v2, nullptr, 0)));
             else if (strcasecmp(val, "KEYABORT") == 0) t.att_key_abort = on;
             else if (strcasecmp(val, "PERFULL") == 0) t.att_partials_per_full = std::max(0, (int)strtol(v2, nullptr, 0));
             else if (strcasecmp(val, "LUT") == 0) {  // EXPERIMENTAL, default OTP: see epd/KEY_TIMING_AND_ATTITUDE_RATE.md
@@ -229,7 +231,7 @@ void WingletSelfTest::Epd(char* args[], int num_args) {
                 else t.att_lut = -1;
                 t.att_lut_frames = (uint8_t)ArgOr(args, num_args, 3, 0);
             } else {
-                CONSOLE_PRINTF("EPD: ATT,<LIVE ON|OFF | STEADY cdeg | FORCE ON|OFF | AHEAD ON|OFF | KEYABORT ON|OFF | PERFULL n | "
+                CONSOLE_PRINTF("EPD: ATT,<LIVE ON|OFF | STEADY cdeg | RAMP deg/s | FORCE ON|OFF | AHEAD ON|OFF | KEYABORT ON|OFF | PERFULL n | "
                                "LUT OTP|PLAIN|REINF|FAST5[,frames]>\r\n");
                 return;
             }
@@ -323,7 +325,7 @@ void WingletSelfTest::Help() {
         "                           PWROFF 0|1, BORDER VCOM|WHITE|FOLLOW|<hex>[,hex], FORCE, LOG,",
         "                           PCTRL/SCTRL FC|CC|0C, LUT OTP|PLAIN|REINF|FAST5[,frames], DEFAULTS",
         "                           key latency (t-0560): PRESSEDGE ON|OFF, QUIET ms, SETTLEDLY ms, CLEANIDLE ms,",
-        "                           t-0572: PREEMPT ON|OFF, ATT,LIVE|FORCE|AHEAD|KEYABORT ON|OFF, ATT,STEADY cdeg, ATT,PERFULL n,",
+        "                           t-0572: PREEMPT ON|OFF, ATT,LIVE|FORCE|AHEAD|KEYABORT ON|OFF, ATT,STEADY cdeg, ATT,RAMP dps, ATT,PERFULL n,",
         "                           ATT,LUT OTP|PLAIN|REINF|FAST5[,frames] (live attitude page),",
         "                           KEYLAT OLD|NEW (all four), ABORT OFF|RST|SWRST, ABORTBASE TARGET|PREV|ALL,",
         "                           ABORTFULL ON|OFF, ABORTKEY ON|OFF, ABORTGAP ms, ABORTRST ms (EXPERIMENTAL abort-on-key)",

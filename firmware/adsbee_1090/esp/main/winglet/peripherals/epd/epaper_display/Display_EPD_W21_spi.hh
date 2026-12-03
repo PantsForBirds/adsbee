@@ -170,7 +170,8 @@ class DisplayEpdW21 {
     bool key_preempt = true;
     // Live backup-attitude page (t-0572; AT+WINGLET_TEST=EPD,ATT,<key>,<value>), read by WingletApp.
     bool att_live = true;            // ATT,LIVE ON|OFF: back-to-back partials while the page is shown (OFF: ~1 Hz content)
-    int  att_threshold_cdeg = 50;    // ATT,STEADY: push when pitch/roll moved >= this (0.01 deg; heading 2x), else 1 Hz; 0 = always
+    int  att_threshold_cdeg = 20;    // ATT,STEADY: push when pitch/roll differ from the drawn ones by >= this (0.01 deg); 0 = always
+    int  att_ramp_dps = 0;           // ATT,RAMP: test input, pitch +-10 / roll +-20 deg triangle at this pitch rate (0 off)
     bool att_force = false;          // ATT,FORCE ON: push even identical frames (bench timing with static AHRS data)
     bool att_ahead = true;           // ATT,AHEAD: draw the next live frame in the last ~draw time of the running partial
     bool att_key_abort = true;       // ATT,KEYABORT: a key stomps a running attitude partial (RST), even with ABORT OFF

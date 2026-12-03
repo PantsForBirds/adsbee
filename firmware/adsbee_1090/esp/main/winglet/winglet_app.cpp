@@ -1,6 +1,7 @@
 #include "winglet_app.hh"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <new>
 #include <strings.h>
@@ -239,7 +240,6 @@ void WingletApp::Update() {
     d.fusion.SetGnss(rp2040.gnss_fix_valid, static_cast<float>(rp2040.gnss_speed_kts) * kKnotsToMetersPerSecond,
                      rp2040.gnss_heading_deg);
     d.fusion.Update();  // drives mmc.Update() internally, then fuses IMU + mag
-    fusion_ms_ = (uint32_t)(esp_timer_get_time() / 1000);
     Esp32HealthMonitor::SetStage(ESP32Health::kStageWPower);
     d.mp.Update();
     d.bq.Update();
@@ -305,6 +305,17 @@ void WingletApp::Update() {
     // UI model: rebuilt from the live sources every 200 ms (alerts, LEDs); a new Warning pushes a frame at once. The UI
     // never drives the buzzer.
     const uint32_t now_ms = (uint32_t)(now / 1000);
+    {
+        // Test input (t-0577, EPD,ATT,RAMP,<deg/s>): pitch a +-10 deg triangle at that rate, roll twice it.
+        const int ramp = d.epd.tuning().att_ramp_dps;
+        if (ramp > 0) {
+            const double ph = std::fmod((double)now_ms * ramp / 1000.0, 40.0);
+            const double pitch = ph < 20 ? ph - 10 : 30 - ph;
+            d.screens.set_ahrs_test(true, pitch, 2 * pitch);
+        } else {
+            d.screens.set_ahrs_test(false);
+        }
+    }
     if (d.screens.IsInitialized()) {
         winglet_ui::UiSources ui_src{
             .dict = adsbee_server.aircraft_dictionary,
@@ -432,13 +443,19 @@ void WingletApp::Update() {
                 d.epd_refresh.NoteUrgent();
             }
         }
+        if (att_live) {
+            // t-0577 instrument: new attitude samples reaching the UI loop, live / steady time
+            const uint64_t fused_us = d.fusion.LastFusedSampleUs();
+            if (fused_us != last_fused_us_) {
+                last_fused_us_ = fused_us;
+                keylat_.OnSourceSample();
+            }
+            keylat_.OnLiveState(now_ms, live_att_.Moving(now_ms));
+        }
         if (att_live && !epd_busy && live_ahead_ == winglet_ui::RefreshKind::kNone) {
             // the newest fused sample (fusion ran earlier in this loop pass), not the one of the last 200 ms frame;
             // not while a frame drawn ahead waits for its push (the frame, and its sample time, are that frame's)
-            d.screens.RefreshAhrs(d.fusion);
-            att_sample_ms_ = fusion_ms_;
-            d.epd_refresh.set_live_due(live_att_.Due(d.screens.ahrs_pitch(), d.screens.ahrs_roll(),
-                                                     d.screens.ahrs_heading(), d.screens.ahrs_valid(), now_ms));
+            RefreshLiveAttitude(now_ms);
         }
         if (!epd_busy) epd_running_live_ = false;
         if (tune.style == epd::Style::kOld) {
@@ -469,7 +486,12 @@ void WingletApp::Update() {
             keylat_.OnDrawTime(d.screens.current_screen(), draw_us);
             if (on_att) att_draw_ms_ = (draw_us + 999) / 1000;
             Esp32HealthMonitor::SetStage(ESP32Health::kStageWEpdPush);
-            return d.epd_refresh.Decide(hash, d.screens.current_screen(), now_ms, d.screens.warning_up());
+            const winglet_ui::RefreshKind kind =
+                d.epd_refresh.Decide(hash, d.screens.current_screen(), now_ms, d.screens.warning_up());
+            // the attitude in this frame is the one on the glass once it is pushed (t-0577)
+            if (on_att && kind != winglet_ui::RefreshKind::kNone)
+                live_att_.Drawn(d.screens.ahrs_pitch(), d.screens.ahrs_roll(), d.screens.ahrs_valid());
+            return kind;
         };
         const auto push = [&](winglet_ui::RefreshKind kind, bool key_frame, bool aborted = false) {
             if (kind == winglet_ui::RefreshKind::kNone) return;
@@ -482,13 +504,12 @@ void WingletApp::Update() {
             }
             if (on_att) {
                 // the attitude on the glass from now (live or not: also a key / urgent frame of the page)
-                const bool steady = !live_att_.Moved(d.screens.ahrs_pitch(), d.screens.ahrs_roll(),
-                                                     d.screens.ahrs_heading(), d.screens.ahrs_valid());
-                live_att_.Pushed(d.screens.ahrs_pitch(), d.screens.ahrs_roll(), d.screens.ahrs_heading(), push_ms);
+                const bool steady = !live_att_.Pushed(push_ms);
                 if (d.epd_refresh.last_was_live() && !key_frame) {
                     epd_running_live_ = kind == winglet_ui::RefreshKind::kPartial;
                     live_push_ms_ = push_ms;
-                    keylat_.OnLivePush(push_ms, att_live ? att_sample_ms_ : push_ms, steady);
+                    keylat_.OnLivePush(push_ms, att_live ? att_sample_ms_ : push_ms, steady, live_att_.pitch,
+                                       live_att_.roll);
                 }
             }
             if (kind == winglet_ui::RefreshKind::kFull) {
@@ -538,17 +559,15 @@ void WingletApp::Update() {
                 // than with a draw after it.
                 const DisplayEpdW21::TimingStat& b = d.epd.timing().busy[(int)DisplayEpdW21::RefreshClass::kPartial];
                 const uint32_t typical_ms = b.n ? b.mean_us() / 1000 : 363;
+                // t-0577: retried every pass until the partial ends (t-0572 gave up after one check, so an attitude
+                // that had not moved enough at that instant waited for the idle panel plus a draw)
                 if (now_ms - live_push_ms_ + att_draw_ms_ + 5 >= typical_ms) {
-                    d.screens.RefreshAhrs(d.fusion);
-                    att_sample_ms_ = fusion_ms_;
-                    d.epd_refresh.set_live_due(live_att_.Due(d.screens.ahrs_pitch(), d.screens.ahrs_roll(),
-                                                             d.screens.ahrs_heading(), d.screens.ahrs_valid(), now_ms));
+                    RefreshLiveAttitude(now_ms);
                     if (d.epd_refresh.WantsFrame(d.screens.current_screen(), now_ms)) {
                         const winglet_ui::RefreshKind kind = draw_and_decide();
                         if (kind == winglet_ui::RefreshKind::kPartial || kind == winglet_ui::RefreshKind::kFull)
                             live_ahead_ = kind;
                     }
-                    epd_running_live_ = false;  // one draw-ahead per partial (and no key abort of its last ms)
                 }
             }
             // EXPERIMENTAL abort-on-key (t-0560, EPD,ABORT): stomp a running non-key update with the key frame.
@@ -566,6 +585,18 @@ void WingletApp::Update() {
             }
         }
     }
+}
+
+void WingletApp::RefreshLiveAttitude(uint32_t now_ms) {
+    // The newest attitude into the frame (fusion output of this loop pass, or the RAMP test input) and whether it
+    // is worth a frame against the attitude on the glass (t-0572, t-0577).
+    Devices& d = *d_;
+    d.screens.RefreshAhrs(d.fusion);
+    att_sample_ms_ = d.epd.tuning().att_ramp_dps > 0 ? now_ms : (uint32_t)(d.fusion.LastFusedSampleUs() / 1000);
+    const bool at_rest = d.epd.tuning().att_ramp_dps == 0 && d.fusion.GetAhrsStatus().active &&
+                         d.fusion.GetAhrsStatus().at_rest;
+    d.epd_refresh.set_live_due(
+        live_att_.Due(d.screens.ahrs_pitch(), d.screens.ahrs_roll(), d.screens.ahrs_valid(), now_ms, at_rest));
 }
 
 winglet_ui::PanelState WingletApp::PanelStateNow() const {
@@ -610,6 +641,7 @@ bool WingletApp::HandleKeyTest(const char* command) {
         }
         keylat_.set_screen_name([](int s) { return winglet_ui::ScreenName((winglet_ui::ScreenId)s); });
         keylat_.Print([](const char* line) { KEYLAT_PRINTF("%s\r\n", line); });
+        keylat_.SetFifoSamples((uint32_t)(d.fusion.GetAhrsStatus().sample_rate_hz + 0.5f));
         keylat_.PrintScreens([](const char* line) { KEYLAT_PRINTF("%s\r\n", line); });
         const DisplayEpdW21::AbortStats& a = d.epd.abort_stats();
         KEYLAT_PRINTF("KEYLAT: abort tried=%lu stopped=%lu not_stopped=%lu skipped(gap)=%lu skipped(full)=%lu "

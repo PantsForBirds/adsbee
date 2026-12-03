@@ -2,6 +2,7 @@
 #define UI_INPUT_HH_
 
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
 
 // Pure (no ESP-IDF, no I/O) helpers for the Winglet UI loop, kept header-only so
@@ -312,37 +313,66 @@ class RefreshPolicy {
     int live_partials_per_full_ = 0, live_since_full_ = 0;
 };
 
-// Live attitude page (t-0572): when is a new attitude frame worth a push? moved = the attitude changed by at least the
-// threshold since the last pushed sample; else the page falls back to steady_ms (~1 Hz) so a steady aircraft does not
-// keep the panel refreshing. threshold_cdeg 0 = every frame (as fast as the panel allows).
+// Live attitude page (t-0572, t-0577): when is a new attitude frame worth a push? The base is the attitude DRAWN in
+// the frame now on the glass (Drawn() at draw time, Pushed() when that frame is pushed), not a sample taken later.
+// moved = pitch or roll differs from it by >= threshold (0.2 deg; heading is not drawn on the page): due at once,
+// whenever the panel can take a frame. Otherwise, after steady_ms (~1 Hz), a frame is due only if the attitude
+// differs by >= a quarter of the threshold (a slow drift still shows). While the AHRS's rest detector says the board
+// is still (at_rest), only a change >= rest_threshold (0.5 deg) is due and there is no fallback: the attitude of a
+// still board wanders by a few tenths, which must not keep the panel refreshing. Motion clears at_rest at once.
+// threshold_cdeg 0 = every frame (as fast as the panel allows).
 struct LiveAttitude {
-    static constexpr int kDefaultThresholdCdeg = 50;  // 0.5 deg pitch or roll, 1 deg heading
+    static constexpr int kDefaultThresholdCdeg = 20;  // 0.2 deg pitch or roll (t-0572: 0.5 vs the pushed sample)
     static constexpr uint32_t kDefaultSteadyMs = 1000;
+    static constexpr int kDefaultRestThresholdCdeg = 50;
     int threshold_cdeg = kDefaultThresholdCdeg;
+    int rest_threshold_cdeg = kDefaultRestThresholdCdeg;
     uint32_t steady_ms = kDefaultSteadyMs;
     bool have = false;
-    double pitch = 0, roll = 0, hdg = 0;
-    uint32_t pushed_ms = 0;
-    bool Due(double p, double r, double h, bool valid, uint32_t now_ms) const {
-        return Moved(p, r, h, valid) || now_ms - pushed_ms >= steady_ms;
-    }
-    // The attitude moved past the threshold since the last pushed sample (or there is none, or no threshold).
-    bool Moved(double p, double r, double h, bool valid) const {
+    double pitch = 0, roll = 0;          // on the glass
+    uint32_t pushed_ms = 0, moved_ms = 0;  // last push; last push of a moved attitude
+    bool pending = false;                // a drawn frame waits for its push
+    double pend_pitch = 0, pend_roll = 0;
+    bool pend_moved = false;
+    static bool Beyond(double a, double b, double t) { return a - b >= t - 1e-9 || b - a >= t - 1e-9; }  // 1e-9: 10.2 - 10
+    // The attitude differs from the one on the glass by the threshold (or none is on the glass, or no threshold).
+    bool Moved(double p, double r, bool valid) const {
         if (!have || threshold_cdeg <= 0) return true;
         if (!valid) return false;
         const double t = threshold_cdeg / 100.0;
-        double dh = h - hdg;
-        while (dh > 180) dh -= 360;
-        while (dh < -180) dh += 360;
-        return (p - pitch >= t || pitch - p >= t || r - roll >= t || roll - r >= t || dh >= 2 * t || -dh >= 2 * t);
+        return Beyond(p, pitch, t) || Beyond(r, roll, t);
     }
-    void Pushed(double p, double r, double h, uint32_t now_ms) {
+    bool Due(double p, double r, bool valid, uint32_t now_ms, bool at_rest = false) const {
+        if (at_rest && have && threshold_cdeg > 0) {
+            const double t = std::max(threshold_cdeg, rest_threshold_cdeg) / 100.0;
+            return valid && (Beyond(p, pitch, t) || Beyond(r, roll, t));
+        }
+        if (Moved(p, r, valid)) return true;
+        if (now_ms - pushed_ms < steady_ms || !valid) return false;
+        const double t = threshold_cdeg / 400.0;
+        return Beyond(p, pitch, t) || Beyond(r, roll, t);
+    }
+    // A frame showing (p, r) was drawn; it reaches the glass with the next Pushed().
+    void Drawn(double p, double r, bool valid) {
+        pend_moved = Moved(p, r, valid);
+        pend_pitch = p;
+        pend_roll = r;
+        pending = true;
+    }
+    // The drawn frame was pushed. Returns false for a steady (fallback) frame.
+    bool Pushed(uint32_t now_ms) {
+        if (!pending) return false;
+        const bool moved = pend_moved;
         have = true;
-        pitch = p;
-        roll = r;
-        hdg = h;
+        pitch = pend_pitch;
+        roll = pend_roll;
         pushed_ms = now_ms;
+        if (moved) moved_ms = now_ms;
+        pending = false;
+        return moved;
     }
+    // Live (the attitude moved within the last steady_ms) or steady.
+    bool Moving(uint32_t now_ms) const { return have && now_ms - moved_ms < steady_ms; }
 };
 
 }  // namespace winglet_ui

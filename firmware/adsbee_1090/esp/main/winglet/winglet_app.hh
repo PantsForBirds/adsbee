@@ -97,6 +97,7 @@ class WingletApp {
     // frame, and the synthetic key injector (AT+WINGLET_TEST=KEY / KEYS).
     bool HandleKeyTest(const char* command);  // KEYLAT / KEY / KEYS; false: not one of them
     winglet_ui::PanelState PanelStateNow() const;
+    void RefreshLiveAttitude(uint32_t now_ms);
     winglet_ui::KeyLatency keylat_;
     bool epd_running_key_ = false;     // the update running now (or last) was a key / urgent frame
     bool epd_key_outstanding_ = false; // a key frame was pushed and its BUSY end is not seen yet
@@ -106,9 +107,9 @@ class WingletApp {
     bool epd_running_live_ = false;    // the update running now is a live attitude partial (a key may abort it)
     winglet_ui::RefreshKind live_ahead_ = winglet_ui::RefreshKind::kNone;  // live frame drawn ahead, pushed at idle
     uint32_t live_push_ms_ = 0;
-    uint32_t att_sample_ms_ = 0;       // fusion time of the attitude sample drawn last        // when the running live partial was pushed
+    uint32_t att_sample_ms_ = 0;       // fusion time of the attitude sample drawn last
+    uint64_t last_fused_us_ = 0;       // KEYLAT: the fused attitude's sample time last seen        // when the running live partial was pushed
     uint32_t att_draw_ms_ = 50;        // last attitude draw time (ms), for the draw-ahead start
-    uint32_t fusion_ms_ = 0;           // when d.fusion.Update() last ran (the attitude sample's time)
     bool att_lut_on_ = false;          // ATT,LUT applied to the driver while the page is shown
     int att_saved_lut_ = -1;
     uint8_t att_saved_lut_frames_ = 0;

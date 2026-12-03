@@ -65,6 +65,12 @@ class ScreenManager {
     double ahrs_roll() const { return frame_.ahrs.roll_deg; }
     double ahrs_heading() const { return frame_.ahrs.heading_deg; }
     bool ahrs_valid() const { return frame_.ahrs.valid; }
+    // Test input (t-0577, AT+WINGLET_TEST=EPD,ATT,RAMP): the frame shows this attitude instead of the fusion's.
+    void set_ahrs_test(bool on, double pitch_deg = 0, double roll_deg = 0) {
+        ahrs_test_ = on;
+        test_pitch_ = pitch_deg;
+        test_roll_ = roll_deg;
+    }
 
     // Rebuilds the UiFrame from the sources and re-derives (alerts, LEDs) at most every kUpdateMs; returns true if a
     // new Warning appeared or the buzzer state changed (push at once: RefreshPolicy::NoteUrgent()).
@@ -87,6 +93,8 @@ class ScreenManager {
    private:
     void BuildFrame(const UiSources& src);
     void FillAhrs(const SensorFusion& fusion);
+    bool ahrs_test_ = false;
+    double test_pitch_ = 0, test_roll_ = 0;
     Shell* shell_ = nullptr;
     UiWork* work_ = nullptr;
     UiTraffic* traffic_ = nullptr;

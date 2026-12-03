@@ -82,6 +82,33 @@ static void TestTransitionsAndLive() {
         if (g_verbose) printf("  %s\n", x);
     });
     CHECK(saw_draw && saw_live);
+    // t-0577: distinct attitudes (>= 0.05 deg apart), live / steady time (gaps over 1 s not counted), source samples
+    {
+        KeyLatency q;
+        q.OnLivePush(1000, 990, false, 1.0, 2.0);
+        q.OnLivePush(1370, 1360, false, 1.04, 2.0);  // < 0.05 apart: not distinct
+        q.OnLivePush(1740, 1730, false, 1.10, 2.0);
+        q.OnLivePush(2110, 2100, false, 1.10, 1.94);
+        q.OnLivePush(2480, 2470, true, 1.10, 1.94);  // identical
+        CHECK(q.live().distinct == 3 && q.live().n == 5);
+        for (uint32_t t = 1000; t <= 3000; t += 4) q.OnLiveState(t, t < 2500);
+        q.OnLiveState(5000, false);  // a 2 s gap (page left): not counted
+        q.OnLiveState(5004, false);
+        CHECK(q.live().moving_ms == 1496 && q.live().steady_ms == 508);  // each gap counts for the state at its end
+        for (int i = 0; i < 240; i++) q.OnSourceSample();
+        q.SetFifoSamples(120);
+        CHECK(q.live().distinct_x100() == 149);  // 3 in 2.004 s
+        bool saw = false;
+        q.PrintScreens([&](const char* x) {
+            if (strstr(x, "distinct=3 (1.49/s over 2.0 s shown: moving 1.4 s, steady 0.5 s); source 119 new samples/s seen by "
+                          "the UI loop, AHRS FIFO 120 Hz"))
+                saw = true;
+            if (g_verbose) printf("  %s\n", x);
+        });
+        CHECK(saw);
+        q.Reset();
+        CHECK(q.live().distinct == 0 && q.live().moving_ms == 0 && q.live().source_samples == 0);
+    }
     k.Reset();
     CHECK(k.num_trans() == 0 && k.live().n == 0);
     bool named = false;
