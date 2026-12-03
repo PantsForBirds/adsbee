@@ -165,7 +165,7 @@ bool SubGHzRadio::Init() {
     // between uplink and ADSB packets in the payload. syncWord1 is "alternative sync word if non-zero"
     // (rf_prop_cmd.h), so 0 disables uplink reception at the RF core entirely (AT+SUBG_MODE=UAT_RX_NO_UPLINK):
     // no 552-byte receptions and no FEC decode work for uplinks.
-    RF_cmdPropRxAdv.syncWord0 = RawUATADSBPacket::kSyncWordMS32;
+    RF_cmdPropRxAdv.syncWord0 = RawSubGHzPacket::kSyncWordMS32;
     RF_cmdPropRxAdv.syncWord1 = UplinkRxEnabled() ? RawUATUplinkPacket::kSyncWordMS32 : 0;
     if (adsl) {
         // ADS-L syncs on the Manchester coded sync word. The radio stores raw chips; software decodes them.
@@ -400,15 +400,15 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
     // current_packet_len_bytes written by the RF_EventNDataWritten handler. RF events coalesce and
     // arrive via two different SWI objects, so that global is routinely stale here (it can already
     // hold the NEXT packet's length before this one is consumed). A stale 552 would misclassify an
-    // ADS-B reception as an uplink -- overflowing RawUATADSBPacket's copy in the worst case, and
+    // ADS-B reception as an uplink -- overflowing RawSubGHzPacket's copy in the worst case, and
     // costing a multi-ms Reed-Solomon decode of garbage in the main loop even in the best case.
     if (packet_len_bytes != static_cast<uint16_t>(current_packet_len_bytes)) {
         uat_len_mismatch_count = uat_len_mismatch_count + 1;
     }
     switch (packet_len_bytes) {
-        case RawUATADSBPacket::kShortADSBMessageNumBytes:
-        case RawUATADSBPacket::kLongADSBMessageNumBytes: {
-            RawUATADSBPacket raw_packet = RawUATADSBPacket(packet_data, packet_len_bytes);
+        case RawSubGHzPacket::kShortADSBMessageNumBytes:
+        case RawSubGHzPacket::kLongADSBMessageNumBytes: {
+            RawSubGHzPacket raw_packet = RawSubGHzPacket(packet_data, packet_len_bytes);
             raw_packet.sigs_dbm = rssi_dbm;
             raw_packet.mlat_48mhz_64bit_counts = timestamp;
 

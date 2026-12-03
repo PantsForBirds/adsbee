@@ -109,12 +109,12 @@ UATReedSolomon::UATReedSolomon() {
     }
 }
 
-int UATReedSolomon::DecodeShortADSBMessage(uint8_t message_buf[RawUATADSBPacket::kShortADSBMessageNumBytes]) {
+int UATReedSolomon::DecodeShortADSBMessage(uint8_t message_buf[RawSubGHzPacket::kShortADSBMessageNumBytes]) {
     if (message_buf == nullptr) {
         return -1;  // Invalid input.
     }
     // Decode a copy so a rejected frame leaves message_buf untouched for the next format attempt.
-    uint8_t scratch[RawUATADSBPacket::kShortADSBMessageNumBytes];
+    uint8_t scratch[RawSubGHzPacket::kShortADSBMessageNumBytes];
     memcpy(scratch, message_buf, sizeof(scratch));
     int num_bytes_corrected = decode_rs_char(rs_adsb_short, scratch, nullptr, 0);
     if (num_bytes_corrected >= 0 && num_bytes_corrected <= kADSBShortMessageMaxNumByteCorrections &&
@@ -125,13 +125,13 @@ int UATReedSolomon::DecodeShortADSBMessage(uint8_t message_buf[RawUATADSBPacket:
     return -1;
 }
 
-int UATReedSolomon::DecodeLongADSBMessage(uint8_t message_buf[RawUATADSBPacket::kLongADSBMessageNumBytes]) {
+int UATReedSolomon::DecodeLongADSBMessage(uint8_t message_buf[RawSubGHzPacket::kLongADSBMessageNumBytes]) {
     if (message_buf == nullptr) {
         return -1;  // Invalid input.
     }
     // Decode a copy so a rejected frame (e.g. payload type 0, only legal in a basic message) leaves message_buf
     // untouched for the basic-message attempt.
-    uint8_t scratch[RawUATADSBPacket::kLongADSBMessageNumBytes];
+    uint8_t scratch[RawSubGHzPacket::kLongADSBMessageNumBytes];
     memcpy(scratch, message_buf, sizeof(scratch));
     int num_bytes_corrected = decode_rs_char(rs_adsb_long, scratch, nullptr, 0);
     if (num_bytes_corrected >= 0 && num_bytes_corrected <= kLongADSBMessageMaxNumByteCorrections &&
@@ -209,7 +209,7 @@ bool UATReedSolomon::EncodeShortADSBMessage(uint8_t message_buf[]) {
         return false;  // Invalid input.
     }
     encode_rs_char(rs_adsb_short, (unsigned char*)message_buf,
-                   (unsigned char*)(message_buf + RawUATADSBPacket::kShortADSBMessagePayloadNumBytes));
+                   (unsigned char*)(message_buf + RawSubGHzPacket::kShortADSBMessagePayloadNumBytes));
     return true;
 }
 
@@ -218,7 +218,7 @@ bool UATReedSolomon::EncodeLongADSBMessage(uint8_t message_buf[]) {
         return false;  // Invalid input.
     }
     encode_rs_char(rs_adsb_long, (unsigned char*)message_buf,
-                   (unsigned char*)(message_buf + RawUATADSBPacket::kLongADSBMessagePayloadNumBytes));
+                   (unsigned char*)(message_buf + RawSubGHzPacket::kLongADSBMessagePayloadNumBytes));
     return true;
 }
 

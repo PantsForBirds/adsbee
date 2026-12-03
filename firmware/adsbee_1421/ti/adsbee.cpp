@@ -747,7 +747,7 @@ void ADSBee::IngestAndForwardPackets() {
          i++) {
         decoded_uat_adsb_packet.raw.mlat_48mhz_64bit_counts = sub_ghz_time_sync.ToMLAT48MHzCounts(
             static_cast<uint32_t>(decoded_uat_adsb_packet.raw.mlat_48mhz_64bit_counts));
-        if (decoded_uat_adsb_packet.raw.protocol == RawUATADSBPacket::kProtocolADSL) {
+        if (decoded_uat_adsb_packet.raw.protocol == RawSubGHzPacket::kProtocolADSL) {
             aircraft_dictionary.IngestADSLPacket(RawADSLPacket(decoded_uat_adsb_packet.raw));
             aircraft_dictionary.RecordADSLMetrics(0, 1);
         } else {

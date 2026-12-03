@@ -154,16 +154,16 @@ uint16_t WriteBufferAsHexASCII(uint8_t *to_buf, const uint8_t *from_buf, uint16_
     return from_buf_num_bytes * 2;
 }
 
-uint16_t BeastReporter::BuildUATADSBBeastFrame(uint8_t *beast_frame_buf, const RawUATADSBPacket &packet,
+uint16_t BeastReporter::BuildUATADSBBeastFrame(uint8_t *beast_frame_buf, const RawSubGHzPacket &packet,
                                                uint16_t caps) {
     char uat_message_type_char = ' ';
     switch (packet.buffer_len_bytes) {
-        case RawUATADSBPacket::kShortADSBMessageNumBytes:
+        case RawSubGHzPacket::kShortADSBMessageNumBytes:
             // Short UAT ADSB message.
             uat_message_type_char = (caps & kBeastCapUATModeSClock) ? kUATMessageTypeADSBShortModeSClock
                                                                      : kUATMessageTypeADSBShort;
             break;
-        case RawUATADSBPacket::kLongADSBMessageNumBytes:
+        case RawSubGHzPacket::kLongADSBMessageNumBytes:
             // Long UAT ADSB message.
             uat_message_type_char = (caps & kBeastCapUATModeSClock) ? kUATMessageTypeADSBLongModeSClock
                                                                      : kUATMessageTypeADSBLong;

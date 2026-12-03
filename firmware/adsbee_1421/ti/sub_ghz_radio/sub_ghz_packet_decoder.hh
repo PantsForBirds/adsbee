@@ -9,7 +9,7 @@ class SubGHzPacketDecoder {
     // sized to absorb a burst of back-to-back receptions when a loop iteration runs long. The decoded
     // queues sit between two main-loop stages (Update() -> IngestAndForwardPackets()) and never
     // accumulate more than one pass worth of packets, so they stay shallow.
-    static constexpr uint16_t kRawUATADSBPacketQueueDepth = 32;
+    static constexpr uint16_t kRawSubGHzPacketQueueDepth = 32;
     // Every ground uplink slot of one UAT frame: uplinks with errors take longer to decode than a slot lasts.
     static constexpr uint16_t kRawUATUplinkPacketQueueDepth = 32;
     static constexpr uint16_t kDecodedUATADSBPacketQueueDepth = 10;
@@ -19,8 +19,8 @@ class SubGHzPacketDecoder {
     ~SubGHzPacketDecoder() = default;
 
     // Input queues — filled by SubGHzRadio from the RF interrupt callback.
-    PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_queue =
-        PFBQueue<RawUATADSBPacket>({.buf_len_num_elements = kRawUATADSBPacketQueueDepth,
+    PFBQueue<RawSubGHzPacket> raw_uat_adsb_packet_queue =
+        PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kRawSubGHzPacketQueueDepth,
                                     .buffer = raw_uat_adsb_packet_buffer_,
                                     .overwrite_when_full = true});
 
@@ -56,12 +56,12 @@ class SubGHzPacketDecoder {
 
    private:
     void DecodeADSBPackets();
-    // ADS-L packets share the ADS-B queues (RawUATADSBPacket::protocol): erasure repair and CRC instead of FEC.
-    void DecodeADSLPacket(const RawUATADSBPacket& packet);
+    // ADS-L packets share the ADS-B queues (RawSubGHzPacket::protocol): erasure repair and CRC instead of FEC.
+    void DecodeADSLPacket(const RawSubGHzPacket& packet);
     void DecodeUplinkPacket();
 
     uint32_t num_raw_uat_uplink_packets_dropped_logged_ = 0;
-    RawUATADSBPacket raw_uat_adsb_packet_buffer_[kRawUATADSBPacketQueueDepth] = {};
+    RawSubGHzPacket raw_uat_adsb_packet_buffer_[kRawSubGHzPacketQueueDepth] = {};
     RawUATUplinkPacket raw_uat_uplink_packet_buffer_[kRawUATUplinkPacketQueueDepth] = {};
     DecodedUATADSBPacket decoded_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
     DecodedUATUplinkPacket decoded_uat_uplink_packet_buffer_[kDecodedUATUplinkPacketQueueDepth] = {};

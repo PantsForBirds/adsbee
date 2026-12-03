@@ -862,9 +862,9 @@ void ADSBee::IngestAndForwardPackets() {
     // process before dequeueing.
 
     // Ingest new UAT packets into the dictionary and report them. ADS-L packets share the queue (protocol tag).
-    RawUATADSBPacket uat_adsb_packet;
+    RawSubGHzPacket uat_adsb_packet;
     while (raw_uat_adsb_packet_queue.Dequeue(uat_adsb_packet)) {
-        if (uat_adsb_packet.protocol == RawUATADSBPacket::kProtocolADSL) {
+        if (uat_adsb_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
             aircraft_dictionary.IngestADSLPacket(RawADSLPacket(uat_adsb_packet));
         } else {
             DecodedUATADSBPacket decoded_uat_adsb_packet = DecodedUATADSBPacket(uat_adsb_packet);

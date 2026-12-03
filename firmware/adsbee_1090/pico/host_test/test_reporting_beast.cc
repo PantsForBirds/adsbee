@@ -151,12 +151,12 @@ TEST(BeastUtils, BuildFeedStartFrame) {
 }
 
 struct UATADSBPacketBeastTest {
-    RawUATADSBPacket packet;
+    RawSubGHzPacket packet;
     char beast_frame_buf[2 * BeastReporter::kUATADSBBeastFrameMaxLenBytes];
 };
 
 UATADSBPacketBeastTest uat_adsb_tests[] = {
-    {.packet = RawUATADSBPacket("00a66ef135445d525a0c05191190212048006cb82bc4d53a5b2bb0a8ec6e", -60, 0, 0x123456 << 2),
+    {.packet = RawSubGHzPacket("00a66ef135445d525a0c05191190212048006cb82bc4d53a5b2bb0a8ec6e", -60, 0, 0x123456 << 2),
      .beast_frame_buf =
          "1aec730000001234562d"  // Prefix: escape | frame type | uat message type | mlat timestamp | rssi
          "00a66ef135445d525a0c05191190212048006cb82bc4d53a5b2bb0a8ec6e"}};

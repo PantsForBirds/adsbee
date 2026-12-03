@@ -29,14 +29,14 @@ bool SubGHzPacketDecoder::Update() {
 void SubGHzPacketDecoder::DecodeADSBPackets() {
     // Decode incoming UAT ADS-B packets and push valid ones to the output queue.
     while (true) {
-        RawUATADSBPacket packet;
+        RawSubGHzPacket packet;
         uintptr_t key = HwiP_disable();
         bool got_packet = raw_uat_adsb_packet_queue.Dequeue(packet);
         HwiP_restore(key);
         if (!got_packet) {
             break;
         }
-        if (packet.protocol == RawUATADSBPacket::kProtocolADSL) {
+        if (packet.protocol == RawSubGHzPacket::kProtocolADSL) {
             DecodeADSLPacket(packet);
             continue;
         }
@@ -54,7 +54,7 @@ void SubGHzPacketDecoder::DecodeADSBPackets() {
         // would otherwise run (and CONSOLE_INFO would evaluate its arguments) for every packet even
         // with the output suppressed below kInfo.
         if (settings_manager.settings.log_level >= SettingsManager::LogLevel::kInfo) {
-            char raw_packet_buffer[2 * RawUATADSBPacket::kADSBMessageMaxSizeBytes + 1];
+            char raw_packet_buffer[2 * RawSubGHzPacket::kADSBMessageMaxSizeBytes + 1];
             ByteBufferToHexString(raw_packet_buffer, packet.buffer, packet_len_bytes);
             if (decoded_packet.is_valid) {
                 CONSOLE_INFO("SubGHzPacketDecoder::Update",
@@ -70,7 +70,7 @@ void SubGHzPacketDecoder::DecodeADSBPackets() {
     }
 }
 
-void SubGHzPacketDecoder::DecodeADSLPacket(const RawUATADSBPacket& packet) {
+void SubGHzPacketDecoder::DecodeADSLPacket(const RawSubGHzPacket& packet) {
     RawADSLPacket adsl_packet = RawADSLPacket(packet);
     uint16_t num_erasures = adsl_packet.sigq_bits;
     bool valid = adsl_packet.RepairErasures();

@@ -24,7 +24,7 @@
 
 class ADSBee {
    public:
-    static constexpr uint16_t kRawUATADSBPacketQueueDepth = 50;
+    static constexpr uint16_t kRawSubGHzPacketQueueDepth = 50;
     static constexpr uint16_t kRawUATUplinkPacketQueueDepth = 4;
     // Remote ID packets pulled from the ESP32 over SPI, waiting to be decoded into the aircraft dictionary. The ESP32
     // already rate-limits these to ~1 Hz per drone, so a shallow queue suffices.
@@ -502,8 +502,8 @@ class ADSBee {
                          int tl_min_mv = kTLOffsetMinMV, int tl_max_mv = kTLOffsetMaxMV);
 
     // Raw packet intake queues.
-    PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_queue = PFBQueue<RawUATADSBPacket>(
-        {.buf_len_num_elements = kRawUATADSBPacketQueueDepth, .buffer = raw_uat_adsb_packet_queue_buffer_});
+    PFBQueue<RawSubGHzPacket> raw_uat_adsb_packet_queue = PFBQueue<RawSubGHzPacket>(
+        {.buf_len_num_elements = kRawSubGHzPacketQueueDepth, .buffer = raw_uat_adsb_packet_queue_buffer_});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_queue = PFBQueue<RawUATUplinkPacket>(
         {.buf_len_num_elements = kRawUATUplinkPacketQueueDepth, .buffer = raw_uat_uplink_packet_queue_buffer_});
     PFBQueue<RawRemoteIDPacket> raw_remote_id_packet_queue = PFBQueue<RawRemoteIDPacket>(
@@ -609,7 +609,7 @@ class ADSBee {
     RawModeSPacket rx_packet_[BSP::kMaxNumDemodStateMachines];
 
     // Buffer where packets are stored while incoming from the CC1312.
-    RawUATADSBPacket raw_uat_adsb_packet_queue_buffer_[kRawUATADSBPacketQueueDepth];
+    RawSubGHzPacket raw_uat_adsb_packet_queue_buffer_[kRawSubGHzPacketQueueDepth];
     RawUATUplinkPacket raw_uat_uplink_packet_queue_buffer_[kRawUATUplinkPacketQueueDepth];
     RawRemoteIDPacket raw_remote_id_packet_queue_buffer_[kRawRemoteIDPacketQueueDepth];
 

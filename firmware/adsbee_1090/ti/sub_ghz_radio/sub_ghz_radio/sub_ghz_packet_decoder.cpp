@@ -37,7 +37,7 @@ bool SubGHzPacketDecoder::Update() {
 
 void SubGHzPacketDecoder::DecodeADSBPackets() {
     while (true) {
-        RawUATADSBPacket packet;
+        RawSubGHzPacket packet;
         uintptr_t key = HwiP_disable();
         bool got_packet = raw_uat_adsb_packet_queue.Dequeue(packet);
         HwiP_restore(key);
@@ -45,7 +45,7 @@ void SubGHzPacketDecoder::DecodeADSBPackets() {
             break;
         }
         pico_ll.ProcessPendingTransaction();  // Don't keep the RP2040 waiting while a burst is decoded.
-        if (packet.protocol == RawUATADSBPacket::kProtocolADSL) {
+        if (packet.protocol == RawSubGHzPacket::kProtocolADSL) {
             DecodeADSLPacket(packet);
             continue;
         }
@@ -81,7 +81,7 @@ void SubGHzPacketDecoder::DecodeADSBPackets() {
     }
 }
 
-void SubGHzPacketDecoder::DecodeADSLPacket(const RawUATADSBPacket& packet) {
+void SubGHzPacketDecoder::DecodeADSLPacket(const RawSubGHzPacket& packet) {
     RawADSLPacket adsl_packet = RawADSLPacket(packet);
     uint16_t num_erasures = adsl_packet.sigq_bits;
     if (!adsl_packet.RepairErasures()) {

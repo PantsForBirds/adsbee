@@ -230,7 +230,7 @@ class CommsManager {
         PFBQueue<RawModeSPacket>({.buf_len_num_elements = kModeSPacketReportingQueueDepth,
                                   .buffer = mode_s_packet_reporting_queue_buffer_,
                                   .overwrite_when_full = true});
-    PFBQueue<RawUATADSBPacket> uat_adsb_packet_reporting_queue = PFBQueue<RawUATADSBPacket>(
+    PFBQueue<RawSubGHzPacket> uat_adsb_packet_reporting_queue = PFBQueue<RawSubGHzPacket>(
         {.buf_len_num_elements = kUATADSBPacketReportingQueueDepth, .buffer = uat_adsb_packet_reporting_queue_buffer_});
     PFBQueue<RawUATUplinkPacket> uat_uplink_packet_reporting_queue =
         PFBQueue<RawUATUplinkPacket>({.buf_len_num_elements = kUATUplinkPacketReportingQueueDepth,
@@ -243,7 +243,7 @@ class CommsManager {
     // Size of a CompositeArray that holds one full raw report chunk.
     static constexpr uint16_t kRawReportChunkBufBytes =
         sizeof(CompositeArray::RawPackets::Header) + kRawReportMaxModeSPacketsPerUpdate * sizeof(RawModeSPacket) +
-        kRawReportMaxUATADSBPacketsPerUpdate * sizeof(RawUATADSBPacket) +
+        kRawReportMaxUATADSBPacketsPerUpdate * sizeof(RawSubGHzPacket) +
         kRawReportMaxUATUplinkPacketsPerUpdate * sizeof(RawUATUplinkPacket);
 
     /**
@@ -312,7 +312,7 @@ class CommsManager {
 
     // Queue for holding new transponder packets before they get reported.
     RawModeSPacket mode_s_packet_reporting_queue_buffer_[kModeSPacketReportingQueueDepth];
-    RawUATADSBPacket uat_adsb_packet_reporting_queue_buffer_[kUATADSBPacketReportingQueueDepth];
+    RawSubGHzPacket uat_adsb_packet_reporting_queue_buffer_[kUATADSBPacketReportingQueueDepth];
     RawUATUplinkPacket uat_uplink_packet_reporting_queue_buffer_[kUATUplinkPacketReportingQueueDepth];
 
     // Reporting protocol timestamps

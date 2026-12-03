@@ -9,11 +9,11 @@ static constexpr uint16_t kUATSyncNumBits = 36;
 static constexpr uint16_t kUATSyncNumBytes = CeilBitsToBytes(kUATSyncNumBits);
 
 /**
- * A UAT ADS-B packet, and the slot every short sub-GHz packet travels in: ADS-L packets (RawADSLPacket) use the same
- * type, tagged by protocol, so the radio only ever runs one protocol at a time and both share every queue and
- * CompositeArray section.
+ * A raw sub-GHz packet: a UAT ADS-B packet or an ADS-L packet (RawADSLPacket), tagged by protocol. The radio runs one
+ * protocol at a time, and both share every queue and CompositeArray section. UAT ground uplinks have their own type
+ * (RawUATUplinkPacket).
  */
-class RawUATADSBPacket {
+class RawSubGHzPacket {
    public:
     enum Protocol : uint8_t { kProtocolUATADSB = 0, kProtocolADSL = 1 };
 
@@ -47,16 +47,16 @@ class RawUATADSBPacket {
     static constexpr uint16_t kADSBMessageMaxSizeBytes =
         kLongADSBMessagePayloadNumBytes + kLongADSBMessageFECParityNumBytes;  // For convenience.
 
-    RawUATADSBPacket(const char* rx_string, int16_t sigs_dbm_in = INT16_MIN, int16_t sigq_bits_in = INT16_MIN,
+    RawSubGHzPacket(const char* rx_string, int16_t sigs_dbm_in = INT16_MIN, int16_t sigq_bits_in = INT16_MIN,
                      uint64_t mlat_48mhz_64bit_counts = 0);
-    RawUATADSBPacket(uint8_t rx_buffer[kADSBMessageMaxSizeBytes], uint16_t rx_buffer_len_bytes,
+    RawSubGHzPacket(uint8_t rx_buffer[kADSBMessageMaxSizeBytes], uint16_t rx_buffer_len_bytes,
                      int16_t sigs_dbm_in = INT16_MIN, int16_t sigq_bits_in = INT16_MIN,
                      uint64_t mlat_48mhz_64bit_counts = 0);
 
     /**
      * Default constructor.
      */
-    RawUATADSBPacket() {}
+    RawSubGHzPacket() {}
 
     /**
      * Rescales the 48MHz timestamp to a 12MHz timestamp.
@@ -84,7 +84,7 @@ class RawUATADSBPacket {
     uint64_t mlat_48mhz_64bit_counts = 0;
 };
 // protocol and channel sit in what was alignment padding, so the size every queue and CompositeArray uses is unchanged.
-static_assert(sizeof(RawUATADSBPacket) == 64, "RawUATADSBPacket must stay 64 bytes.");
+static_assert(sizeof(RawSubGHzPacket) == 64, "RawSubGHzPacket must stay 64 bytes.");
 
 /**
  * Picks how many bytes to receive after the first 32 sync word bits, while the packet is still arriving (sub-GHz radio
@@ -99,7 +99,7 @@ uint16_t UATMessageLenBytesFromSyncAndPayloadType(uint8_t sync_word_ls4, uint8_t
 
 class DecodedUATADSBPacket {
    public:
-    static constexpr uint16_t kMaxPacketSizeBytes = RawUATADSBPacket::kADSBMessageMaxSizeBytes;
+    static constexpr uint16_t kMaxPacketSizeBytes = RawSubGHzPacket::kADSBMessageMaxSizeBytes;
     static constexpr uint16_t kMaxPacketLenBits = 420;  // 420 bits = 52.5 bytes, round up to 53 bytes.
     static constexpr uint16_t kDebugStrLen = 200;
 
@@ -266,7 +266,7 @@ class DecodedUATADSBPacket {
         uint32_t reserved;  // Currently set to all 0's by transponders for 2005 version of tech manual.
     };
 
-    DecodedUATADSBPacket(const RawUATADSBPacket& packet_in);
+    DecodedUATADSBPacket(const RawSubGHzPacket& packet_in);
     DecodedUATADSBPacket() : raw((char*)"") { debug_string[0] = '\0'; }
     DecodedUATADSBPacket(const char* rx_string, int32_t sigs_dbm = INT32_MIN, int32_t sigq_bits = INT32_MIN,
                          uint64_t mlat_48mhz_64bit_counts = 0);
@@ -296,8 +296,8 @@ class DecodedUATADSBPacket {
     }
 
     int GetBufferLenBytes() const { return raw.buffer_len_bytes; }
-    RawUATADSBPacket GetRaw() const { return raw; }
-    RawUATADSBPacket* GetRawPtr() { return &raw; }
+    RawSubGHzPacket GetRaw() const { return raw; }
+    RawSubGHzPacket* GetRawPtr() { return &raw; }
 
     /**
      * Returns the ICAO address of the aircraft if the packet is valid and has a header, otherwise returns 0.
@@ -323,7 +323,7 @@ class DecodedUATADSBPacket {
     char debug_string[kDebugStrLen] = "";
 
     bool is_valid = false;
-    RawUATADSBPacket raw;
+    RawSubGHzPacket raw;
 
    private:
     /**

@@ -115,11 +115,11 @@ TEST(RawUATUplinkPacket, OversizedInputIsTruncated) {
     EXPECT_EQ(packet2.mlat_48mhz_64bit_counts, 1234u);
 }
 
-TEST(RawUATADSBPacket, OversizedInputIsTruncated) {
+TEST(RawSubGHzPacket, OversizedInputIsTruncated) {
     uint8_t big_buf[100];
     memset(big_buf, 0x55, sizeof(big_buf));
-    RawUATADSBPacket packet(big_buf, sizeof(big_buf), -42, 3, 1234);
-    EXPECT_EQ(packet.buffer_len_bytes, RawUATADSBPacket::kADSBMessageMaxSizeBytes);
+    RawSubGHzPacket packet(big_buf, sizeof(big_buf), -42, 3, 1234);
+    EXPECT_EQ(packet.buffer_len_bytes, RawSubGHzPacket::kADSBMessageMaxSizeBytes);
     EXPECT_EQ(packet.sigs_dbm, -42);
     EXPECT_EQ(packet.sigq_bits, 3);
     EXPECT_EQ(packet.mlat_48mhz_64bit_counts, 1234u);

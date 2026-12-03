@@ -10,8 +10,8 @@ uint16_t BuildRawModeSFrame(const RawModeSPacket& packet, char* raw_frame_buf) {
                     (packet.flags & RawModeSPacket::kFlagNoMlatTimestamp) ? 0 : packet.mlat_48mhz_64bit_counts);
 }
 
-uint16_t BuildRawUATADSBFrame(const RawUATADSBPacket& packet, char* raw_frame_buf) {
-    char data_buf[RawUATADSBPacket::kADSBMessageMaxSizeBytes * kNibblesPerByte + 1] = {'\0'};
+uint16_t BuildRawUATADSBFrame(const RawSubGHzPacket& packet, char* raw_frame_buf) {
+    char data_buf[RawSubGHzPacket::kADSBMessageMaxSizeBytes * kNibblesPerByte + 1] = {'\0'};
     // Write bytes as uppercase.
     ByteBufferToHexString(data_buf, packet.buffer, packet.buffer_len_bytes, true);
     return snprintf(raw_frame_buf, kRawUATADSBFrameMaxNumChars, "#UAT*-%s;(%d,%d,%016llX)\r\n", data_buf,
@@ -38,8 +38,8 @@ uint16_t BuildRawADSLFrame(const RawADSLPacket& packet, char* raw_frame_buf) {
                     packet.mlat_48mhz_64bit_counts);
 }
 
-uint16_t BuildRawSubGHzFrame(const RawUATADSBPacket& packet, char* raw_frame_buf) {
-    if (packet.protocol == RawUATADSBPacket::kProtocolADSL) {
+uint16_t BuildRawSubGHzFrame(const RawSubGHzPacket& packet, char* raw_frame_buf) {
+    if (packet.protocol == RawSubGHzPacket::kProtocolADSL) {
         return BuildRawADSLFrame(RawADSLPacket(packet), raw_frame_buf);
     }
     return BuildRawUATADSBFrame(packet, raw_frame_buf);

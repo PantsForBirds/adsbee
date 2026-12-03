@@ -664,7 +664,7 @@ void ObjectDictionary::UpdateDeviceStatus() {
         .queued_log_messages_packed_size_bytes = static_cast<uint32_t>(num_log_messages * LogMessage::kHeaderSize),
         .num_queued_sc_command_requests = sc_command_request_queue.Length(),
         .pending_raw_packets_len_bytes =
-            static_cast<uint16_t>(raw_uat_adsb_packet_queue.Length() * sizeof(RawUATADSBPacket) +
+            static_cast<uint16_t>(raw_uat_adsb_packet_queue.Length() * sizeof(RawSubGHzPacket) +
                                   raw_uat_uplink_packet_queue.Length() * sizeof(RawUATUplinkPacket) +
                                   sizeof(CompositeArray::RawPackets::Header)),
         .num_raw_uat_adsb_packets = metrics.num_raw_uat_adsb_packets,
