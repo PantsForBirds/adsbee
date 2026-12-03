@@ -42,7 +42,7 @@ SkyDemon, SeeYou Navigator and Enroute read Bluetooth traffic as FLARM NMEA: use
 | Sentence | Sent | Content |
 |---|---|---|
 | `GPRMC`, `GPGGA` | Ownship known and UTC time known (GNSS, or NTP) | Ownship position, speed, track; GNSS altitude (mean sea level) |
-| `PGRMZ` | Ownship from its own ADS-B | Ownship pressure altitude |
+| `PGRMZ` | Ownship from its own ADS-B, or GNSS ownship with ADS-B aircraft nearby (below) | Ownship pressure altitude |
 | `PFLAU` | Always | Heartbeat: number of aircraft received, GPS state. `TX` is 0 and there are no alarms |
 | `PFLAA` | Ownship known, aircraft altitude comparable (below) | One per aircraft, nearest first: position relative to ownship, track, speed, climb, aircraft type, source (ADS-B, ADS-R, TIS-B), signal strength |
 
@@ -55,8 +55,9 @@ else geometric (GNSS) altitude against geometric altitude. Pressure and GNSS alt
 they are never subtracted from each other. An `ICAO` ownship has its own pressure altitude and, once its ADS-B
 velocity messages have given its GNSS minus pressure difference, a geometric one too; so has most traffic. A GNSS
 fix gives an altitude above mean sea level, while ADS-B and Remote ID geometric altitudes are above the WGS84
-ellipsoid (they differ by the local geoid height, up to about 100 m), so a `GNSS` ownship has no altitude to compare
-traffic with yet and sends no `PFLAA`. Aircraft without an altitude in one of ownship's references are counted in
+ellipsoid (they differ by the local geoid height, up to about 100 m); a `GNSS` ownship gets a geometric altitude when
+the receiver reports its geoid height. It also gets a pressure altitude when at least 3 airborne ADS-B aircraft within
+50 NM and 5000 ft of it report both altitudes: their median GNSS minus pressure difference is subtracted. Aircraft without an altitude in one of ownship's references are counted in
 `PFLAU` but get no `PFLAA` (FTD-012 has no "unknown" vertical, and XCSoar drops a `PFLAA` without one).
 
 Horizontal positions are the distance along the WGS84 ellipsoid split into north and east by the direction from
