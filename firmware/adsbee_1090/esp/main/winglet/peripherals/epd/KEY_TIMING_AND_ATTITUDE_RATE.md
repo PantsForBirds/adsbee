@@ -154,3 +154,62 @@ Keys on the busy live page (FORCE): KEYABORT ON: att -> menu Back 5 / 51 / 53 (R
 
 Static RAM (ESP32 1090 image, ram_diff vs 2d5af743): 0 B (Used stat D/IRAM 224270 B both). New state is in the
 PSRAM-allocated WingletApp / Shell; the KEYLAT screen-number names are a const table (flash).
+
+## t-0577: "the attitude page still looks ~1 Hz"
+
+### What the code says (origin winglet/key-latency2)
+
+* **Source**: the attitude comes from the ESP32 AHRS (`SensorFusion::UpdateAhrs`, Fusion library fed from the
+  LSM6DSV FIFO, `GetAhrsStatus().sample_rate_hz`, nominally 120 Hz), run in every WingletApp loop pass before the UI;
+  no RP2040 / GNSS source, no rounding. The output low-pass (`output_tau_s`) only touches slip / turn rate / G, not
+  pitch or roll; the GNSS latency delay line only feeds the GNSS correction.
+* **Path to the page**: `ScreenManager::RefreshAhrs` copies the fusion output into the `UiFrame` right before each
+  live draw (also without FORCE); `Shell::Render` -> `Derive` keeps a pointer to that frame and `DrawAtt` reads
+  `fr.ahrs` directly. Pitch is drawn at 2 px/deg, roll as a rotation (~0.9 px/deg at the ladder's edge).
+* **Steady rule (t-0572)**: a frame was due when pitch or roll differed from the attitude **recorded at push time**
+  by 0.5 deg, else after 1 s. Three flaws: (1) for a drawn-ahead frame that record is the frame after the 200 ms
+  rebuild, not the drawn attitude; (2) the 1 s fallback pushes any pixel change, so a still board wandering
+  +-0.2 deg refreshed ~17 times a minute; (3) the draw-ahead gave up after one check, so a frame not due at that
+  instant waited for the idle panel plus a draw.
+* **t-0572's 2.69 fps** was measured with `EPD,ATT,FORCE,ON` on a board that did not move: the panel cadence. The
+  steady rule with real motion was never measured on hardware.
+* **Host model of the app loop** (120 Hz samples, 200 ms frame rebuild, 50 ms draw, 363 ms partial, draw-ahead),
+  distinct attitudes on the glass per second (`tools/test_ui_input.cpp` TestTiltingBoard):
+
+| input | t-0572 rule | t-0577 rule |
+|---|---|---|
+| ramp 5 / 2 / 1 deg/s | 2.72 / 2.70 / 2.67 | 2.73 / 2.70 / 2.72 |
+| ramp 0.5 deg/s | 1.82 | 2.20 |
+| hand tilt 15 deg in 1.5 s, hold 2 s | 1.42 (all of the motion) | 1.42 |
+| still board, +-0.2 deg wander | 17 pushes / min | 0 |
+
+  So for a hand tilt of 1 deg/s or more the t-0572 rule already pushes at the panel rate: the decision logic is not
+  a 1 Hz limit. What the owner sees has to be checked on the board itself with the instruments below. Likely
+  contributors: tilts slower than ~1 deg/s; during a quick tilt only ~4 frames show (each a 363 ms waveform that
+  itself takes most of the frame period to settle, so the motion reads as steps); a still board's 1 Hz refreshes
+  looking like "the page updates once a second"; and the GS / ALT / TRK tapes, which change with the 1 Hz GNSS.
+
+### What changed (t-0577)
+
+* `LiveAttitude`: the base is the attitude **drawn** in the frame on the glass (`Drawn()` at draw time, committed by
+  `Pushed()`); 0.2 deg on pitch or roll (heading is not drawn); the 1 s fallback needs 0.05 deg. While the AHRS rest
+  detector says the board is still (`at_rest`: gyro < 2 deg/s for 1.5 s) only >= 0.5 deg is due and there is no
+  fallback, so a still board keeps the panel quiet; motion clears `at_rest` at once.
+* The draw-ahead is retried on every loop pass until the running partial ends.
+* `AT+WINGLET_TEST=EPD,ATT,RAMP,<deg/s>` (0 = off, RAM only): the page shows pitch as a +-10 deg triangle at that
+  rate and roll twice it, instead of the AHRS, for timing on the real panel without moving the board.
+* KEYLAT `attitude distinct=N (x/s over T s shown: moving a s, steady b s); source n new samples/s seen by the UI
+  loop, AHRS FIFO f Hz`: distinct attitudes on the glass (>= 0.05 deg apart), the time in the moving / steady
+  states, and how many new attitude samples the UI loop saw per second.
+
+### To measure on board 2 (when it is on adsbee-ci-nuc-0)
+
+```
+AT+WINGLET_TEST=EPD,DEFAULTS            # then open Menu -> Backup attitude
+AT+WINGLET_TEST=EPD,ATT,RAMP,5
+AT+WINGLET_TEST=KEYLAT,RESET            # wait 40 s
+AT+WINGLET_TEST=KEYLAT                  # distinct/s, fps, sample->push, source rate
+AT+WINGLET_TEST=EPD,ATT,RAMP,1          # again; then EPD,ATT,RAMP,0
+```
+By hand (owner): KEYLAT,RESET, tilt the board for 20 s, KEYLAT: `distinct x/s` and `moving` time show what the
+panel did; `source n samples/s` shows whether the AHRS delivered fresh attitude to the UI.
