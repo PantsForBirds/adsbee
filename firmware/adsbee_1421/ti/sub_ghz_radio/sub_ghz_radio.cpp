@@ -5,7 +5,7 @@
 #include "adsbee.hh"
 #include "hal.hh"
 #include "macros.hh"
-#include "uat_packet_decoder.hh"
+#include "sub_ghz_packet_decoder.hh"
 #include "unit_conversions.hh"  // for CeilBitsToBytes
 
 extern "C" {
@@ -101,7 +101,7 @@ void rf_cmd_callback(RF_Handle h, RF_CmdHandle ch, RF_EventMask e) {
                                     0x0F;  // Last 4 bits of sync word are the first 4 bits of the payload.
             uint8_t mdb_type_code = (&(current_read_entry->rxData))[kPartialDataEntryPayloadLenSzBytes + 1] >> 3;
             current_packet_len_bytes =
-                UATPacketDecoder::SyncWordLSBAndMDBTypeCodeToMessageLenBytes(sync_word_ls4, mdb_type_code);
+                SubGHzPacketDecoder::SyncWordLSBAndMDBTypeCodeToMessageLenBytes(sync_word_ls4, mdb_type_code);
 
             rfc_CMD_PROP_SET_LEN_t RF_cmdPropSetLen = {.commandNo = CMD_PROP_SET_LEN,
                                                        .rxLen = (uint16_t)(current_packet_len_bytes)};
@@ -392,7 +392,7 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
         raw_packet.channel = adsl_channel;
         raw_packet.mlat_48mhz_64bit_counts = timestamp;
         adsbee.aircraft_dictionary.RecordADSLMetrics(1, 0);
-        uat_packet_decoder.raw_uat_adsb_packet_queue.Enqueue(raw_packet);
+        sub_ghz_packet_decoder.raw_uat_adsb_packet_queue.Enqueue(raw_packet);
         return true;
     }
 
@@ -413,7 +413,7 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
             raw_packet.mlat_48mhz_64bit_counts = timestamp;
 
             adsbee.aircraft_dictionary.RecordSubGHzMetrics(1, 0, 0, 0);
-            uat_packet_decoder.raw_uat_adsb_packet_queue.Enqueue(raw_packet);
+            sub_ghz_packet_decoder.raw_uat_adsb_packet_queue.Enqueue(raw_packet);
             break;
         }
         case RawUATUplinkPacket::kUplinkMessageNumBytes: {
@@ -427,9 +427,9 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
             raw_packet.mlat_48mhz_64bit_counts = timestamp;
 
             adsbee.aircraft_dictionary.RecordSubGHzMetrics(0, 0, 1, 0);
-            if (!uat_packet_decoder.raw_uat_uplink_packet_queue.Enqueue(raw_packet)) {
-                uat_packet_decoder.num_raw_uat_uplink_packets_dropped =
-                    uat_packet_decoder.num_raw_uat_uplink_packets_dropped + 1;
+            if (!sub_ghz_packet_decoder.raw_uat_uplink_packet_queue.Enqueue(raw_packet)) {
+                sub_ghz_packet_decoder.num_raw_uat_uplink_packets_dropped =
+                    sub_ghz_packet_decoder.num_raw_uat_uplink_packets_dropped + 1;
             }
             break;
         }

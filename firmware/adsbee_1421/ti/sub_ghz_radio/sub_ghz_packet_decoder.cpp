@@ -1,4 +1,4 @@
-#include "uat_packet_decoder.hh"
+#include "sub_ghz_packet_decoder.hh"
 
 #include <ti/drivers/dpl/HwiP.h>
 
@@ -13,20 +13,20 @@
 // with) a half-updated head/tail. Do NOT use PFBQueue's is_thread_safe flag here -- its mutex
 // backend is a no-op stub on this platform and a blocking mutex would deadlock in ISR context.
 
-bool UATPacketDecoder::Update() {
+bool SubGHzPacketDecoder::Update() {
     DecodeADSBPackets();
     DecodeUplinkPacket();
 
     uint32_t num_dropped = num_raw_uat_uplink_packets_dropped;
     if (num_dropped != num_raw_uat_uplink_packets_dropped_logged_) {
-        CONSOLE_WARNING("UATPacketDecoder::Update", "Dropped %lu UAT uplinks: decoder queue full.",
+        CONSOLE_WARNING("SubGHzPacketDecoder::Update", "Dropped %lu UAT uplinks: decoder queue full.",
                         num_dropped - num_raw_uat_uplink_packets_dropped_logged_);
         num_raw_uat_uplink_packets_dropped_logged_ = num_dropped;
     }
     return true;
 }
 
-void UATPacketDecoder::DecodeADSBPackets() {
+void SubGHzPacketDecoder::DecodeADSBPackets() {
     // Decode incoming UAT ADS-B packets and push valid ones to the output queue.
     while (true) {
         RawUATADSBPacket packet;
@@ -46,7 +46,7 @@ void UATPacketDecoder::DecodeADSBPackets() {
         if (decoded_packet.is_valid) {
             leds.FlashLED(bsp.kSubGLEDPin, 50);
             if (!decoded_uat_adsb_packet_out_queue.Enqueue(decoded_packet)) {
-                CONSOLE_ERROR("UATPacketDecoder::Update", "UAT ADS-B decoded output queue overflowed.");
+                CONSOLE_ERROR("SubGHzPacketDecoder::Update", "UAT ADS-B decoded output queue overflowed.");
             }
         }
 
@@ -57,20 +57,20 @@ void UATPacketDecoder::DecodeADSBPackets() {
             char raw_packet_buffer[2 * RawUATADSBPacket::kADSBMessageMaxSizeBytes + 1];
             ByteBufferToHexString(raw_packet_buffer, packet.buffer, packet_len_bytes);
             if (decoded_packet.is_valid) {
-                CONSOLE_INFO(
-                    "UATPacketDecoder::Update", "-[%dFIXD     ] mdb_tc=%d icao=0x%06x len=%d buf=%s rssi=%d ts=%lu",
-                    decoded_packet.raw.sigq_bits, decoded_packet.header.mdb_type_code,
-                    decoded_packet.header.icao_address, packet_len_bytes, raw_packet_buffer, packet.sigs_dbm,
-                    packet.mlat_48mhz_64bit_counts);
+                CONSOLE_INFO("SubGHzPacketDecoder::Update",
+                             "-[%dFIXD     ] mdb_tc=%d icao=0x%06x len=%d buf=%s rssi=%d ts=%lu",
+                             decoded_packet.raw.sigq_bits, decoded_packet.header.mdb_type_code,
+                             decoded_packet.header.icao_address, packet_len_bytes, raw_packet_buffer, packet.sigs_dbm,
+                             packet.mlat_48mhz_64bit_counts);
             } else {
-                CONSOLE_INFO("UATPacketDecoder::Update", "-[     INVLD] len=%d buf=%s rssi=%d ts=%lu", packet_len_bytes,
-                             raw_packet_buffer, packet.sigs_dbm, packet.mlat_48mhz_64bit_counts);
+                CONSOLE_INFO("SubGHzPacketDecoder::Update", "-[     INVLD] len=%d buf=%s rssi=%d ts=%lu",
+                             packet_len_bytes, raw_packet_buffer, packet.sigs_dbm, packet.mlat_48mhz_64bit_counts);
             }
         }
     }
 }
 
-void UATPacketDecoder::DecodeADSLPacket(const RawUATADSBPacket& packet) {
+void SubGHzPacketDecoder::DecodeADSLPacket(const RawUATADSBPacket& packet) {
     RawADSLPacket adsl_packet = RawADSLPacket(packet);
     uint16_t num_erasures = adsl_packet.sigq_bits;
     bool valid = adsl_packet.RepairErasures();
@@ -81,25 +81,25 @@ void UATPacketDecoder::DecodeADSLPacket(const RawUATADSBPacket& packet) {
         decoded_packet.raw = adsl_packet;
         decoded_packet.is_valid = true;
         if (!decoded_uat_adsb_packet_out_queue.Enqueue(decoded_packet)) {
-            CONSOLE_ERROR("UATPacketDecoder::Update", "UAT ADS-B decoded output queue overflowed.");
+            CONSOLE_ERROR("SubGHzPacketDecoder::Update", "UAT ADS-B decoded output queue overflowed.");
         }
     }
     if (settings_manager.settings.log_level >= SettingsManager::LogLevel::kInfo) {
         if (valid) {
             char hex[2 * RawADSLPacket::kMaxPacketLenBytes + 1];
             ByteBufferToHexString(hex, adsl_packet.buffer, adsl_packet.buffer_len_bytes);
-            CONSOLE_INFO("UATPacketDecoder::Update", "~[%dFIXD     ] len=%d buf=%s rssi=%d ch=%d ts=%lu",
+            CONSOLE_INFO("SubGHzPacketDecoder::Update", "~[%dFIXD     ] len=%d buf=%s rssi=%d ch=%d ts=%lu",
                          adsl_packet.sigq_bits, adsl_packet.buffer_len_bytes, hex, adsl_packet.sigs_dbm,
                          adsl_packet.channel, (uint32_t)adsl_packet.mlat_48mhz_64bit_counts);
         } else {
-            CONSOLE_INFO("UATPacketDecoder::Update", "~[     INVLD] len=%d erasures=%d rssi=%d ts=%lu",
+            CONSOLE_INFO("SubGHzPacketDecoder::Update", "~[     INVLD] len=%d erasures=%d rssi=%d ts=%lu",
                          packet.buffer_len_bytes, num_erasures, packet.sigs_dbm,
                          (uint32_t)packet.mlat_48mhz_64bit_counts);
         }
     }
 }
 
-void UATPacketDecoder::DecodeUplinkPacket() {
+void SubGHzPacketDecoder::DecodeUplinkPacket() {
     // Decode one incoming UAT uplink packet and push it to the output queue if valid.
     RawUATUplinkPacket packet;
     uintptr_t key = HwiP_disable();
@@ -113,20 +113,19 @@ void UATPacketDecoder::DecodeUplinkPacket() {
     if (decoded_packet.is_valid) {
         leds.FlashLED(bsp.kSubGLEDPin, 50);
         if (!decoded_uat_uplink_packet_out_queue.Enqueue(decoded_packet)) {
-            CONSOLE_ERROR("UATPacketDecoder::Update", "UAT uplink decoded output queue overflowed.");
+            CONSOLE_ERROR("SubGHzPacketDecoder::Update", "UAT uplink decoded output queue overflowed.");
         }
     }
 
     // Per-packet prints, gated on log level up front (mirrors the ADS-B path above).
     if (settings_manager.settings.log_level >= SettingsManager::LogLevel::kInfo) {
         if (decoded_packet.is_valid) {
-            CONSOLE_INFO("UATPacketDecoder::Update", "+[%02dFIXD     ] len=%d rssi=%d ts=%lu",
-                         decoded_packet.raw.sigq_bits, RawUATUplinkPacket::kUplinkMessageNumBytes,
-                         packet.sigs_dbm, packet.mlat_48mhz_64bit_counts);
-        } else {
-            CONSOLE_INFO("UATPacketDecoder::Update", "+[     INVLD] len=%d rssi=%d ts=%lu",
-                         RawUATUplinkPacket::kUplinkMessageNumBytes, packet.sigs_dbm,
+            CONSOLE_INFO("SubGHzPacketDecoder::Update", "+[%02dFIXD     ] len=%d rssi=%d ts=%lu",
+                         decoded_packet.raw.sigq_bits, RawUATUplinkPacket::kUplinkMessageNumBytes, packet.sigs_dbm,
                          packet.mlat_48mhz_64bit_counts);
+        } else {
+            CONSOLE_INFO("SubGHzPacketDecoder::Update", "+[     INVLD] len=%d rssi=%d ts=%lu",
+                         RawUATUplinkPacket::kUplinkMessageNumBytes, packet.sigs_dbm, packet.mlat_48mhz_64bit_counts);
         }
     }
 }
