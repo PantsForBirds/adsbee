@@ -6,6 +6,7 @@
 #include <functional>  // for strtoull
 
 #include "crc.hh"
+#include "settings/gnss_settings_options.hh"
 #include "macros.hh"
 #include "altitude_filter.hh"
 #include "geo_utils.hh"  // FloatDegToAWB
@@ -18,7 +19,7 @@
 #endif
 
 // Change this when settings format changes! A mismatched version resets all settings to factory defaults on boot.
-static constexpr uint32_t kSettingsVersion = 8;
+static constexpr uint32_t kSettingsVersion = 9;
 static constexpr uint32_t kDeviceInfoVersion = 2;
 
 // Leading word of a valid settings blob. Deliberately not 0x00000000 or 0xFFFFFFFF so that blank,
@@ -26,11 +27,10 @@ static constexpr uint32_t kDeviceInfoVersion = 2;
 // struct. Paired with the trailing CRC32; see SettingsManager::Settings::IsValid().
 static constexpr uint32_t kSettingsMagic = 0x14215E77;
 
-class SettingsManager {
+class SettingsManager : public GNSSSettingsOptions {
    public:
     // Serial Interface enum and string conversion array.
     enum SerialInterface : uint16_t { kConsole = 0, kNumSerialInterfaces };
-
     // Maximum number of sinks that can be passed to CommsManager::UpdateReporting() in a single call.
     // The 1421 has no IP feeds, so this is just the serial interface count. Per-protocol sink arrays in
     // the shared comms_reporting.cpp are sized with this.
@@ -149,6 +149,7 @@ class SettingsManager {
         // Single source of truth for the console boot baud rate: CommsManagerConfig defaults to this,
         // and Apply() falls back to it if the stored rate isn't whitelisted.
         static constexpr uint32_t kDefaultUARTBaudRate = 1000000;
+        static constexpr uint32_t kDefaultGNSSBaudRate = 9600;
 
         // Network-related string length constants. The 1421 has no network interfaces, but
         // common/coprocessor/object_dictionary.hh (pulled in via spi_coprocessor_packet.hh from
@@ -219,6 +220,14 @@ class SettingsManager {
         // lights them).
         bool led_enabled = true;
 
+        // GNSS receiver on UART1 (AT+GNSS, AT+BAUD_RATE=GNSS), added in version 9.
+        bool gnss_enabled = false;
+        GNSSReceiverType gnss_receiver_type = kGNSSReceiverNone;
+        bool gnss_notify = false;
+        bool gnss_diagnostics = false;
+        GNSSAntennaMode gnss_antenna = kGNSSAntennaUnknown;
+        uint32_t gnss_baud_rate = kDefaultGNSSBaudRate;
+
         // Integrity check over every preceding byte. Must stay the last member; stamped by Stamp().
         uint32_t crc = 0;
 
@@ -226,6 +235,19 @@ class SettingsManager {
          * Default constructor.
          */
         Settings() {}
+
+        template <typename Receiver>
+        bool SetGNSS(Receiver& receiver, bool enabled, GNSSReceiverType type, bool notify, bool diagnostics,
+                     GNSSAntennaMode antenna) {
+            enabled = enabled && type != kGNSSReceiverNone;
+            if (!receiver.Configure(enabled, type, {antenna, diagnostics})) return false;
+            gnss_enabled = enabled;
+            gnss_receiver_type = type;
+            gnss_notify = notify;
+            gnss_diagnostics = diagnostics;
+            gnss_antenna = antenna;
+            return true;
+        }
 
         /**
          * The distance filter as Aircraft::IsBeyondDistance() takes it.
@@ -276,24 +298,25 @@ class SettingsManager {
     static constexpr uint16_t kVersion5SettingsSize = 62;
     static constexpr uint16_t kVersion6SettingsSize = 78;
     static constexpr uint16_t kVersion7SettingsSize = 79;
-    static_assert(kSettingsVersion == 8 &&
+    static_assert(kSettingsVersion == 9 &&
                       offsetof(Settings, filter_distance_enabled) == kVersion5SettingsSize - sizeof(uint32_t) &&
                       offsetof(Settings, led_enabled) == kVersion6SettingsSize - sizeof(uint32_t) &&
-                      sizeof(Settings) == kVersion7SettingsSize,
+                      offsetof(Settings, gnss_enabled) == kVersion7SettingsSize - sizeof(uint32_t) &&
+                      sizeof(Settings) == kVersion7SettingsSize + 9,
                   "Settings changed: update MigrateFromOlderVersion.");
 
     /**
-     * Converts a version 5, 6 or 7 settings blob, so a firmware update keeps the user's settings. Fields added since
+     * Converts a version 5 through 8 settings blob, so a firmware update keeps the user's settings. Fields added since
      * take their defaults.
      * @param[in] blob Stored bytes, at least sizeof(Settings) long.
      * @param[out] out Migrated and stamped settings. Untouched unless the blob is an intact older blob.
-     * @retval Version migrated from, or 0 if the blob is not an intact version 5, 6 or 7 blob.
+     * @retval Version migrated from, or 0 if the blob is not an intact version 5 through 8 blob.
      */
     static uint32_t MigrateFromOlderVersion(const uint8_t *blob, Settings &out) {
         static constexpr struct {
             uint32_t version;
             uint16_t size;
-        } kOlderVersions[] = {{5, kVersion5SettingsSize}, {6, kVersion6SettingsSize}, {7, kVersion7SettingsSize}};
+        } kOlderVersions[] = {{5, kVersion5SettingsSize}, {6, kVersion6SettingsSize}, {7, kVersion7SettingsSize}, {8, kVersion7SettingsSize}};
         uint32_t magic, version;
         memcpy(&magic, blob, sizeof(magic));
         memcpy(&version, blob + sizeof(magic), sizeof(version));
@@ -312,13 +335,15 @@ class SettingsManager {
             }
             out = Settings();
             memcpy(static_cast<void *>(&out), blob, field_bytes);
-            float latitude_deg, longitude_deg;
-            const size_t lat_offset = offsetof(Settings, rx_position) + offsetof(RxPosition, latitude_awb);
-            const size_t lon_offset = offsetof(Settings, rx_position) + offsetof(RxPosition, longitude_awb);
-            memcpy(&latitude_deg, blob + lat_offset, sizeof(latitude_deg));
-            memcpy(&longitude_deg, blob + lon_offset, sizeof(longitude_deg));
-            out.rx_position.latitude_awb = FloatDegToAWB(latitude_deg);
-            out.rx_position.longitude_awb = FloatDegToAWB(longitude_deg);
+            if (version < 8) {
+                float latitude_deg, longitude_deg;
+                const size_t lat_offset = offsetof(Settings, rx_position) + offsetof(RxPosition, latitude_awb);
+                const size_t lon_offset = offsetof(Settings, rx_position) + offsetof(RxPosition, longitude_awb);
+                memcpy(&latitude_deg, blob + lat_offset, sizeof(latitude_deg));
+                memcpy(&longitude_deg, blob + lon_offset, sizeof(longitude_deg));
+                out.rx_position.latitude_awb = FloatDegToAWB(latitude_deg);
+                out.rx_position.longitude_awb = FloatDegToAWB(longitude_deg);
+            }
             out.Stamp();
             return older.version;
         }

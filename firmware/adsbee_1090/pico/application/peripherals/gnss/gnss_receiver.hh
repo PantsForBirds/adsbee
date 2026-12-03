@@ -3,7 +3,7 @@
 #include "bsp.hh"
 #include "hardware/irq.h"
 #include "hardware/uart.h"  // For uart_inst_t and UART bring-up in Init().
-#include "nmea_parser.hh"
+#include "gnss/nmea_parser.hh"
 #include "pps_clock.hh"
 #include "pico/stdlib.h"  // For gpio_* and tight_loop_contents() used by subclasses/impl.
 #include "settings.hh"

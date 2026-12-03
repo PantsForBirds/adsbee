@@ -11,7 +11,7 @@
 cmake_minimum_required(VERSION 3.13)
 project(adsbee_1421_host_test CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_BUILD_TYPE "Debug")
 
@@ -36,14 +36,18 @@ add_library(libgtest SHARED IMPORTED)
 set_target_properties(libgtest PROPERTIES IMPORTED_LOCATION ${ADSBEE_MODULES_DIR}/googletest/build/lib/libgtest.so)
 target_link_libraries(host_test PRIVATE libgtest Threads::Threads)
 
+include(${ADSBEE_COMMON_DIR}/gnss/host_test/sources.cmake)
 target_sources(host_test PRIVATE
+    ${GNSS_HOST_TEST_SOURCES}
     ${ADSBEE_1421_TI_DIR}/packet_decoder.cpp  # DecodeOne() only: Update() needs the SDK (left out ON_HOST).
     ${ADSBEE_1421_TI_DIR}/settings/settings_strs.cpp
     ${ADSBEE_COMMON_DIR}/adsb/decode_utils.cpp
     ${ADSBEE_COMMON_DIR}/adsb/mode_s_packet.cpp
+    ${ADSBEE_COMMON_DIR}/utils/geo/geo_utils.cpp
     ${ADSBEE_COMMON_DIR}/utils/buffer_utils.cpp
     ${ADSBEE_COMMON_DIR}/utils/crc/crc.cpp  # crc32_ieee_802_3 for Settings::IsValid(), and the Mode S CRC.
     test_led_blink_args.cc
+    test_gnss_navigation.cc
     test_lr2021_drain_state.cc
     test_lr2021_ook_adsb.cc
     test_lr2021_status_tracker.cc
@@ -63,9 +67,12 @@ set_source_files_properties(${ADSBEE_COMMON_DIR}/adsb/mode_s_packet.cpp PROPERTI
 target_include_directories(host_test PRIVATE
     ${ADSBEE_MODULES_DIR}/googletest/googletest/include
     ${ADSBEE_1421_TI_DIR}
+    ${ADSBEE_COMMON_DIR}
     ${ADSBEE_1421_TI_DIR}/lr2021
+    ${ADSBEE_COMMON_DIR}/gnss
     ${ADSBEE_1421_TI_DIR}/settings
     ${ADSBEE_COMMON_DIR}/adsb
+    ${ADSBEE_COMMON_DIR}/adsb/nasa_cpr
     ${ADSBEE_COMMON_DIR}/comms/uat_uplink
     ${ADSBEE_COMMON_DIR}/utils
     ${ADSBEE_COMMON_DIR}/utils/crc

@@ -15,8 +15,8 @@ TEST(SettingsHash, SameSettingsSameHash) {
 TEST(SettingsHash, DefaultSettingsHashIsPinned) {
     // Changes only with the Settings struct or its defaults.
     SM::Settings settings;
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0xBC2EB462u);
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x322C3110u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0x2D4B35BDu);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xF8123E4Fu);
 }
 
 TEST(SettingsHash, FixedPositionHashIsPinned) {
@@ -25,7 +25,7 @@ TEST(SettingsHash, FixedPositionHashIsPinned) {
     settings.rx_position.source = SM::RxPosition::kPositionSourceFixed;
     settings.rx_position.latitude_awb = 0x1A987654u;   // 37.4 deg.
     settings.rx_position.longitude_awb = 0xA92C5F93u;  // -122.1 deg.
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xFE189BA0u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x5673172Bu);
 }
 
 TEST(SettingsHash, MagicAndStoredCRCDoNotCount) {
@@ -66,6 +66,12 @@ TEST(SettingsHash, EverySettingChangesBothHashes) {
                       [](SM::Settings& s) { s.rx_position.source = SM::RxPosition::kPositionSourceGNSS; });
     ExpectChangesBoth("asterix_sac", [](SM::Settings& s) { s.asterix_sac = 25; });
     ExpectChangesBoth("led_enabled", [](SM::Settings& s) { s.led_enabled = false; });
+    ExpectChangesBoth("gnss_enabled", [](SM::Settings& s) { s.gnss_enabled = true; });
+    ExpectChangesBoth("gnss_receiver_type", [](SM::Settings& s) { s.gnss_receiver_type = SM::kGNSSReceiverUBXMIA; });
+    ExpectChangesBoth("gnss_notify", [](SM::Settings& s) { s.gnss_notify = true; });
+    ExpectChangesBoth("gnss_diagnostics", [](SM::Settings& s) { s.gnss_diagnostics = true; });
+    ExpectChangesBoth("gnss_antenna", [](SM::Settings& s) { s.gnss_antenna = SM::kGNSSAntennaActiveSupervised; });
+    ExpectChangesBoth("gnss_baud_rate", [](SM::Settings& s) { s.gnss_baud_rate = 38400; });
 }
 
 TEST(SettingsHash, ASTERIXSICCountsOnlyInTheFullHash) {

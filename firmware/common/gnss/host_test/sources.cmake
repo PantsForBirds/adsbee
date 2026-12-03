@@ -1,0 +1,10 @@
+set(GNSS_HOST_TEST_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/../nmea_parser.cc
+    ${CMAKE_CURRENT_LIST_DIR}/../ubx_parser.cc
+    ${CMAKE_CURRENT_LIST_DIR}/../ublox_max_m10_diagnostics.cc
+    ${CMAKE_CURRENT_LIST_DIR}/test_nmea_parser.cc
+    ${CMAKE_CURRENT_LIST_DIR}/test_m10_config.cc
+    ${CMAKE_CURRENT_LIST_DIR}/test_m10_diagnostics.cc
+    ${CMAKE_CURRENT_LIST_DIR}/test_ubx_parser.cc
+    ${CMAKE_CURRENT_LIST_DIR}/test_pps_utc_clock.cc
+)

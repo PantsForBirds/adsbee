@@ -825,6 +825,11 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
 #else
         const SettingsManager::RxPosition& rx_position = adsbee.rx_position;
         bool rx_position_available = adsbee.rx_position_available;
+#ifdef ON_TI
+        uint64_t epoch_ms = 0;
+        bool gnss_utc_time_valid = gnss && gnss->GetUTCUnixMs(epoch_ms);
+        uint32_t utc_sec_of_day = epoch_ms / 1000 % 86400;
+#else
         bool gnss_utc_time_valid = gnss != nullptr && gnss->fix().utc_time_valid;
         uint32_t utc_sec_of_day = 0;
         if (gnss_utc_time_valid) {
@@ -832,6 +837,7 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
             utc_sec_of_day = (fix.utc_hour * 60u + fix.utc_minute) * 60u + fix.utc_second +
                              (get_time_since_boot_ms() - fix.last_update_timestamp_ms) / 1000;
         }
+#endif
         bool gnss_geoid_separation_valid = gnss != nullptr && gnss->fix().geoid_separation_valid;
         int32_t gnss_geoid_separation_cm = gnss != nullptr ? gnss->fix().geoid_separation_cm : 0;
         int32_t gnss_altitude_std_dev_cm = 0;
@@ -1011,7 +1017,12 @@ static ASTERIXReporter::Clock GetASTERIXClock() {
                                                  rp2040.gnss_utc_millisecond),
                      get_time_since_boot_ms(), ASTERIXReporter::Clock::kSourceGNSS);
     }
-#elif !defined(ON_TI)
+#elif defined(ON_TI)
+    uint64_t epoch_ms;
+    if (gnss && gnss->GetUTCUnixMs(epoch_ms)) {
+        clock.SetUTC(epoch_ms % 86400000, get_time_since_boot_ms(), ASTERIXReporter::Clock::kSourceGNSS);
+    }
+#else
     // The ESP32 status is read on every main loop pass while the ESP32 is up.
     static constexpr uint32_t kNetworkUTCMaxAgeMs = 10000;
     if (esp32_ll.network_utc_time_valid &&

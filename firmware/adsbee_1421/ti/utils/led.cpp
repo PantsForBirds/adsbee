@@ -8,9 +8,8 @@
 void LEDs::TimerCallback(uintptr_t arg) { static_cast<LEDs*>(reinterpret_cast<void*>(arg))->Update(); }
 
 void LEDs::Init() {
-    // GPIO pins are pre-configured via SysConfig; just turn them all off.
     for (uint16_t i = 0; i < config_.num_leds; i++) {
-        GPIO_write(config_.pins[i], 0);
+        GPIO_setConfig(config_.pins[i], GPIO_CFG_OUTPUT | GPIO_CFG_OUT_STR_MED | GPIO_CFG_OUT_LOW);
     }
     // Schedule Update() to be called from a 1ms repeating ClockP. ClockP periods are in system ticks,
     // which main() sets to 100 us.
