@@ -1193,6 +1193,29 @@ class AircraftDictionary {
         uint16_t corrected_frames[kNumCorrectionKinds] = {0};  // By CorrectionKind.
 
         /**
+         * Takes the counts that only the RP2040 measures (1090 demodulation, raw Mode S frames by source, sub-GHz
+         * frames, bit corrections) from the RP2040's metrics. Everything else, decoded on this processor, stays.
+         * @param[in] rp2040 The RP2040's latest aircraft dictionary metrics.
+         */
+        void TakeRP2040Counts(const Metrics& rp2040) {
+            demods_1090 = rp2040.demods_1090;
+            raw_squitter_frames = rp2040.raw_squitter_frames;
+            raw_extended_squitter_frames = rp2040.raw_extended_squitter_frames;
+            for (uint16_t i = 0; i < kMaxNumSources; i++) {
+                demods_1090_by_source[i] += rp2040.demods_1090_by_source[i];
+                raw_squitter_frames_by_source[i] += rp2040.raw_squitter_frames_by_source[i];
+                raw_extended_squitter_frames_by_source[i] += rp2040.raw_extended_squitter_frames_by_source[i];
+            }
+            raw_uat_adsb_frames = rp2040.raw_uat_adsb_frames;
+            valid_uat_adsb_frames = rp2040.valid_uat_adsb_frames;
+            raw_uat_uplink_frames = rp2040.raw_uat_uplink_frames;
+            valid_uat_uplink_frames = rp2040.valid_uat_uplink_frames;
+            raw_adsl_frames = rp2040.raw_adsl_frames;
+            valid_adsl_frames = rp2040.valid_adsl_frames;
+            for (uint16_t i = 0; i < kNumCorrectionKinds; i++) corrected_frames[i] = rp2040.corrected_frames[i];
+        }
+
+        /**
          * Formats the metrics dictionary into a JSON packet with the following structure.
          * {
          *      "raw_squitter_frames": 10,

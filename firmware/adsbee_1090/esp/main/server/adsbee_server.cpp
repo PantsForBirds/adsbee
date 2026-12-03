@@ -1134,36 +1134,8 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
     if (get_time_since_boot_ms() - adsbee_server.last_rp2040_metrics_timestamp_ms_ > kRP2040MetricsStaleTimeoutMs) {
         adsbee_server.rp2040_aircraft_dictionary_metrics = AircraftDictionary::Metrics();
     }
-    // Steal demods_1090.
-    combined_metrics.demods_1090 = adsbee_server.rp2040_aircraft_dictionary_metrics.demods_1090;
-    for (uint16_t i = 0; i < AircraftDictionary::kMaxNumSources; i++) {
-        combined_metrics.demods_1090_by_source[i] +=
-            adsbee_server.rp2040_aircraft_dictionary_metrics.demods_1090_by_source[i];
-    }
-    // Steal raw_squitter_frames.
-    combined_metrics.raw_squitter_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_squitter_frames;
-    for (uint16_t i = 0; i < AircraftDictionary::kMaxNumSources; i++) {
-        combined_metrics.raw_squitter_frames_by_source[i] +=
-            adsbee_server.rp2040_aircraft_dictionary_metrics.raw_squitter_frames_by_source[i];
-    }
-    // Steal raw_extended_squitter_frames.
-    combined_metrics.raw_extended_squitter_frames =
-        adsbee_server.rp2040_aircraft_dictionary_metrics.raw_extended_squitter_frames;
-    for (uint16_t i = 0; i < AircraftDictionary::kMaxNumSources; i++) {
-        combined_metrics.raw_extended_squitter_frames_by_source[i] +=
-            adsbee_server.rp2040_aircraft_dictionary_metrics.raw_extended_squitter_frames_by_source[i];
-    }
-    // Steal UAT metrics.
-    combined_metrics.raw_uat_adsb_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_uat_adsb_frames;
-    combined_metrics.valid_uat_adsb_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.valid_uat_adsb_frames;
-    combined_metrics.raw_uat_uplink_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_uat_uplink_frames;
-    combined_metrics.valid_uat_uplink_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.valid_uat_uplink_frames;
-    combined_metrics.raw_adsl_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_adsl_frames;
-    combined_metrics.valid_adsl_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.valid_adsl_frames;
-    // Bit error corrections happen on the RP2040.
-    for (uint16_t i = 0; i < AircraftDictionary::kNumCorrectionKinds; i++) {
-        combined_metrics.corrected_frames[i] = adsbee_server.rp2040_aircraft_dictionary_metrics.corrected_frames[i];
-    }
+    // Counts only the RP2040 measures come from its metrics.
+    combined_metrics.TakeRP2040Counts(adsbee_server.rp2040_aircraft_dictionary_metrics);
 
     // Broadcast dictionary metrics over the metrics Websocket.
     char metrics_message[kNetworkMetricsMessageMaxLen];
