@@ -445,7 +445,7 @@ void WingletApp::Update() {
         }
         if (att_live) {
             // t-0577 instrument: new attitude samples reaching the UI loop, live / steady time
-            const uint64_t fused_us = d.fusion.LastFusedSampleUs();
+            const uint64_t fused_us = static_cast<const AHRSSource&>(d.fusion).LastFusedSampleUs();
             if (fused_us != last_fused_us_) {
                 last_fused_us_ = fused_us;
                 keylat_.OnSourceSample();
@@ -592,7 +592,7 @@ void WingletApp::RefreshLiveAttitude(uint32_t now_ms) {
     // is worth a frame against the attitude on the glass (t-0572, t-0577).
     Devices& d = *d_;
     d.screens.RefreshAhrs(d.fusion);
-    att_sample_ms_ = d.epd.tuning().att_ramp_dps > 0 ? now_ms : (uint32_t)(d.fusion.LastFusedSampleUs() / 1000);
+    att_sample_ms_ = d.epd.tuning().att_ramp_dps > 0 ? now_ms : (uint32_t)(static_cast<const AHRSSource&>(d.fusion).LastFusedSampleUs() / 1000);
     const bool at_rest = d.epd.tuning().att_ramp_dps == 0 && d.fusion.GetAhrsStatus().active &&
                          d.fusion.GetAhrsStatus().at_rest;
     d.epd_refresh.set_live_due(
