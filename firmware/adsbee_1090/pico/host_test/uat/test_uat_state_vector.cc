@@ -54,7 +54,7 @@ uint32_t LonDegToAWB24(double lon_deg) {
 
 // Builds and FEC-encodes a basic (payload type 0) UAT ADS-B message and decodes it through the normal FEC path.
 DecodedUATADSBPacket BuildBasicPacket(const UATStateVectorFields& f) {
-    uint8_t buf[RawUATADSBPacket::kShortADSBMessageNumBytes] = {0};
+    uint8_t buf[RawSubGHzPacket::kUATShortADSBMessageNumBytes] = {0};
     SetBits(buf, 0, 5, f.payload_type);
     SetBits(buf, 5, 3, f.address_qualifier);
     SetBits(buf, 8, 24, f.address);
@@ -69,7 +69,7 @@ DecodedUATADSBPacket BuildBasicPacket(const UATStateVectorFields& f) {
     SetBits(buf, 121, 11, f.vertical_velocity_or_av_size);
     SetBits(buf, 132, 4, f.utc_or_tis_b_site_id);
     uat_rs.EncodeShortADSBMessage(buf);
-    return DecodedUATADSBPacket(RawUATADSBPacket(buf, sizeof(buf)));
+    return DecodedUATADSBPacket(RawSubGHzPacket(buf, sizeof(buf)));
 }
 
 UATAircraft IngestAndGet(AircraftDictionary& dictionary, const DecodedUATADSBPacket& packet) {
@@ -253,7 +253,7 @@ uint16_t B40(char c) {
 // field and CSID bit. The state vector is left "not available".
 DecodedUATADSBPacket BuildModeStatusPacket(uint32_t address, uint8_t emitter_category, const char callsign[8],
                                            bool csid) {
-    uint8_t buf[RawUATADSBPacket::kLongADSBMessageNumBytes] = {0};
+    uint8_t buf[RawSubGHzPacket::kUATLongADSBMessageNumBytes] = {0};
     SetBits(buf, 0, 5, 1);  // Payload type 1.
     SetBits(buf, 8, 24, address);
     const uint32_t ms = 17 * 8;  // Mode Status starts at payload byte 18.
@@ -262,7 +262,7 @@ DecodedUATADSBPacket BuildModeStatusPacket(uint32_t address, uint8_t emitter_cat
     SetBits(buf, ms + 32, 16, B40(callsign[5]) * 1600 + B40(callsign[6]) * 40 + B40(callsign[7]));
     SetBits(buf, ms + 78, 1, csid);
     uat_rs.EncodeLongADSBMessage(buf);
-    return DecodedUATADSBPacket(RawUATADSBPacket(buf, sizeof(buf)));
+    return DecodedUATADSBPacket(RawSubGHzPacket(buf, sizeof(buf)));
 }
 }  // namespace
 

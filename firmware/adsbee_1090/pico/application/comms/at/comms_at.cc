@@ -2995,8 +2995,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "SUBG_MODE",
      .min_args = 0,
      .max_args = 1,
-     .help_string = "AT+SUBG_MODE=<mode [UAT_RX ADSL_RX ADSL_RX_868_4]>\r\n\tSet the Sub-GHz receiver protocol mode. "
-                    "UAT_RX receives 978MHz UAT ADS-B and ground uplink messages. ADSL_RX and ADSL_RX_868_4 receive "
+     .help_string = "AT+SUBG_MODE=<mode [UAT_RX ADSL_RX_868_2 ADSL_RX_868_4]>\r\n\tSet the Sub-GHz receiver protocol mode. "
+                    "UAT_RX receives 978MHz UAT ADS-B and ground uplink messages. ADSL_RX_868_2 and ADSL_RX_868_4 receive "
                     "ADS-L on 868.2 or 868.4 MHz (senders alternate between the two, so one channel hears about half "
                     "of their messages). Takes effect immediately; persist with AT+SETTINGS=SAVE.\r\n\t"
                     "AT+SUBG_MODE?\r\n\tQuery the current mode.",

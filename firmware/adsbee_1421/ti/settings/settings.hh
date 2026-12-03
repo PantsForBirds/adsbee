@@ -75,7 +75,7 @@ class SettingsManager {
     enum SubGHzRadioMode : uint8_t {
         kSubGHzRadioModeUATRx = 0,       // UAT (978MHz): ADS-B + ground uplink reception.
         kSubGHzRadioModeUATRxNoUplink,   // UAT (978MHz): ADS-B only, uplink sync word disabled at the RF core.
-        kSubGHzRadioModeADSLRx,          // ADS-L M-band receiver on 868.2 MHz.
+        kSubGHzRadioModeADSLRx868_2MHz,  // ADS-L M-band receiver on 868.2 MHz.
         kSubGHzRadioModeADSLRx868_4MHz,  // ADS-L M-band receiver on 868.4 MHz.
         kNumSubGHzRadioModes
     };

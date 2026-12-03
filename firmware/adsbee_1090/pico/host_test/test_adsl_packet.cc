@@ -301,15 +301,15 @@ TEST(ADSLPacket, SplitDecodeMatchesFromChipsAndFitsTheSharedSlot) {
     }
     RawADSLPacket in_callback;
     ASSERT_TRUE(in_callback.ManchesterDecode(chips.data(), chips.size()));
-    EXPECT_EQ(in_callback.protocol, RawUATADSBPacket::kProtocolADSL);
+    EXPECT_EQ(in_callback.protocol, RawSubGHzPacket::kProtocolADSL);
     EXPECT_EQ(in_callback.sigq_bits, 3);
     in_callback.channel = RawADSLPacket::kChannel868_4MHz;
 
-    PFBQueue<RawUATADSBPacket> queue({.buf_len_num_elements = 4, .buffer = nullptr});
+    PFBQueue<RawSubGHzPacket> queue({.buf_len_num_elements = 4, .buffer = nullptr});
     ASSERT_TRUE(queue.Enqueue(in_callback));
-    RawUATADSBPacket slot;
+    RawSubGHzPacket slot;
     ASSERT_TRUE(queue.Dequeue(slot));
-    ASSERT_EQ(slot.protocol, RawUATADSBPacket::kProtocolADSL);
+    ASSERT_EQ(slot.protocol, RawSubGHzPacket::kProtocolADSL);
 
     RawADSLPacket repaired(slot);
     ASSERT_TRUE(repaired.RepairErasures());
@@ -318,7 +318,7 @@ TEST(ADSLPacket, SplitDecodeMatchesFromChipsAndFitsTheSharedSlot) {
     ASSERT_EQ(repaired.buffer_len_bytes, bytes.size());
     EXPECT_EQ(memcmp(repaired.buffer, bytes.data(), bytes.size()), 0);
     // The erasure positions are cleared once used, so the packet reads like one from FromChips().
-    for (uint16_t i = RawADSLPacket::kErasuresOffsetBytes; i < RawUATADSBPacket::kADSBMessageMaxSizeBytes; i++) {
+    for (uint16_t i = RawADSLPacket::kErasuresOffsetBytes; i < RawSubGHzPacket::kMaxPacketNumBytes; i++) {
         EXPECT_EQ(repaired.buffer[i], 0) << i;
     }
     RawADSLPacket whole;

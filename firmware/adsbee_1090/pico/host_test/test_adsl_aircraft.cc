@@ -135,14 +135,14 @@ TEST(ADSLAircraft, RawFrame) {
 TEST(ADSLAircraft, RawFrameFromTheSharedSubGHzSlot) {
     // RAW reporting reads ADS-L packets from the UAT ADS-B section and picks the line by protocol.
     RawADSLPacket p = Packet("traffic_v0_k0", -61);
-    RawUATADSBPacket slot = p;
+    RawSubGHzPacket slot = p;
     char adsl_line[kRawADSLFrameMaxNumChars];
     char shared_line[kRawUATADSBFrameMaxNumChars];
     uint16_t len = BuildRawSubGHzFrame(slot, shared_line);
     ASSERT_EQ(len, BuildRawADSLFrame(p, adsl_line));
     EXPECT_EQ(std::string(shared_line, len), std::string(adsl_line, len));
 
-    RawUATADSBPacket uat("00a66ef135445d525a0c05191190212048006cb82bc4d53a5b2bb0a8ec6e", -60, 5, 0x123456);
+    RawSubGHzPacket uat("00a66ef135445d525a0c05191190212048006cb82bc4d53a5b2bb0a8ec6e", -60, 5, 0x123456);
     char uat_line[kRawUATADSBFrameMaxNumChars];
     len = BuildRawSubGHzFrame(uat, shared_line);
     ASSERT_EQ(len, BuildRawUATADSBFrame(uat, uat_line));
@@ -151,7 +151,7 @@ TEST(ADSLAircraft, RawFrameFromTheSharedSubGHzSlot) {
 
 TEST(ADSLAircraft, RawFrameOfAnOverlongSlotStopsAt32Bytes) {
     RawADSLPacket p = Packet("traffic_v0_k0", -61);
-    p.buffer_len_bytes = RawUATADSBPacket::kADSBMessageMaxSizeBytes;  // Not from a CC13xx: keep in bounds anyway.
+    p.buffer_len_bytes = RawSubGHzPacket::kMaxPacketNumBytes;  // Not from a CC13xx: keep in bounds anyway.
     char buf[kRawADSLFrameMaxNumChars];
     std::string line(buf, BuildRawADSLFrame(p, buf));
     EXPECT_EQ(line.find(';'), 5 + 2 * RawADSLPacket::kMaxPacketLenBytes);

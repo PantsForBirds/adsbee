@@ -12,7 +12,7 @@
  * optional signature follows without Manchester coding and is not counted in the length byte; receivers may ignore it.
  * Multi-byte fields are little endian with bit fields packed LSB first (spec B.3).
  */
-class RawADSLPacket : public RawUATADSBPacket {
+class RawADSLPacket : public RawSubGHzPacket {
    public:
     // Manchester coding of sync word 0x724B, the 32 chips the radio syncs on.
     static constexpr uint32_t kSyncWordChips = 0x95A69A65;
@@ -34,7 +34,7 @@ class RawADSLPacket : public RawUATADSBPacket {
     static constexpr uint16_t kMaxErasures = 6;
     // Until RepairErasures() runs, erasure bit positions (byte * 8 + bit) sit in the buffer after the packet bytes.
     static constexpr uint16_t kErasuresOffsetBytes = kMaxPacketLenBytes;
-    static_assert(kErasuresOffsetBytes + kMaxErasures <= kADSBMessageMaxSizeBytes);
+    static_assert(kErasuresOffsetBytes + kMaxErasures <= kMaxPacketNumBytes);
 
     enum Channel : uint8_t { kChannel868_2MHz = 0, kChannel868_4MHz = 1, kChannelUnknown = 0xFF };
 
@@ -46,7 +46,7 @@ class RawADSLPacket : public RawUATADSBPacket {
     /**
      * Views a packet from a shared sub-GHz queue as ADS-L. Only meaningful when packet.protocol is kProtocolADSL.
      */
-    explicit RawADSLPacket(const RawUATADSBPacket &packet) : RawUATADSBPacket(packet) {}
+    explicit RawADSLPacket(const RawSubGHzPacket &packet) : RawSubGHzPacket(packet) {}
 
     /**
      * Builds a packet from on-air bytes (length byte first). Used by tests and when reading packets from text.
@@ -89,7 +89,7 @@ class RawADSLPacket : public RawUATADSBPacket {
      */
     bool CRCIsValid() const;
 };
-static_assert(sizeof(RawADSLPacket) == sizeof(RawUATADSBPacket), "RawADSLPacket must fit the shared sub-GHz slot.");
+static_assert(sizeof(RawADSLPacket) == sizeof(RawSubGHzPacket), "RawADSLPacket must fit the shared sub-GHz slot.");
 
 /**
  * Fields of a CRC-checked, descrambled ADS-L packet. Traffic and Status payloads are parsed; other payload types keep

@@ -20,7 +20,7 @@
 #include "packet_decoder.hh"
 #include "sub_ghz_radio.hh"
 #include "mlat_time_sync.hh"
-#include "uat_packet_decoder.hh"
+#include "sub_ghz_packet_decoder.hh"
 
 ADSBee::ADSBee(ADSBeeConfig config) : lr2021(config.lr2021_config), config_(config) {
     aircraft_dictionary.SetAddressParityCorrection(true);
@@ -718,8 +718,8 @@ void ADSBee::IngestAndForwardPackets() {
     // Sub-GHz packets carry radio timer ticks; move them to the Mode S time base. The radio timer and the MLAT timer
     // both run from the 48 MHz crystal, so their offset is fixed until either restarts. With MLAT active, a pair is
     // read every pass and the offset is the one read soonest after a radio timer tick edge (UpdateRatOffset()).
-    uint16_t num_decoded_uat_adsb = uat_packet_decoder.decoded_uat_adsb_packet_out_queue.Length();
-    uint16_t num_decoded_uat_uplink = uat_packet_decoder.decoded_uat_uplink_packet_out_queue.Length();
+    uint16_t num_decoded_uat_adsb = sub_ghz_packet_decoder.decoded_uat_adsb_packet_out_queue.Length();
+    uint16_t num_decoded_uat_uplink = sub_ghz_packet_decoder.decoded_uat_uplink_packet_out_queue.Length();
     MLATTimeSync sub_ghz_time_sync(MLATTimeSync::kMLATTicksPerRATTick);
     if (mlat_active_ || num_decoded_uat_adsb > 0 || num_decoded_uat_uplink > 0) {
         uintptr_t key = HwiP_disable();
@@ -743,18 +743,18 @@ void ADSBee::IngestAndForwardPackets() {
     // Ingest decoded UAT ADS-B packets, and ADS-L packets that share the queue (raw.protocol).
     DecodedUATADSBPacket decoded_uat_adsb_packet;
     for (uint16_t i = 0; i < num_decoded_uat_adsb &&
-                         uat_packet_decoder.decoded_uat_adsb_packet_out_queue.Dequeue(decoded_uat_adsb_packet);
+                         sub_ghz_packet_decoder.decoded_uat_adsb_packet_out_queue.Dequeue(decoded_uat_adsb_packet);
          i++) {
         decoded_uat_adsb_packet.raw.mlat_48mhz_64bit_counts = sub_ghz_time_sync.ToMLAT48MHzCounts(
             static_cast<uint32_t>(decoded_uat_adsb_packet.raw.mlat_48mhz_64bit_counts));
-        if (decoded_uat_adsb_packet.raw.protocol == RawUATADSBPacket::kProtocolADSL) {
+        if (decoded_uat_adsb_packet.raw.protocol == RawSubGHzPacket::kProtocolADSL) {
             aircraft_dictionary.IngestADSLPacket(RawADSLPacket(decoded_uat_adsb_packet.raw));
             aircraft_dictionary.RecordADSLMetrics(0, 1);
         } else {
             aircraft_dictionary.IngestDecodedUATADSBPacket(decoded_uat_adsb_packet);
             aircraft_dictionary.RecordSubGHzMetrics(0, 1, 0, 0);
         }
-        if (!comms_manager.uat_adsb_packet_reporting_queue.Enqueue(decoded_uat_adsb_packet.raw)) {
+        if (!comms_manager.sub_ghz_packet_reporting_queue.Enqueue(decoded_uat_adsb_packet.raw)) {
             comms_manager.uat_report_queue_ovf_count++;  // Counted, not logged (see the Mode S queue above).
         }
     }
@@ -763,7 +763,7 @@ void ADSBee::IngestAndForwardPackets() {
     // decoder, so downstream reporters (e.g. GDL90) can re-decode it without another correction pass.
     DecodedUATUplinkPacket decoded_uat_uplink_packet;
     for (uint16_t i = 0; i < num_decoded_uat_uplink &&
-                         uat_packet_decoder.decoded_uat_uplink_packet_out_queue.Dequeue(decoded_uat_uplink_packet);
+                         sub_ghz_packet_decoder.decoded_uat_uplink_packet_out_queue.Dequeue(decoded_uat_uplink_packet);
          i++) {
         decoded_uat_uplink_packet.raw.mlat_48mhz_64bit_counts = sub_ghz_time_sync.ToMLAT48MHzCounts(
             static_cast<uint32_t>(decoded_uat_uplink_packet.raw.mlat_48mhz_64bit_counts));

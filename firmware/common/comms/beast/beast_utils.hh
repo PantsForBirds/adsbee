@@ -34,7 +34,7 @@ constexpr uint16_t kModeSBeastFrameMaxLenBytes =
     2 * RawModeSPacket::kExtendedSquitterPacketLenBytes /* Longest Mode S data + escapes */;  // [Bytes]
 constexpr uint16_t kUATADSBBeastFrameMaxLenBytes = 1 /* Frame Type */ + 1 /* UAT Message Type */ +
                                                    2 * 6 /* MLAT timestamp + escapes */ + 2 /* RSSI + escape */ +
-                                                   2 * RawUATADSBPacket::kADSBMessageMaxSizeBytes;  // [Bytes]
+                                                   2 * RawSubGHzPacket::kMaxPacketNumBytes;  // [Bytes]
 constexpr uint16_t kUATUplinkBeastFrameMaxLenBytes = 1 /* Frame Type */ + 1 /* UAT Message Type */ +
                                                      2 * 6 /* MLAT timestamp + escapes */ + 2 /* RSSI + escape */ +
                                                      2 * RawUATUplinkPacket::kUplinkMessageNumBytes;  // [Bytes]
@@ -200,14 +200,14 @@ uint16_t BuildModeSIngestBeastFrame(uint8_t *beast_frame_buf, const DecodedModeS
 /**
  * Write a UAT ADSB frame.
  * @param[out] beast_frame_buf Pointer to byte buffer to fill with payload.
- * @param[in] packet Reference to RawUATADSBPacket to write to the buffer. Takes the raw packet (not the decoded one) so
+ * @param[in] packet Reference to RawSubGHzPacket to write to the buffer. Takes the raw packet (not the decoded one) so
  * that callers holding raw packets don't trigger an implicit DecodedUATADSBPacket construction (a full RS decode on
  * FEC-capable platforms) just to build a frame.
  * @param[in] caps Agreed capability bits of the feed; 0 for plain Beast. kBeastCapUATModeSClock only changes the letter:
  * set it only when the packet's timestamp is on the Mode S clock.
  * @retval Number of bytes written to beast_frame_buf.
  */
-uint16_t BuildUATADSBBeastFrame(uint8_t *beast_frame_buf, const RawUATADSBPacket &packet, uint16_t caps = 0);
+uint16_t BuildUATADSBBeastFrame(uint8_t *beast_frame_buf, const RawSubGHzPacket &packet, uint16_t caps = 0);
 
 /**
  * Write a UAT uplink frame.

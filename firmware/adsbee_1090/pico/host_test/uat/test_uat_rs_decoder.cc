@@ -46,10 +46,10 @@ struct CodeParams {
  */
 TEST(UATReedSolomon, RandomFramesNeverDecodeToNonCodewords) {
     const CodeParams codes[] = {
-        {"basic ADS-B RS(30,18)", uat_rs.rs_adsb_short, RawUATADSBPacket::kShortADSBMessagePayloadNumBytes,
-         RawUATADSBPacket::kShortADSBMessageFECParityNumBytes},
-        {"long ADS-B RS(48,34)", uat_rs.rs_adsb_long, RawUATADSBPacket::kLongADSBMessagePayloadNumBytes,
-         RawUATADSBPacket::kLongADSBMessageFECParityNumBytes},
+        {"basic ADS-B RS(30,18)", uat_rs.rs_adsb_short, RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes,
+         RawSubGHzPacket::kUATShortADSBMessageFECParityNumBytes},
+        {"long ADS-B RS(48,34)", uat_rs.rs_adsb_long, RawSubGHzPacket::kUATLongADSBMessagePayloadNumBytes,
+         RawSubGHzPacket::kUATLongADSBMessageFECParityNumBytes},
     };
     const int kNumTrials = 40000;
     for (const auto& code : codes) {
@@ -58,10 +58,10 @@ TEST(UATReedSolomon, RandomFramesNeverDecodeToNonCodewords) {
         int num_accepted = 0;
         int num_bogus = 0;
         for (int trial = 0; trial < kNumTrials; trial++) {
-            uint8_t buf[RawUATADSBPacket::kADSBMessageMaxSizeBytes];
+            uint8_t buf[RawSubGHzPacket::kMaxPacketNumBytes];
             uint16_t len = code.payload_len + code.parity_len;
             for (uint16_t i = 0; i < len; i++) buf[i] = rng.NextByte();
-            uint8_t original[RawUATADSBPacket::kADSBMessageMaxSizeBytes];
+            uint8_t original[RawSubGHzPacket::kMaxPacketNumBytes];
             memcpy(original, buf, len);
 
             int ret = decode_rs_char(code.rs, buf, nullptr, 0);
@@ -84,10 +84,10 @@ TEST(UATReedSolomon, RandomFramesNeverDecodeToNonCodewords) {
  */
 TEST(UATReedSolomon, CorrectsUpToTErrorsAnywhereInFrame) {
     const CodeParams codes[] = {
-        {"basic ADS-B RS(30,18)", uat_rs.rs_adsb_short, RawUATADSBPacket::kShortADSBMessagePayloadNumBytes,
-         RawUATADSBPacket::kShortADSBMessageFECParityNumBytes},
-        {"long ADS-B RS(48,34)", uat_rs.rs_adsb_long, RawUATADSBPacket::kLongADSBMessagePayloadNumBytes,
-         RawUATADSBPacket::kLongADSBMessageFECParityNumBytes},
+        {"basic ADS-B RS(30,18)", uat_rs.rs_adsb_short, RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes,
+         RawSubGHzPacket::kUATShortADSBMessageFECParityNumBytes},
+        {"long ADS-B RS(48,34)", uat_rs.rs_adsb_long, RawSubGHzPacket::kUATLongADSBMessagePayloadNumBytes,
+         RawSubGHzPacket::kUATLongADSBMessageFECParityNumBytes},
         {"uplink block RS(92,72)", uat_rs.rs_uplink, RawUATUplinkPacket::kUplinkMessageBlockPayloadNumBytes,
          RawUATUplinkPacket::kUplinkMessageBlockFECParityNumBytes},
     };

@@ -166,7 +166,7 @@ bool CC1312::Update() {
                 return false;
             }
             if (!CompositeArray::UnpackRawPacketsBufferToQueues(read_buf, sizeof(read_buf), nullptr,
-                                                                &adsbee.raw_uat_adsb_packet_queue,
+                                                                &adsbee.raw_sub_ghz_packet_queue,
                                                                 &adsbee.raw_uat_uplink_packet_queue)) {
                 CONSOLE_ERROR("CC1312::Update", "Failed to unpack raw packets from CC1312.");
                 return false;

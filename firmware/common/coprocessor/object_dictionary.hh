@@ -476,8 +476,8 @@ class ObjectDictionary {
     SettingsManager::DeviceIdentity device_identity = {};
     volatile bool device_identity_valid = false;
 #elif defined(ON_TI)
-    PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_queue =
-        PFBQueue<RawUATADSBPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue =
+        PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
                                     .buffer = raw_uat_adsb_packet_buffer_,
                                     .overwrite_when_full = true});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_queue =
@@ -514,7 +514,7 @@ class ObjectDictionary {
     char network_console_message_buffer_[kNetworkConsoleRxQueueDepth] = {};
 #elif defined(ON_TI)
     // CC1312
-    RawUATADSBPacket raw_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
+    RawSubGHzPacket raw_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
     RawUATUplinkPacket raw_uat_uplink_packet_buffer_[kDecodedUATUplinkPacketQueueDepth] = {};
 #endif
 };

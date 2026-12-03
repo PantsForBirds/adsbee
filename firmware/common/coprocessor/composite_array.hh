@@ -17,7 +17,7 @@
  * zero or more packets of each kind. The buffer starts with a CompositeArray::RawPackets::Header, which describes how
  * many packets of each type are present, followed by arrays of raw packets of each type.
  *
- * The UAT ADS-B section holds every short sub-GHz packet: UAT ADS-B and ADS-L, told apart by RawUATADSBPacket::protocol.
+ * The UAT ADS-B section holds every short sub-GHz packet: UAT ADS-B and ADS-L, told apart by RawSubGHzPacket::protocol.
  */
 class CompositeArray {
    public:
@@ -68,7 +68,7 @@ class CompositeArray {
                 return false;
             }
             uint16_t expected_len_bytes = sizeof(Header) + header->num_mode_s_packets * sizeof(RawModeSPacket) +
-                                          header->num_uat_adsb_packets * sizeof(RawUATADSBPacket) +
+                                          header->num_uat_adsb_packets * sizeof(RawSubGHzPacket) +
                                           header->num_uat_uplink_packets * sizeof(RawUATUplinkPacket) +
                                           header->num_remote_id_packets * sizeof(RawRemoteIDPacket);
             if (len_bytes < expected_len_bytes) {
@@ -89,7 +89,7 @@ class CompositeArray {
 
         Header* header;
         RawModeSPacket* mode_s_packets = nullptr;          // Array of RawModeSPacket structs.
-        RawUATADSBPacket* uat_adsb_packets = nullptr;      // Array of RawUATADSBPacket structs.
+        RawSubGHzPacket* uat_adsb_packets = nullptr;      // Array of RawSubGHzPacket structs.
         RawUATUplinkPacket* uat_uplink_packets = nullptr;  // Array of RawUATUplinkPacket structs.
         RawRemoteIDPacket* remote_id_packets = nullptr;    // Array of RawRemoteIDPacket structs.
     };
@@ -97,7 +97,7 @@ class CompositeArray {
     // Ensure that things are nicely word-aliged so that we can do direct array access without memcpy.
     static_assert(sizeof(RawPackets::Header) % 4 == 0);  // Make sure it's word-aligned.
     static_assert(sizeof(RawModeSPacket) % 4 == 0);
-    static_assert(sizeof(RawUATADSBPacket) % 4 == 0);
+    static_assert(sizeof(RawSubGHzPacket) % 4 == 0);
     static_assert(sizeof(RawUATUplinkPacket) % 4 == 0);
     static_assert(sizeof(RawRemoteIDPacket) % 4 == 0);
 
@@ -125,7 +125,7 @@ class CompositeArray {
      * @param[out] buf Buffer to fill with header and packed packets.
      * @param[out] buf_len_bytes Length of the buffer, in bytes.
      * @param[in] mode_s_queue Pointer to a PFBQueue of RawModeSPacket to dequeue packets from, or nullptr to skip.
-     * @param[in] uat_adsb_queue Pointer to a PFBQueue of RawUATADSBPacket to dequeue packets from, or nullptr to skip.
+     * @param[in] sub_ghz_queue Pointer to a PFBQueue of RawSubGHzPacket to dequeue packets from, or nullptr to skip.
      * @param[in] uat_uplink_queue Pointer to a PFBQueue of RawUATUplinkPacket to dequeue packets from, or nullptr to
      * skip.
      * @param[in] remote_id_queue Pointer to a PFBQueue of RawRemoteIDPacket to dequeue packets from, or nullptr to skip.
@@ -133,7 +133,7 @@ class CompositeArray {
      * @retval CompositeArray::RawPackets struct that describes the contents of the buffer.
      */
     static RawPackets PackRawPacketsBuffer(uint8_t* buf, uint16_t buf_len_bytes, PFBQueue<RawModeSPacket>* mode_s_queue,
-                                           PFBQueue<RawUATADSBPacket>* uat_adsb_queue,
+                                           PFBQueue<RawSubGHzPacket>* sub_ghz_queue,
                                            PFBQueue<RawUATUplinkPacket>* uat_uplink_queue,
                                            PFBQueue<RawRemoteIDPacket>* remote_id_queue = nullptr,
                                            const PackLimits& limits = PackLimits());
@@ -167,7 +167,7 @@ class CompositeArray {
      * @param[in] buf Buffer containing header and packed packets.
      * @param[in] buf_len_bytes Length of the buffer, in bytes.
      * @param[out] mode_s_queue Pointer to a PFBQueue of RawModeSPacket to enqueue packets into, or nullptr to skip.
-     * @param[out] uat_adsb_queue Pointer to a PFBQueue of RawUATADSBPacket to enqueue packets into, or nullptr to skip.
+     * @param[out] sub_ghz_queue Pointer to a PFBQueue of RawSubGHzPacket to enqueue packets into, or nullptr to skip.
      * @param[out] uat_uplink_queue Pointer to a PFBQueue of RawUATUplinkPacket to enqueue packets into, or nullptr to
      * skip.
      * @param[out] remote_id_queue Pointer to a PFBQueue of RawRemoteIDPacket to enqueue packets into, or nullptr to
@@ -179,7 +179,7 @@ class CompositeArray {
      */
     static bool UnpackRawPacketsBufferToQueues(uint8_t* buf, uint16_t buf_len_bytes,
                                                PFBQueue<RawModeSPacket>* mode_s_queue,
-                                               PFBQueue<RawUATADSBPacket>* uat_adsb_queue,
+                                               PFBQueue<RawSubGHzPacket>* sub_ghz_queue,
                                                PFBQueue<RawUATUplinkPacket>* uat_uplink_queue,
                                                PFBQueue<RawRemoteIDPacket>* remote_id_queue = nullptr);
 
@@ -187,14 +187,14 @@ class CompositeArray {
      * Calculates the length in bytes of a raw packet buffer that would be formed by emptying the contents of the
      * provided queues. This function does not modify the queues; it only calculates the size.
      * @param[in] mode_s_queue Pointer to a PFBQueue of RawModeSPacket to count packets from, or nullptr to skip.
-     * @param[in] uat_adsb_queue Pointer to a PFBQueue of RawUATADSBPacket to count packets from, or nullptr to skip.
+     * @param[in] sub_ghz_queue Pointer to a PFBQueue of RawSubGHzPacket to count packets from, or nullptr to skip.
      * @param[in] uat_uplink_queue Pointer to a PFBQueue of RawUATUplinkPacket to count packets from, or nullptr to
      * skip.
      * @param[in] remote_id_queue Pointer to a PFBQueue of RawRemoteIDPacket to count packets from, or nullptr to skip.
      * @retval The total length in bytes, including the header and all packets from the queues.
      */
     static uint16_t CalculateRawPacketsBufferLength(PFBQueue<RawModeSPacket>* mode_s_queue,
-                                                    PFBQueue<RawUATADSBPacket>* uat_adsb_queue,
+                                                    PFBQueue<RawSubGHzPacket>* sub_ghz_queue,
                                                     PFBQueue<RawUATUplinkPacket>* uat_uplink_queue,
                                                     PFBQueue<RawRemoteIDPacket>* remote_id_queue = nullptr);
 

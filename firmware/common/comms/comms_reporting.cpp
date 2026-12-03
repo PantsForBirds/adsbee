@@ -119,7 +119,7 @@ bool CommsManager::SendBufToSinks(const ReportSink* sinks, uint16_t num_sinks, c
 static constexpr size_t kMaxModeSPerCompositeArray =
     (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) / sizeof(RawModeSPacket);
 static constexpr size_t kMaxUATADSBPerCompositeArray =
-    (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) / sizeof(RawUATADSBPacket);
+    (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) / sizeof(RawSubGHzPacket);
 static constexpr size_t kMaxUATUplinkPerCompositeArray =
     (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) /
     sizeof(RawUATUplinkPacket);
@@ -520,7 +520,7 @@ static uint16_t BuildBeastBatch(uint8_t* buf, size_t buf_size, const CompositeAr
     }
     if (protocol != SettingsManager::kBeastNoUAT) {
         for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-            if (packets.uat_adsb_packets[i].protocol != RawUATADSBPacket::kProtocolUATADSB) continue;  // No ADS-L in Beast.
+            if (packets.uat_adsb_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;  // No ADS-L in Beast.
             BUILD_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(buf + batch_len, packets.uat_adsb_packets[i]),
                               BeastReporter::kUATADSBBeastFrameMaxLenBytes);
         }
@@ -601,7 +601,7 @@ bool CommsManager::ReportBeast(const ReportSinkInfo* sinks, uint16_t num_sinks,
         if (protocol != SettingsManager::kBeastNoUAT) {
             for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
                 // No ADS-L in Beast.
-                if (packets.uat_adsb_packets[i].protocol != RawUATADSBPacket::kProtocolUATADSB) continue;
+                if (packets.uat_adsb_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;
                 SEND_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(beast_frame_buf, packets.uat_adsb_packets[i]),
                                  BeastReporter::kUATADSBBeastFrameMaxLenBytes);
             }
