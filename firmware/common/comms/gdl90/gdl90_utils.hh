@@ -1,11 +1,12 @@
 #pragma once
 
+#include <math.h>  // NAN (unavailable AHRS fields).
+
 #include "aircraft_dictionary.hh"
 #include "gnss/gnss_fix.hh"
-#include "macros.hh"    // for MIN macro.
+#include "macros.hh"  // for MIN macro.
+#include "pressure_altitude.hh"
 #include "settings.hh"  // for SettingsManager::RxPosition.
-
-#include <math.h>  // NAN (unavailable AHRS fields).
 
 // GDL90 is implemented based on this spec:
 // https://www.faa.gov/sites/faa.gov/files/air_traffic/technology/adsb/archival/GDL90_Public_ICD_RevA.PDF
@@ -202,6 +203,15 @@ class GDL90Reporter {
     static bool IsValidOwnshipSource(SettingsManager::RxPosition::PositionSource source);
 
     /**
+     * Pressure altitude of a target that reports only a geometric altitude (Remote ID, ADS-L). Without an estimate the
+     * geometric altitude is sent as it is: a target near the receiver stays on the display, off by the local
+     * difference (typically a few hundred feet), rather than without an altitude.
+     */
+    int32_t PressureFt(int32_t geometric_ft) const {
+        return pressure_altitude != nullptr ? pressure_altitude->FromGeometricOrSame(geometric_ft) : geometric_ft;
+    }
+
+    /**
      * Populate an ownship report from the receiver position. This is the single builder for every GDL90 emitter (feed
      * sinks and the WiFi AP broadcast) so they cannot disagree about what counts as ownship.
      *
@@ -210,11 +220,15 @@ class GDL90Reporter {
      * @param[out] data Target report data to fill. Callsign and address type are always written.
      * @param[in] rx_position Receiver position to report.
      * @param[in] rx_position_available Whether rx_position currently holds a fresh position.
+     * @param[in] gnss GNSS fix, for a GNSS position's height above the ellipsoid.
+     * @param[in] pressure_altitude Turns a GNSS position's height into the report's pressure altitude; without an
+     * estimate the altitude is invalid.
      * @retval True if data carries a valid ownship position (also the value for the heartbeat's GPS Position Valid
      * flag), false otherwise.
      */
     static bool BuildOwnshipReportData(GDL90TargetReportData& data, const SettingsManager::RxPosition& rx_position,
-                                       bool rx_position_available);
+                                       bool rx_position_available, const GNSSFix& gnss = GNSSFix(),
+                                       const PressureAltitude& pressure_altitude = PressureAltitude());
 
     /**
      * Write a GDL90 Ownship Geometric Altitude message (ID 11).
@@ -336,6 +350,9 @@ class GDL90Reporter {
                                            const char* device_name = "ADSBee",
                                            const char* device_long_name = "ADSBee",
                                            bool wgs84_geo_alt_datum = true);
+
+    // Turns Remote ID and ADS-L geometric altitudes into pressure altitude; null or no estimate: sent as geometric.
+    const PressureAltitude* pressure_altitude = nullptr;
 
     // Bit Flags for Message ID 0 (Heartbeat).
     bool uat_initialized = true;

@@ -246,9 +246,9 @@ bool GDL90Reporter::IsValidOwnshipSource(SettingsManager::RxPosition::PositionSo
            source == SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO;
 }
 
-bool GDL90Reporter::BuildOwnshipReportData(GDL90TargetReportData& data,
-                                           const SettingsManager::RxPosition& rx_position,
-                                           bool rx_position_available) {
+bool GDL90Reporter::BuildOwnshipReportData(GDL90TargetReportData& data, const SettingsManager::RxPosition& rx_position,
+                                           bool rx_position_available, const GNSSFix& gnss,
+                                           const PressureAltitude& pressure_altitude) {
     data = {};
     memcpy(data.callsign, "ADSBEE  ", sizeof(data.callsign) - 1);
     data.address_type = GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
@@ -261,9 +261,15 @@ bool GDL90Reporter::BuildOwnshipReportData(GDL90TargetReportData& data,
     bool from_tracked_aircraft = rx_position.source == SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO;
     data.latitude_awb = rx_position.latitude_awb;
     data.longitude_awb = rx_position.longitude_awb;
-    // The ownship report altitude is pressure altitude. A GNSS fix carries no baro data, so report it invalid
-    // (INT32_MIN encodes as 0xFFF) rather than substituting geometric altitude or a stale value.
-    data.altitude_ft = from_tracked_aircraft ? rx_position.baro_altitude_ft : INT32_MIN;
+    // Pressure altitude: the tracked aircraft's own, or a GNSS fix's height above the ellipsoid converted; else invalid
+    // (INT32_MIN encodes as 0xFFF), never a geometric altitude.
+    data.altitude_ft = INT32_MIN;
+    int32_t geometric_ft;
+    if (from_tracked_aircraft) {
+        data.altitude_ft = rx_position.baro_altitude_ft;
+    } else if (gnss.HeightAboveEllipsoidFt(rx_position.gnss_altitude_ft, geometric_ft)) {
+        pressure_altitude.FromGeometric(geometric_ft, data.altitude_ft);
+    }
     data.speed_kts = rx_position.speed_kts;
     data.direction_deg = rx_position.heading_deg;
     // Only carry a real ICAO address when bootstrapping off a tracked aircraft; a GNSS ownship is self-assigned.
@@ -451,10 +457,9 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
     data.address_type = GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
     data.latitude_awb = aircraft.latitude_awb;
     data.longitude_awb = aircraft.longitude_awb;
-    // Drones report geometric (WGS84) altitude; GDL90 altitude is nominally pressure altitude, but geometric is the best
-    // value we have for a drone.
-    data.altitude_ft =
-        aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagGNSSAltitudeValid) ? aircraft.gnss_altitude_ft : INT32_MIN;
+    data.altitude_ft = aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagGNSSAltitudeValid)
+                           ? PressureFt(aircraft.gnss_altitude_ft)
+                           : INT32_MIN;
     data.direction_deg = aircraft.direction_deg;
 
     // Only claim the track/heading field holds a true track angle when a direction was actually received: Remote ID
@@ -500,9 +505,9 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
                             : GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
     data.latitude_awb = aircraft.latitude_awb;
     data.longitude_awb = aircraft.longitude_awb;
-    // ADS-L only carries altitude above the WGS-84 ellipsoid; GDL90 expects pressure altitude, so this is approximate.
-    data.altitude_ft =
-        aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid) ? aircraft.gnss_altitude_ft : INT32_MIN;
+    data.altitude_ft = aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid)
+                           ? PressureFt(aircraft.gnss_altitude_ft)
+                           : INT32_MIN;
     data.direction_deg = aircraft.direction_deg;
     data.SetMiscIndicator(aircraft.HasBitFlag(ADSLAircraft::kBitFlagDirectionValid)
                               ? GDL90TargetReportData::kMiscIndicatorTTIsTrueTrackAngle

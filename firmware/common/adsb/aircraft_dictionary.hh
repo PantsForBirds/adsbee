@@ -16,6 +16,7 @@
 #include "json_utils.hh"
 #include "macros.hh"
 #include "mode_s_packet.hh"
+#include "pressure_altitude.hh"
 #include "range_map.hh"
 #include "remote_id_packet.hh"
 #ifdef SWARM_RECORDING
@@ -1759,6 +1760,9 @@ class AircraftDictionary {
     std::pmr::unordered_map<uint32_t, AircraftEntry> dict{&pool_};
 
     Metrics metrics;
+
+    // Geometric to pressure altitude, from the ADS-B aircraft nearby; refilled by Update().
+    PressureAltitude pressure_altitude;
 
     AircraftEntry* lowest_aircraft_entry = nullptr;  // Pointer to the aircraft entry with the lowest valid GNSS
                                                      // altitude. Useful for approximating receiver position.
