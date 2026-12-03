@@ -18,6 +18,7 @@
 #include "peripherals/aht20.hh"
 #include "peripherals/ltr_329.hh"
 #include "peripherals/spa06_003.hh"
+#include "peripherals/winglet_spi_bus.hh"
 #include "sdmmc_cmd.h"
 
 namespace {
@@ -68,6 +69,13 @@ void WingletSelfTest::Run(const char* command) {
         Mag(ArgOr(args, num_args, 0, 20));
     } else if (strcmp(test, "IMU") == 0) {
         Imu(ArgOr(args, num_args, 0, 20));
+    } else if (strcmp(test, "AHRS") == 0 && num_args >= 1 && strcasecmp(args[0], "STATS") == 0) {
+        AhrsStats(num_args >= 2 && strcasecmp(args[1], "RESET") == 0);
+    } else if (strcmp(test, "AHRS") == 0 && num_args >= 1 && strcasecmp(args[0], "GATE") == 0) {
+        if (num_args >= 2) p_.fusion.SetNewTurnGate(strcasecmp(args[1], "NEW") == 0);
+        CONSOLE_PRINTF("AHRS: unaided-turn gate %s (RAM only; OLD is the default)\r\n",
+                       p_.fusion.NewTurnGate() ? "NEW (sustained one-way turn: 20 deg and 2 s one way)"
+                                               : "OLD (turn rate > 0.6 deg/s for 4 s)");
     } else if (strcmp(test, "AHRS") == 0) {
         Ahrs(ArgOr(args, num_args, 0, 10));
     } else if (strcmp(test, "SD") == 0) {
@@ -313,7 +321,11 @@ void WingletSelfTest::Help() {
         "  BATT                     fuel gauge and charger readout",
         "  MAG[,samples]            magnetometer through its revision's bus (default 20 samples)",
         "  IMU[,samples]            accelerometer, gyroscope, temperature and SFLP quaternion at rest",
-        "  AHRS[,s]                 attitude once a second for s seconds (default 10): ESP32 AHRS vs SFLP, rate, cost",
+        "  AHRS[,s]                 attitude once a second for s seconds (default 10): ESP32 AHRS vs SFLP, rate, cost"
+        "                           (one line per second by design; the main loop and the display pause meanwhile)",
+        "  AHRS,STATS[,RESET]       fusion / FIFO / SPI-lock rates and validity since the last STATS (main loop keeps",
+        "                           running: run it while the attitude page refreshes); RESET only clears",
+        "  AHRS,GATE[,OLD|NEW]      unaided-turn validity rule (RAM only, default OLD; NEW = sustained one-way turn)",
         "  SD[,kb]                  card detect, mount, write/read/verify kb KB (default 1024)",
         "  BUZZER[,hz[,ms[,vol%]]]  tone (default 2700 Hz, 500 ms, volume from config)",
         "  SIREN[,ms]               siren sweep (default 3000 ms)",
@@ -542,6 +554,57 @@ void WingletSelfTest::Imu(uint32_t num_samples) {
     const bool pass = read_errors == 0 && a_mean > 900 && a_mean < 1100 && g_max < 5000 && t_mean > -20 &&
                       t_mean < 80 && quat_valid == n && quat_changes > 0 && fabsf(glm::length(q) - 1.0f) < 0.01f;
     CONSOLE_PRINTF("IMU: %s\r\n", PassFail(pass));
+}
+
+void WingletSelfTest::AhrsStats(bool reset_only) {
+    // t-0579: counters since the last call (then cleared), read without stopping the main loop, so the rates are the
+    // ones of the running UI (e.g. the attitude page refreshing back to back).
+    SensorFusion& f = p_.fusion;
+    const SensorFusion::AhrsStatus& st = f.GetAhrsStatus();
+    const Lsm6dsv::FifoStats& fs = p_.imu.GetFifoStats();
+    WingletSpiBus::UserStats bus[WingletSpiBus::kNumUsers];
+    const bool have_bus = WingletSpiBus::GetStats(bus);
+    if (!reset_only) {
+        const double t = (esp_timer_get_time() - st.stats_t0_us) * 1e-6;
+        const double ts = t > 0.001 ? t : 0.001;
+        const uint32_t samples = st.samples - st.stats_samples0;
+        CONSOLE_PRINTF("AHRS STATS: %.1f s | FIFO %.1f samples/s (nominal %.2f Hz), fusion Update %.1f/s, with samples "
+                       "%.1f/s, max gap %.1f ms, max batch %lu, overruns %lu | FIFO reads %lu, lock fails %lu, level "
+                       "max %lu last %lu words\r\n",
+                       t, samples / ts, st.sample_rate_hz, st.updates / ts, st.updates_with_samples / ts,
+                       st.gap_max_us / 1000.0, (unsigned long)st.batch_max, (unsigned long)st.fifo_overruns,
+                       (unsigned long)fs.reads, (unsigned long)fs.bus_fails, (unsigned long)fs.level_max,
+                       (unsigned long)fs.level_last);
+        if (have_bus) {
+            static const char* const kName[WingletSpiBus::kNumUsers] = {"IMU", "EPD"};
+            for (int i = 0; i < WingletSpiBus::kNumUsers; i++) {
+                const WingletSpiBus::UserStats& b = bus[i];
+                CONSOLE_PRINTF("AHRS STATS: SPI lock %s: %lu locks (%.1f/s), %lu waited (max %.2f ms, mean %.3f ms), "
+                               "%lu timeouts, held max %.2f ms mean %.3f ms\r\n",
+                               kName[i], (unsigned long)b.locks, b.locks / ts, (unsigned long)b.waits,
+                               b.wait_max_us / 1000.0, b.waits ? b.wait_sum_us / 1000.0 / b.waits : 0.0,
+                               (unsigned long)b.timeouts, b.hold_max_us / 1000.0,
+                               b.locks ? b.hold_sum_us / 1000.0 / b.locks : 0.0);
+            }
+        }
+        static const char* const kWhy[3] = {"-", "turning without GNSS", "acceleration recovery"};
+        CONSOLE_PRINTF("AHRS STATS: %s, attitude %s%s%s (%.1f s left) | not valid %.1f s: no AHRS %.1f, turn %.1f (%lu "
+                       "arms), recovery %.1f (%lu arms) | turn lpf %.2f dps (limit %.1f), one-way heading %.1f deg (%s gate), "
+                       "GNSS %s, rest %d, acc err %.1f%s%s | R %.1f P %.1f\r\n",
+                       st.active ? "ESP32 AHRS" : "SFLP fallback", f.IsAttitudeValid() ? "valid" : "NOT VALID",
+                       st.invalid_reason ? ": " : "", st.invalid_reason ? kWhy[st.invalid_reason % 3] : "",
+                       st.invalid_left_s, (st.invalid_ms[0] + st.invalid_ms[1] + st.invalid_ms[2]) / 1000.0,
+                       st.invalid_ms[0] / 1000.0, st.invalid_ms[1] / 1000.0, (unsigned long)st.invalid_arms[1],
+                       st.invalid_ms[2] / 1000.0, (unsigned long)st.invalid_arms[2], st.turn_lpf_dps,
+                       f.config().unaided_turn_dps, st.turn_heading_deg, f.NewTurnGate() ? "NEW" : "OLD",
+                       st.gnss_valid ? "on" : "off", st.at_rest, st.accel_error_deg,
+                       st.accel_ignored ? " (ignored)" : "", st.accel_recovery ? " RECOVERY" : "", f.GetRollDeg(),
+                       f.GetPitchDeg());
+    }
+    f.ResetRateStats();
+    p_.imu.ResetFifoStats();
+    WingletSpiBus::ResetStats();
+    if (reset_only) CONSOLE_PRINTF("AHRS STATS: reset\r\n");
 }
 
 void WingletSelfTest::Ahrs(uint32_t duration_s) {

@@ -49,6 +49,7 @@ class WingletSelfTest {
     void Mag(uint32_t num_samples);
     void Imu(uint32_t num_samples);
     void Ahrs(uint32_t duration_s);
+    void AhrsStats(bool reset_only);  // t-0579
     void Sd(uint32_t size_kb);
     void Beep(uint32_t freq_hz, uint32_t duration_ms, uint32_t volume_pct);
     void Siren(uint32_t duration_ms);

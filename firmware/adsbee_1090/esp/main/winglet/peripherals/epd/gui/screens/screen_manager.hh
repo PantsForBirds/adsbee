@@ -65,6 +65,11 @@ class ScreenManager {
     double ahrs_roll() const { return frame_.ahrs.roll_deg; }
     double ahrs_heading() const { return frame_.ahrs.heading_deg; }
     bool ahrs_valid() const { return frame_.ahrs.valid; }
+    // The attitude page's content key beyond the attitude (t-0579: the not-valid text), see AttTag().
+    int ahrs_tag() const {
+        const auto& a = frame_.ahrs;
+        return AttTag(a.valid, a.invalid_reason, a.invalid_left_s, a.pitch_deg, a.roll_deg);
+    }
     // Test input (t-0577, AT+WINGLET_TEST=EPD,ATT,RAMP): the frame shows this attitude instead of the fusion's.
     void set_ahrs_test(bool on, double pitch_deg = 0, double roll_deg = 0) {
         ahrs_test_ = on;

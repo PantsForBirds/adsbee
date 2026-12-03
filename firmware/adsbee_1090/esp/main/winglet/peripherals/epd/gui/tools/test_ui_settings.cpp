@@ -220,11 +220,26 @@ static void TestAttitudeTurnsInvalid() {
     Hints h;
     sh->GetHints(h);
     CHECK(!h.up.on && !h.ok.on && !h.down.on && h.back.on && !strcmp(h.back.w, "Back"));
-    CHECK(InkIn(c, 32, 66, 217, 77) > 50);     // "Attitude not available"
-    CHECK(InkIn(c, 32, 80, 217, 91) > 30);     // "AHRS not valid"
+    CHECK(InkIn(c, 32, 22, 217, 40) > 50);     // "ATTITUDE NOT VALID" (t-0579)
+    CHECK(InkIn(c, 32, 46, 217, 57) > 30);     // the reason: "No attitude data"
     CHECK(InkIn(c, 32, 165, 217, 175) > 50);   // footer: "This page leaves the menu ..."
-    CHECK(InkIn(c, 32, 14, 217, 64) == 0);     // no ADI, tapes or readouts left behind
-    CHECK(InkIn(c, 32, 92, 217, 151) == 0);
+    CHECK(InkIn(c, 32, 14, 217, 21) == 0);     // no ADI, tapes or readouts left behind
+    CHECK(InkIn(c, 32, 59, 217, 151) == 0);    // (no reason given: no countdown, no numbers)
+    {
+        // turning without GNSS: the reason, the countdown and the live pitch / roll (t-0579)
+        UiFrame f2 = fr;
+        f2.ahrs.invalid_reason = 1;
+        f2.ahrs.invalid_left_s = 6.2;
+        f2.seq++;
+        Canvas c3(176, 264, kRotate270, kWhite);
+        sh->Render(c3, f2);
+        CHECK(InkIn(c3, 32, 59, 217, 70) > 30);    // "the level would drift"
+        CHECK(InkIn(c3, 32, 80, 217, 104) > 50);   // "Valid again in 7 s"
+        CHECK(InkIn(c3, 32, 114, 217, 125) > 30);  // "Pitch .. Roll .."
+        CHECK(InkIn(c3, 67, 126, 171, 134) == 0);  // still no horizon
+        fr.seq = f2.seq + 1;
+    }
+    sh->Render(c, fr);
     CHECK(InkIn(c, 31, 0, 218, 12) > 1000);    // title bar and NOT FOR NAVIGATION stay
     CHECK(InkIn(c, 31, 152, 218, 163) > 1000);
 

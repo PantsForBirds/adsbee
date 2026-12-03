@@ -490,7 +490,8 @@ void WingletApp::Update() {
                 d.epd_refresh.Decide(hash, d.screens.current_screen(), now_ms, d.screens.warning_up());
             // the attitude in this frame is the one on the glass once it is pushed (t-0577)
             if (on_att && kind != winglet_ui::RefreshKind::kNone)
-                live_att_.Drawn(d.screens.ahrs_pitch(), d.screens.ahrs_roll(), d.screens.ahrs_valid());
+                live_att_.Drawn(d.screens.ahrs_pitch(), d.screens.ahrs_roll(), d.screens.ahrs_valid(),
+                               d.screens.ahrs_tag());
             return kind;
         };
         const auto push = [&](winglet_ui::RefreshKind kind, bool key_frame, bool aborted = false) {
@@ -596,7 +597,8 @@ void WingletApp::RefreshLiveAttitude(uint32_t now_ms) {
     const bool at_rest = d.epd.tuning().att_ramp_dps == 0 && d.fusion.GetAhrsStatus().active &&
                          d.fusion.GetAhrsStatus().at_rest;
     d.epd_refresh.set_live_due(
-        live_att_.Due(d.screens.ahrs_pitch(), d.screens.ahrs_roll(), d.screens.ahrs_valid(), now_ms, at_rest));
+        live_att_.Due(d.screens.ahrs_pitch(), d.screens.ahrs_roll(), d.screens.ahrs_valid(), now_ms, at_rest,
+                      d.screens.ahrs_tag()));
 }
 
 winglet_ui::PanelState WingletApp::PanelStateNow() const {

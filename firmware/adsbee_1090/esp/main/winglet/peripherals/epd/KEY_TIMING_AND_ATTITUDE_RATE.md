@@ -213,3 +213,37 @@ AT+WINGLET_TEST=EPD,ATT,RAMP,1          # again; then EPD,ATT,RAMP,0
 ```
 By hand (owner): KEYLAT,RESET, tilt the board for 20 s, KEYLAT: `distinct x/s` and `moving` time show what the
 panel did; `source n samples/s` shows whether the AHRS delivered fresh attitude to the UI.
+
+## t-0579: "AHRS output ~1 Hz", "attitude invalid most of the time"
+
+* `AT+WINGLET_TEST=AHRS,s` prints **one line per second by design** (each line's `sps` = FIFO samples in that
+  second); the main loop, and so the display, is paused while it runs. Owner's run: 117-121 sps, sensor at full rate.
+* `AT+WINGLET_TEST=AHRS,STATS[,RESET]` (new) reads the counters without stopping the main loop: FIFO samples/s,
+  fusion steps/s (with samples), max gap and batch, FIFO level, SPI-lock locks / waits / timeouts / hold times per
+  user (IMU, EPD), time not valid by reason and how often each reason (re)armed the hold, turn rate, one-way heading.
+* Board 2 (flat on the NUC, still; 2026-12-03, image 57e491b5):
+
+| phase | FIFO samples/s | fusion steps/s (with samples) | max gap / batch | EPD lock held max | IMU lock wait max | panel |
+|---|---|---|---|---|---|---|
+| home screen, idle | 117.3 | 227 (114) | 40 ms / 5 | 6.1 ms | 0.3 ms | - |
+| attitude FORCE | 117.3 | 197 (102) | 61 ms / 8 | 5.9 ms | 5.6 ms | 2.69 fps |
+| attitude RAMP,5 | 117.3 | 194 (101) | 60 ms / 7 | 7.4 ms | 5.6 ms | 2.67 distinct/s |
+| attitude, still | 117.2 | 231 (117) | 11 ms / 1 | - | 0.4 ms | rest: no pushes |
+
+  0 overruns during the runs (the 1 counted is from boot), 0 lock failures or timeouts: the e-paper holds the
+  shared SPI lock only per burst (never across BUSY), so the IMU is not starved and every sample is fused.
+* Validity (`IsAttitudeValid`, also the GDL90 0x4C / 0x65 attitude-valid bit): a 10 s hold, (re)armed by (a) no GNSS
+  and the low-passed turn rate about the vertical above 0.6 deg/s for 4 s, or (b) Fusion's acceleration recovery.
+  Unchanged since the Rev B AHRS (t-0270..t-0275). On the still board: valid 100 %. The owner's hand-held reason is
+  read from the STATS line (`turn ... (n arms), recovery ... (m arms)`).
+* `AT+WINGLET_TEST=AHRS,GATE,NEW|OLD` (RAM only, **default OLD**): an alternative turn rule
+  (`unaided_turn_gate.hh`, host test `test_turn_gate.cpp`): a sustained one-way turn (leaky heading change >= 20 deg,
+  30 s leak, and >= 2 s turning that way). Standard-rate turn fires after 8.5 s (OLD 4.2 s); a 15 deg slow hand yaw
+  out and back, or a 0.65 deg/s bias residue, does not (OLD: invalid 26 s / 113 s); a 45 deg hand yaw fires both.
+  Changing the default is the owner's decision (it changes what an EFB is told).
+* The attitude page while not valid (firmware only; the menu does not offer the page then): instead of a static
+  "AHRS not valid", it shows the reason, "Valid again in N s" and the live whole-degree pitch / roll, pushed whenever
+  any of them changes (`LiveAttitude` page tag, `AttTag`), so it visibly works.
+* A unit lying flat reads pitch ~-87: the horizon is 174 px off the ADI and roll is ill-defined, so tilting it hardly
+  changes the picture (parity state W_cockpit_sensors_max_04 shows the same in the simulator). A "PITCH -87 / mount
+  upright" tag beyond +-45 deg was tried and removed: it needs the simulator changed first (parity 0 px).

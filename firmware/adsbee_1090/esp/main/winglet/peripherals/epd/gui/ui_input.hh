@@ -1,6 +1,7 @@
 #ifndef UI_INPUT_HH_
 #define UI_INPUT_HH_
 
+#include <cmath>
 #include <cstddef>
 #include <algorithm>
 #include <cstdint>
@@ -321,6 +322,15 @@ class RefreshPolicy {
 // is still (at_rest), only a change >= rest_threshold (0.5 deg) is due and there is no fallback: the attitude of a
 // still board wanders by a few tenths, which must not keep the panel refreshing. Motion clears at_rest at once.
 // threshold_cdeg 0 = every frame (as fast as the panel allows).
+// The not-valid attitude page's content key (t-0579): 0 while valid; else the reason, the whole seconds left and the
+// whole-degree pitch / roll readouts it prints, so the page is pushed when any of them changes.
+inline int AttTag(bool valid, int reason, double left_s, double pitch, double roll) {
+    if (valid) return 0;
+    const int l = left_s > 0 ? (int)std::ceil(left_s) : 0;
+    const int p = (int)std::lround(pitch) & 0x1FF, r = (int)std::lround(roll) & 0x1FF;
+    return 1 + ((((reason & 3) * 64 + (l & 63)) * 512 + p) * 512 + r) % 0x3FFFFFFF;
+}
+
 struct LiveAttitude {
     static constexpr int kDefaultThresholdCdeg = 20;  // 0.2 deg pitch or roll (t-0572: 0.5 vs the pushed sample)
     static constexpr uint32_t kDefaultSteadyMs = 1000;
@@ -334,6 +344,9 @@ struct LiveAttitude {
     bool pending = false;                // a drawn frame waits for its push
     double pend_pitch = 0, pend_roll = 0;
     bool pend_moved = false;
+    // t-0579: what else the attitude page shows (0 = the attitude; otherwise the not-valid text: reason, countdown
+    // and whole-degree readouts, see AttTag()). A different tag than the one on the glass is due at once.
+    int tag = 0, pend_tag = 0;
     static bool Beyond(double a, double b, double t) { return a - b >= t - 1e-9 || b - a >= t - 1e-9; }  // 1e-9: 10.2 - 10
     // The attitude differs from the one on the glass by the threshold (or none is on the glass, or no threshold).
     bool Moved(double p, double r, bool valid) const {
@@ -342,7 +355,9 @@ struct LiveAttitude {
         const double t = threshold_cdeg / 100.0;
         return Beyond(p, pitch, t) || Beyond(r, roll, t);
     }
-    bool Due(double p, double r, bool valid, uint32_t now_ms, bool at_rest = false) const {
+    bool Due(double p, double r, bool valid, uint32_t now_ms, bool at_rest = false, int page_tag = 0) const {
+        if (have && page_tag != tag) return true;
+        if (page_tag != 0) return false;  // the not-valid page changes only with its tag
         if (at_rest && have && threshold_cdeg > 0) {
             const double t = std::max(threshold_cdeg, rest_threshold_cdeg) / 100.0;
             return valid && (Beyond(p, pitch, t) || Beyond(r, roll, t));
@@ -353,8 +368,9 @@ struct LiveAttitude {
         return Beyond(p, pitch, t) || Beyond(r, roll, t);
     }
     // A frame showing (p, r) was drawn; it reaches the glass with the next Pushed().
-    void Drawn(double p, double r, bool valid) {
-        pend_moved = Moved(p, r, valid);
+    void Drawn(double p, double r, bool valid, int page_tag = 0) {
+        pend_tag = page_tag;
+        pend_moved = Moved(p, r, valid) || (have && page_tag != tag);
         pend_pitch = p;
         pend_roll = r;
         pending = true;
@@ -366,6 +382,7 @@ struct LiveAttitude {
         have = true;
         pitch = pend_pitch;
         roll = pend_roll;
+        tag = pend_tag;
         pushed_ms = now_ms;
         if (moved) moved_ms = now_ms;
         pending = false;

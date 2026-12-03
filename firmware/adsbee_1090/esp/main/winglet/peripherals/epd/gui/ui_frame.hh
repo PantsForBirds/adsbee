@@ -96,6 +96,10 @@ struct UiFrame {
         bool valid = false;
         double pitch_deg = 0, roll_deg = 0, heading_deg = 0;
         double turn_rate_dps = kNull, g_load = 1;
+        // Firmware only (t-0579; the simulator never shows the attitude page while not valid): why it is not valid
+        // (0 none / no data, 1 turning without GNSS, 2 acceleration recovery) and the seconds until it may be again.
+        int invalid_reason = 0;
+        double invalid_left_s = 0;
     } ahrs;
 
     struct Battery {

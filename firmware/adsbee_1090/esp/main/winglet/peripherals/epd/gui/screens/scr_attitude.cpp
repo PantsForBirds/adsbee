@@ -92,8 +92,32 @@ void DrawAtt(Ctx& ctx) {
     FillRectSafe(c, kNfn[0], kNfn[1], kNfn[2] - kNfn[0] + 1, kNfn[3] - kNfn[1] + 1, kBlack);
     Text(c, (kNfn[0] + kNfn[2]) >> 1, kNfn[1], "NOT FOR NAVIGATION", Role::kS, kWhite, Align::kCenter);
     if (!a.valid) {
-        Text(c, (kMainX0 + kMainX1) >> 1, 66, "Attitude not available", Role::kS, kBlack, Align::kCenter);
-        Text(c, (kMainX0 + kMainX1) >> 1, 80, "AHRS not valid", Role::kS, kBlack, Align::kCenter);
+        // t-0579 (firmware only; the menu does not offer this page while not valid): say why and when it may come
+        // back, and print the live pitch / roll, so the page visibly works instead of looking frozen. No horizon:
+        // an attitude the AHRS itself does not trust is not drawn as one.
+        const int mx = (kMainX0 + kMainX1) >> 1;
+        Text(c, mx, 22, "ATTITUDE NOT VALID", Role::kM, kBlack, Align::kCenter);
+        const char* why1 = "No attitude data";
+        const char* why2 = "";
+        if (a.invalid_reason == 1) {
+            why1 = "Turning without GNSS:";
+            why2 = "the level would drift";
+        } else if (a.invalid_reason == 2) {
+            why1 = "Accelerometer disagrees:";
+            why2 = "re-levelling after hard motion";
+        }
+        Text(c, mx, 46, why1, Role::kS, kBlack, Align::kCenter);
+        if (why2[0]) Text(c, mx, 59, why2, Role::kS, kBlack, Align::kCenter);
+        char s[48];
+        if (a.invalid_reason != 0 && a.invalid_left_s > 0) {
+            snprintf(s, sizeof s, "Valid again in %d s", (int)std::ceil(a.invalid_left_s));
+            Text(c, mx, 80, s, Role::kS, kBlack, Align::kCenter);
+            Text(c, mx, 93, "(longer while it keeps moving)", Role::kS, kBlack, Align::kCenter);
+        }
+        if (a.invalid_reason != 0) {
+            snprintf(s, sizeof s, "Pitch %d  Roll %d", (int)std::lround(a.pitch_deg), (int)std::lround(a.roll_deg));
+            Text(c, mx, 114, s, Role::kS, kBlack, Align::kCenter);
+        }
         FootInfo(c, "This page leaves the menu while the AHRS is not valid");
         return;
     }

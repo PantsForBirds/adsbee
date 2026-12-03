@@ -347,12 +347,18 @@ size_t Lsm6dsv::ReadFifo(FifoSample* out, size_t max_samples, bool* overrun) {
   if (overrun) *overrun = false;
   if (fifo_rate_hz_ <= 0.0f) return 0;
   uint8_t status[2] = {};
-  if (!AcquireBus()) return 0;
+  fifo_stats_.reads++;
+  if (!AcquireBus()) {
+    fifo_stats_.bus_fails++;
+    return 0;
+  }
   esp_err_t ret = ReadRegisters(kRegFifoStatus1, status, sizeof(status));
   ReleaseBus();
   if (ret != ESP_OK) return 0;
   if (overrun) *overrun = (status[1] & kStatus2OvrLatched) != 0;
   size_t words_left = status[0] | ((status[1] & kStatus2DiffFifo8) ? 0x100 : 0);
+  fifo_stats_.level_last = words_left;
+  if (words_left > fifo_stats_.level_max) fifo_stats_.level_max = words_left;
 
   const float asens = AccelSensitivity();
   const float gsens = GyroSensitivity();
@@ -361,7 +367,10 @@ size_t Lsm6dsv::ReadFifo(FifoSample* out, size_t max_samples, bool* overrun) {
   while (words_left > 0 && num_samples < max_samples) {
     const size_t words = std::min({words_left, kWordsPerRead, 2 * (max_samples - num_samples)});
     uint8_t raw[kWordsPerRead * kWordBytes];
-    if (!AcquireBus()) break;
+    if (!AcquireBus()) {
+      fifo_stats_.bus_fails++;
+      break;
+    }
     // The FIFO output address wraps from FIFO_DATA_OUT_Z_H back to the tag, so one burst reads several words.
     ret = ReadRegisters(kRegFifoDataOutTag, raw, words * kWordBytes);
     ReleaseBus();

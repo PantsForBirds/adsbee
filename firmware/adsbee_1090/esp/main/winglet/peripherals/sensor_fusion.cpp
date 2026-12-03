@@ -599,6 +599,14 @@ bool SensorFusion::UpdateAhrs(const glm::quat& q_sflp_raw, int64_t now_us) {
   return true;
 }
 
+void SensorFusion::ResetRateStats() {
+  ahrs_status_.updates = ahrs_status_.updates_with_samples = 0;
+  ahrs_status_.gap_max_us = ahrs_status_.batch_max = 0;
+  for (int i = 0; i < 3; i++) ahrs_status_.invalid_ms[i] = ahrs_status_.invalid_arms[i] = 0;
+  ahrs_status_.stats_samples0 = ahrs_status_.samples;
+  ahrs_status_.stats_t0_us = esp_timer_get_time();
+}
+
 void SensorFusion::Update() {
   // 1. Drive the magnetometer state machine (alternating mag/temp single-shots).
   mag_.Update();
@@ -616,7 +624,12 @@ void SensorFusion::Update() {
   if (last_update_us_ != 0) {
     const float measured = (now_us - last_update_us_) * 1e-6f;
     if (measured > 0.0f) dt = measured;
+    const uint32_t gap = static_cast<uint32_t>(now_us - last_update_us_);
+    if (gap > ahrs_status_.gap_max_us) ahrs_status_.gap_max_us = gap;
   }
+  ahrs_status_.updates++;
+  if (ahrs_status_.stats_t0_us == 0) ahrs_status_.stats_t0_us = now_us;
+  const uint32_t samples_before = ahrs_status_.samples;
   last_update_us_ = now_us;
 
   // ESP32 AHRS on the IMU FIFO samples (drained every call, also while the SFLP isn't valid yet).
@@ -628,21 +641,39 @@ void SensorFusion::Update() {
     sflp_sample_us_ = now_us;
   }
   fused_sample_us_ = ahrs_ok ? last_fifo_sample_us_ : sflp_sample_us_;
+  const uint32_t batch = ahrs_status_.samples - samples_before;
+  if (batch > 0) ahrs_status_.updates_with_samples++;
+  if (batch > ahrs_status_.batch_max) ahrs_status_.batch_max = batch;
   ahrs_status_.update_us = static_cast<float>(esp_timer_get_time() - now_us);
 
   // Output validity. Without GNSS compensation a sustained turn is levelled by the accelerometer correction, and
   // in acceleration recovery Fusion trusts an accelerometer it disagrees with: invalid then, and while it
   // re-levels after.
   if (ahrs_ok) {
-    const bool turning = fabsf(turn_rate_lpf_rps_) * kRad2Deg > config_.unaided_turn_dps;
-    unaided_turn_time_s_ = (!gnss_valid_ && turning) ? unaided_turn_time_s_ + dt : 0.f;
-    if (unaided_turn_time_s_ > config_.unaided_turn_s || ahrs_status_.accel_recovery) {
+    const float turn_dps = turn_rate_lpf_rps_ * kRad2Deg;
+    UnaidedTurnGate::Params gp;
+    gp.rate_dps = config_.unaided_turn_dps;
+    gp.old_s = config_.unaided_turn_s;
+    gp.heading_deg = config_.unaided_turn_heading_deg;
+    gp.tau_s = config_.unaided_turn_tau_s;
+    gp.one_way_s = config_.unaided_turn_one_way_s;
+    turn_gate_.old_rule = !new_turn_gate_;
+    const bool unaided = turn_gate_.Step(gp, turn_dps, gnss_valid_, dt);
+    ahrs_status_.turn_heading_deg = turn_gate_.heading_deg;
+    ahrs_status_.unaided_turn_s = turn_gate_.time_s;
+    if (unaided || ahrs_status_.accel_recovery) {
       invalid_until_us_ = now_us + static_cast<int64_t>(config_.invalid_hold_s * 1e6f);
+      ahrs_status_.invalid_reason = ahrs_status_.accel_recovery ? 2 : 1;
+      ahrs_status_.invalid_arms[ahrs_status_.invalid_reason]++;
     }
+    ahrs_status_.turn_lpf_dps = turn_dps;
     attitude_valid_ = now_us >= invalid_until_us_;
   } else {
     attitude_valid_ = true;  // SFLP fallback: as before
   }
+  if (attitude_valid_) ahrs_status_.invalid_reason = 0;
+  if (!attitude_valid_ && last_update_us_ != 0) ahrs_status_.invalid_ms[ahrs_status_.invalid_reason % 3] += (uint32_t)(dt * 1000.f);
+  ahrs_status_.invalid_left_s = attitude_valid_ ? 0.f : (invalid_until_us_ - now_us) * 1e-6f;
   ahrs_status_.attitude_valid = attitude_valid_;
   track_offset_init_ = track_offset_init_ && ahrs_ok;
   track_heading_valid_ =

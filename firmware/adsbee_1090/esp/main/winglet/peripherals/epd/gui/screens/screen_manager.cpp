@@ -222,6 +222,8 @@ void ScreenManager::FillAhrs(const SensorFusion& fusion) {
     f.ahrs.heading_deg = fusion.GetHeadingDeg();
     f.ahrs.turn_rate_dps = std::isnan(fusion.GetTurnRateDps()) ? kNull : fusion.GetTurnRateDps();
     f.ahrs.g_load = std::isnan(fusion.GetGLoad()) ? 1 : fusion.GetGLoad();
+    f.ahrs.invalid_reason = fusion.IsValid() ? fusion.GetAhrsStatus().invalid_reason : 0;
+    f.ahrs.invalid_left_s = fusion.GetAhrsStatus().invalid_left_s;
     if (ahrs_test_) {
         f.ahrs.valid = true;
         f.ahrs.pitch_deg = test_pitch_;

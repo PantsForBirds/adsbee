@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "unaided_turn_gate.hh"
 #include "ahrs_source.hh"
 #include "fusion/Fusion.h"
 #include "glm/glm.hpp"
@@ -214,6 +215,11 @@ class SensorFusion : public AHRSSource {
     float unaided_turn_dps = 0.6f;
     float unaided_turn_s = 4.f;
     float invalid_hold_s = 10.f;
+    // t-0579: an alternative "sustained one-way turn" rule (unaided_turn_gate.hh), RAM A/B only
+    // (AT+WINGLET_TEST=AHRS,GATE,NEW); the rule above stays the default (it also sets the GDL90 attitude-valid bit).
+    float unaided_turn_heading_deg = 20.f;
+    float unaided_turn_tau_s = 30.f;
+    float unaided_turn_one_way_s = 2.f;
 
     // ---- dt fallback for the first call / non-positive measured dt ----
     float default_dt_sec = 1.0f / 30.0f;
@@ -271,8 +277,29 @@ class SensorFusion : public AHRSSource {
     glm::vec3 omega_i_dps{0.f};         // in-flight bias correction added to the gyro (sensor frame)
     uint32_t gnss_dv_updates = 0;
     uint32_t gyro_bias_saves = 0;       // NVS writes this boot
+    // t-0579 (AT+WINGLET_TEST=AHRS,STATS, reset by ResetRateStats()): how the fusion is stepped.
+    // Why the attitude is reported invalid (t-0579, shown on the attitude page): 0 = valid, 1 = turning without GNSS
+    // (unaided_turn_s above unaided_turn_dps), 2 = Fusion acceleration recovery; held invalid_left_s more.
+    uint8_t  invalid_reason = 0;
+    float    invalid_left_s = 0.f;
+    float    turn_lpf_dps = 0.f;        // low-passed turn rate the unaided-turn rule tests
+    float    unaided_turn_s = 0.f;      // time above unaided_turn_dps without GNSS so far
+    float    turn_heading_deg = 0.f;    // t-0579 gate: leaky one-way heading change
+    uint32_t invalid_ms[3] = {0, 0, 0}; // time not valid by reason (0: SFLP / no data, 1: turn, 2: recovery)
+    uint32_t invalid_arms[3] = {0, 0, 0};  // times a reason (re)started the invalid hold
+    uint32_t updates = 0;               // Update() calls
+    uint32_t updates_with_samples = 0;  // ... that fused >= 1 FIFO sample
+    uint32_t gap_max_us = 0;            // longest time between two Update() calls
+    uint32_t batch_max = 0;             // most FIFO samples fused in one Update()
+    uint32_t stats_samples0 = 0;        // samples at the reset
+    int64_t  stats_t0_us = 0;           // time of the reset
   };
+  void ResetRateStats();
   const AhrsStatus& GetAhrsStatus() const { return ahrs_status_; }
+  const Config& config() const { return config_; }
+  // t-0579: false (default) = the unaided-turn rule above; true = the sustained one-way turn rule (RAM only, A/B).
+  void SetNewTurnGate(bool on) { new_turn_gate_ = on; }
+  bool NewTurnGate() const { return new_turn_gate_; }
   // Roll / pitch of the SFLP quaternion through the same trim (for comparison with the AHRS).
   float GetSflpRollDeg()  const { return sflp_roll_deg_; }
   float GetSflpPitchDeg() const { return sflp_pitch_deg_; }
@@ -442,7 +469,8 @@ class SensorFusion : public AHRSSource {
   float   track_heading_deg_ = 0.f;
   bool    track_heading_valid_ = false;
   bool    attitude_valid_ = false;
-  float   unaided_turn_time_s_ = 0.f;
+  UnaidedTurnGate turn_gate_;     // t-0579
+  bool    new_turn_gate_ = false;
   int64_t invalid_until_us_ = 0;
   float   along_track_accel_mps2_ = 0.f;
   float   speed_window_start_mps_ = 0.f;

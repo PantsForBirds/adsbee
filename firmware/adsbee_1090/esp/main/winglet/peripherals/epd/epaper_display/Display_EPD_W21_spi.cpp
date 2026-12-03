@@ -1198,7 +1198,7 @@ void DisplayEpdW21::DisplayFaster(uint8_t* image, PartialLut lut) {
 }
 
 void DisplayEpdW21::AcquireBus() {
-  bus_ok_ = WingletSpiBus::Lock();
+  bus_ok_ = WingletSpiBus::Lock(WingletSpiBus::kLockTimeoutMs, WingletSpiBus::kEpd);
   if (!bus_ok_) {
     needs_recovery_ = true;  // this sequence's writes are dropped
     return;

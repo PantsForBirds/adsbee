@@ -557,6 +557,15 @@ class Lsm6dsv {
 
   // Actual FIFO sample rate: the nominal batch rate corrected by the part's INTERNAL_FREQ_FINE trim.
   float GetFifoSampleRateHz() const { return fifo_rate_hz_; }
+  // t-0579 (AT+WINGLET_TEST=AHRS,STATS): FIFO reader statistics since boot / ResetFifoStats().
+  struct FifoStats {
+    uint32_t reads = 0;          // ReadFifo() calls
+    uint32_t bus_fails = 0;      // ... that could not get the shared SPI lock (status or a data burst)
+    uint32_t level_max = 0;      // most FIFO words found waiting (2 per sample)
+    uint32_t level_last = 0;
+  };
+  const FifoStats& GetFifoStats() const { return fifo_stats_; }
+  void ResetFifoStats() { fifo_stats_ = FifoStats{}; }
 
   // Configure INT1 signal routing.  Pass a bitmask of kMdCfgInt* constants.
   bool SetInt1Routing(uint8_t mask);
@@ -718,4 +727,5 @@ class Lsm6dsv {
   // FIFO: actual batch rate and the latest accelerometer word (paired with the next gyroscope word).
   float     fifo_rate_hz_ = 0.0f;
   glm::vec3 fifo_last_accel_mg_{0.0f};
+  FifoStats fifo_stats_;
 };

@@ -1,5 +1,5 @@
 # ADSBee Winglet UI host tests, run by the ADSBee 1090 host tests (pico/host_test: make && ctest). The same tests as
-# run_host_tests.sh: ui_input, key_latency, epd_plan, ui_history, ui_scope, ui_settings, frame_sources; and, given a winglet-ui-sim checkout
+# run_host_tests.sh: ui_input, key_latency, epd_plan, ui_history, ui_scope, ui_settings, frame_sources, turn_gate; and, given a winglet-ui-sim checkout
 # with data/ (cmake -DWINGLET_UI_SIM_DIR=<checkout>, needs node), the parity harness with the fit gate on states.json
 # and states_worst.json. The parity harness is always built.
 
@@ -33,6 +33,7 @@ winglet_ui_test(ui_history test_ui_history.cpp ${G}/ui_model.cpp)
 winglet_ui_test(ui_scope test_ui_scope.cpp ${WINGLET_UI})
 winglet_ui_test(ui_settings test_ui_settings.cpp ${G}/ui_settings_store.cpp ${WINGLET_UI})
 winglet_ui_test(frame_sources test_frame_sources.cpp ${G}/ui_model.cpp)
+winglet_ui_test(turn_gate test_turn_gate.cpp)  # t-0579: AHRS unaided-turn validity rule (../../../unaided_turn_gate.hh)
 
 add_executable(winglet_parity parity/parity.cpp ${G}/ui_settings_store.cpp ${WINGLET_UI})
 target_compile_options(winglet_parity PRIVATE ${WINGLET_UI_FLAGS} -g)
