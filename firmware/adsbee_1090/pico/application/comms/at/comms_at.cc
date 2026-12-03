@@ -1638,9 +1638,8 @@ CPP_AT_CALLBACK(CommsManager::ATOTACallback) {
                     // Boot the complementary flash partition.
                     CPP_AT_PRINTF("Booting partition %u...\r\n", complementary_partition);
                     esp32.Update();  // Send out this last console message.
-                    FirmwareUpdateManager::BootPartition(complementary_partition);
-                    // Don't return an error here - the boot process will handle any errors
-                    CPP_AT_SUCCESS();
+                    FirmwareUpdateManager::BootPartition(complementary_partition);  // Resets the chip if it can.
+                    CPP_AT_ERROR("Could not boot partition %u.", complementary_partition);
                 }
             }
             break;
