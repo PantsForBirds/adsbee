@@ -172,6 +172,7 @@ class DisplayEpdW21 {
     bool att_live = true;            // ATT,LIVE ON|OFF: back-to-back partials while the page is shown (OFF: ~1 Hz content)
     int  att_threshold_cdeg = 50;    // ATT,STEADY: push when pitch/roll moved >= this (0.01 deg; heading 2x), else 1 Hz; 0 = always
     bool att_force = false;          // ATT,FORCE ON: push even identical frames (bench timing with static AHRS data)
+    bool att_ahead = true;           // ATT,AHEAD: draw the next live frame in the last ~draw time of the running partial
     bool att_key_abort = true;       // ATT,KEYABORT: a key stomps a running attitude partial (RST), even with ABORT OFF
     int  att_partials_per_full = 150;  // ATT,PERFULL: live partials between ghost-clearing fulls (0 = none while live)
     int  att_lut = -1;               // ATT,LUT OTP|PLAIN|REINF|FAST5[,frames]: register LUT on the attitude page only

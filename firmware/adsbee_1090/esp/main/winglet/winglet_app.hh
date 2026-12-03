@@ -104,6 +104,10 @@ class WingletApp {
     // Live attitude page (t-0572)
     winglet_ui::LiveAttitude live_att_;
     bool epd_running_live_ = false;    // the update running now is a live attitude partial (a key may abort it)
+    winglet_ui::RefreshKind live_ahead_ = winglet_ui::RefreshKind::kNone;  // live frame drawn ahead, pushed at idle
+    uint32_t live_push_ms_ = 0;
+    uint32_t att_sample_ms_ = 0;       // fusion time of the attitude sample drawn last        // when the running live partial was pushed
+    uint32_t att_draw_ms_ = 50;        // last attitude draw time (ms), for the draw-ahead start
     uint32_t fusion_ms_ = 0;           // when d.fusion.Update() last ran (the attitude sample's time)
     bool att_lut_on_ = false;          // ATT,LUT applied to the driver while the page is shown
     int att_saved_lut_ = -1;
