@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bsp.hh"
+#include "gnss_diag.hh"
 #include "hardware/irq.h"
 #include "hardware/uart.h"  // For uart_inst_t and UART bring-up in Init().
 #include "nmea_parser.hh"
@@ -148,6 +149,20 @@ class GNSSReceiver {
     /** @retval The baud rate the GNSS UART runs at for this receiver (shared by protocol output on that UART). */
     uint32_t link_baudrate() const { return GetLinkBaudrate(); }
 
+    /**
+     * Receiver diagnostics for the ESP32 (ObjectDictionary::kAddrGnssDiag). The default (no diagnostics protocol)
+     * leaves module_present 0. A receiver that has one (UbloxMAXM10) fills the block and may turn more of its output
+     * on, since someone now reads it.
+     */
+    virtual void GetDiag(GnssDiag& out) { out = GnssDiag(); }
+
+    /**
+     * Clears the receiver's assistance data (ephemeris, almanac, position, ...; AT+GNSS_CLEAR_ASSIST) and restarts its
+     * navigation, keeping its configuration. The default (no protocol for it) does nothing.
+     * @retval True if the receiver answered afterwards.
+     */
+    virtual bool ClearAssistData() { return false; }
+
    protected:
     /**
      * @retval The baud rate our UART runs at for this receiver: the GNSS baud setting, or for UbloxMAXM10 the rate its
@@ -179,6 +194,9 @@ class GNSSReceiver {
      * Default no-op; receivers that need it (e.g. UbloxMAXM10) override.
      */
     virtual void ResendRuntimeConfig() {}
+
+    /** Receiver-specific work once per Update() after the UART drain, while active and not initializing. */
+    virtual void UpdateVendor(uint32_t now_ms) { (void)now_ms; }
 
     /**
      * Route the GNSS UART pins (GPIO 0/1) to uart0 and (re)initialize the peripheral to the

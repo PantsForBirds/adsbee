@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "gnss_diag.hh"  // GnssDiag (plain struct, shared with the RP2040)
+
 // UiFrame: everything the Winglet UI shows, in one plain struct, filled once per loop by the
 // ScreenManager (ESP-IDF side) and by the host parity harness (from the simulator's fixtures).
 // It mirrors the simulator's UiFrame (winglet-ui-sim src/adapter.js) field for field where the
@@ -68,6 +70,16 @@ struct UiFrame {
         int num_sats = 0;
         double hdop = 99;
     } gnss;
+
+    // GNSS receiver diagnostics (the u-blox UBX output, GnssDiag from the RP2040; the simulator's gnssDiag). valid: a
+    // block arrived; age_s: seconds since. The fields keep the UBX units (gnss_diag.hh). Drawn by screens/scr_gnss_diag.cpp.
+    struct GnssDiagFrame {
+        bool valid = false;
+        double age_s = kNull;
+        GnssDiag d;
+        // The GNSS settings (AT+GNSS), so the page can say why there is no block (t-0533; the simulator's gnssSetting).
+        enum class Setting : uint8_t { kUblox, kOff, kOther } setting = Setting::kUblox;
+    } gnss_diag;
 
     int num_traffic = 0;
     UiTraffic* traffic = nullptr;  // num_traffic entries (storage owned by the caller, PSRAM on the device)
