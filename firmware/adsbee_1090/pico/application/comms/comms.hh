@@ -20,7 +20,7 @@ class CommsManager {
         sizeof(RawModeSPacket);  // 124 packets = 3968 B payload
     static constexpr uint16_t kUATADSBPacketReportingQueueDepth =
         (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) /
-        sizeof(RawUATADSBPacket);  // 62 packets = 3968 B payload
+        sizeof(RawSubGHzPacket);  // 62 packets = 3968 B payload
     static constexpr uint16_t kUATUplinkPacketReportingQueueDepth =
         (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) /
         sizeof(RawUATUplinkPacket);  // 7 packets = 3976 B payload
@@ -141,6 +141,7 @@ class CommsManager {
     CPP_AT_CALLBACK(ATRxPositionCallback);
     CPP_AT_CALLBACK(ATSettingsCallback);
     CPP_AT_CALLBACK(ATSubGEnableCallback);
+    CPP_AT_CALLBACK(ATSubGModeCallback);
     CPP_AT_CALLBACK(ATSubGFlashCallback);
     CPP_AT_CALLBACK(ATTLReadCallback);
     CPP_AT_CALLBACK(ATTLSetCallback);
@@ -299,7 +300,7 @@ class CommsManager {
     // Queue for storing transponder packets before they get reported.
     PFBQueue<RawModeSPacket> mode_s_packet_reporting_queue = PFBQueue<RawModeSPacket>(
         {.buf_len_num_elements = kModeSPacketReportingQueueDepth, .buffer = mode_s_packet_reporting_queue_buffer_});
-    PFBQueue<RawUATADSBPacket> uat_adsb_packet_reporting_queue = PFBQueue<RawUATADSBPacket>(
+    PFBQueue<RawSubGHzPacket> sub_ghz_packet_reporting_queue = PFBQueue<RawSubGHzPacket>(
         {.buf_len_num_elements = kUATADSBPacketReportingQueueDepth, .buffer = uat_adsb_packet_reporting_queue_buffer_});
     PFBQueue<RawUATUplinkPacket> uat_uplink_packet_reporting_queue =
         PFBQueue<RawUATUplinkPacket>({.buf_len_num_elements = kUATUplinkPacketReportingQueueDepth,
@@ -357,7 +358,7 @@ class CommsManager {
 
     // Queue for holding new transponder packets before they get reported.
     RawModeSPacket mode_s_packet_reporting_queue_buffer_[kModeSPacketReportingQueueDepth];
-    RawUATADSBPacket uat_adsb_packet_reporting_queue_buffer_[kUATADSBPacketReportingQueueDepth];
+    RawSubGHzPacket uat_adsb_packet_reporting_queue_buffer_[kUATADSBPacketReportingQueueDepth];
     RawUATUplinkPacket uat_uplink_packet_reporting_queue_buffer_[kUATUplinkPacketReportingQueueDepth];
 
     // Reporting protocol timestamps

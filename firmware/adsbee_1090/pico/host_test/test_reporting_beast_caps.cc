@@ -105,7 +105,7 @@ std::string ModeS(const char* msg, uint64_t ts, int16_t dbm) {
 std::string UATADSB(const std::vector<uint8_t>& payload, uint64_t ts, int16_t dbm, uint16_t caps) {
     uint8_t buf[kUATADSBBeastFrameMaxLenBytes];
     std::vector<uint8_t> copy = payload;
-    RawUATADSBPacket packet(copy.data(), copy.size(), dbm, 0, ts << 2);
+    RawSubGHzPacket packet(copy.data(), copy.size(), dbm, 0, ts << 2);
     return ToHex(buf, BuildUATADSBBeastFrame(buf, packet, caps));
 }
 
