@@ -83,12 +83,8 @@ void SubGHzPacketDecoder::DecodeADSLPacket(const RawSubGHzPacket& packet) {
     bool valid = adsl_packet.RepairErasures();
     if (valid) {
         leds.FlashLED(bsp.kSubGLEDPin, 50);
-        // The decoded queue carries ADS-L packets in raw (raw.protocol); nothing else of the UAT decode is used.
-        DecodedUATADSBPacket decoded_packet;
-        decoded_packet.raw = adsl_packet;
-        decoded_packet.is_valid = true;
-        if (!decoded_uat_adsb_packet_out_queue.Enqueue(decoded_packet)) {
-            CONSOLE_ERROR("SubGHzPacketDecoder::Update", "UAT ADS-B decoded output queue overflowed.");
+        if (!decoded_adsl_packet_out_queue.Enqueue(adsl_packet)) {
+            CONSOLE_ERROR("SubGHzPacketDecoder::Update", "ADS-L decoded output queue overflowed.");
         }
     }
     if (settings_manager.settings.log_level >= SettingsManager::LogLevel::kInfo) {
