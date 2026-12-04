@@ -949,7 +949,7 @@ namespace {
 
 // A basic UAT ADS-B message (UAT Tech Manual Table 2-11) from an ICAO-addressed aircraft at a baro altitude.
 DecodedUATADSBPacket UATPosition(uint32_t address, double lat, double lon, int32_t altitude_ft) {
-    uint8_t buf[RawUATADSBPacket::kShortADSBMessageNumBytes] = {0};
+    uint8_t buf[RawSubGHzPacket::kUATShortADSBMessageNumBytes] = {0};
     auto set_bits = [&](uint32_t first_bit, uint16_t n, uint32_t value) {
         for (uint16_t i = 0; i < n; i++) {
             uint32_t bit = first_bit + i;
@@ -962,7 +962,7 @@ DecodedUATADSBPacket UATPosition(uint32_t address, double lat, double lon, int32
     set_bits(80, 12, (altitude_ft + 1000) / 25 + 1);
     set_bits(92, 4, 8);  // NIC.
     uat_rs.EncodeShortADSBMessage(buf);
-    return DecodedUATADSBPacket(RawUATADSBPacket(buf, sizeof(buf)));
+    return DecodedUATADSBPacket(RawSubGHzPacket(buf, sizeof(buf)));
 }
 
 // One Open Drone ID Location message, as a Bluetooth 4 advertisement from mac.
