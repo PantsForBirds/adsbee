@@ -674,8 +674,8 @@ void ObjectDictionary::UpdateDeviceStatus() {
             static_cast<uint16_t>(raw_sub_ghz_packet_queue.Length() * sizeof(RawSubGHzPacket) +
                                   raw_uat_uplink_packet_queue.Length() * sizeof(RawUATUplinkPacket) +
                                   sizeof(CompositeArray::RawPackets::Header)),
-        .num_raw_uat_adsb_packets = metrics.num_raw_uat_adsb_packets,
-        .num_valid_uat_adsb_packets = metrics.num_valid_uat_adsb_packets,
+        .num_raw_sub_ghz_packets = metrics.num_raw_sub_ghz_packets,
+        .num_valid_sub_ghz_packets = metrics.num_valid_sub_ghz_packets,
         .num_raw_uat_uplink_packets = metrics.num_raw_uat_uplink_packets,
         .num_valid_uat_uplink_packets = metrics.num_valid_uat_uplink_packets};
     device_status.mlat_sync_flags = subg_radio.GetMLATSyncFlags();

@@ -38,7 +38,7 @@ class CompositeArray {
         // This header is used on the SPI bus to precede a packed buffer of packets.
         struct __attribute__((__packed__)) Header {
             uint16_t num_mode_s_packets = 0;
-            uint16_t num_uat_adsb_packets = 0;
+            uint16_t num_sub_ghz_packets = 0;
             uint16_t num_uat_uplink_packets = 0;
             // Formerly a padding word (kept the Header at 8 bytes / word-aligned). Now repurposed to count Remote ID
             // packets, which the ESP32 forwards up to the RP2040. Firmwares are rebuilt in lockstep, and any firmware
@@ -68,7 +68,7 @@ class CompositeArray {
                 return false;
             }
             uint16_t expected_len_bytes = sizeof(Header) + header->num_mode_s_packets * sizeof(RawModeSPacket) +
-                                          header->num_uat_adsb_packets * sizeof(RawSubGHzPacket) +
+                                          header->num_sub_ghz_packets * sizeof(RawSubGHzPacket) +
                                           header->num_uat_uplink_packets * sizeof(RawUATUplinkPacket) +
                                           header->num_remote_id_packets * sizeof(RawRemoteIDPacket);
             if (len_bytes < expected_len_bytes) {
@@ -77,7 +77,7 @@ class CompositeArray {
                              "Invalid CompositeArray::RawPackets: insufficient length for %u Mode S packet(s), %u UAT "
                              "ADSB packet(s), %u UAT Uplink packet(s), %u Remote ID packet(s) (expected %u bytes, got "
                              "%u bytes).",
-                             header->num_mode_s_packets, header->num_uat_adsb_packets, header->num_uat_uplink_packets,
+                             header->num_mode_s_packets, header->num_sub_ghz_packets, header->num_uat_uplink_packets,
                              header->num_remote_id_packets, expected_len_bytes, len_bytes);
                 }
                 return false;
@@ -89,7 +89,7 @@ class CompositeArray {
 
         Header* header;
         RawModeSPacket* mode_s_packets = nullptr;          // Array of RawModeSPacket structs.
-        RawSubGHzPacket* uat_adsb_packets = nullptr;      // Array of RawSubGHzPacket structs.
+        RawSubGHzPacket* sub_ghz_packets = nullptr;        // Array of RawSubGHzPacket structs.
         RawUATUplinkPacket* uat_uplink_packets = nullptr;  // Array of RawUATUplinkPacket structs.
         RawRemoteIDPacket* remote_id_packets = nullptr;    // Array of RawRemoteIDPacket structs.
     };

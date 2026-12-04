@@ -191,26 +191,10 @@ TEST(FLARMNMEA, GNSSOwnshipWithGeoidSeparationGetsPFLAA) {
     ASSERT_TRUE(FLARMNMEAReporter::Relative(own, t, r));
     EXPECT_EQ(r.vertical_m, 914);
     EXPECT_GT(FLARMNMEAReporter::WritePFLAA(buf, sizeof(buf), own, t), 0);
-    // A baro-only target stays without PFLAA while no ADS-B nearby gives ownship a pressure altitude.
+    // A baro-only target stays without PFLAA (a GNSS ownship has no baro altitude).
     t.baro_altitude_valid = true;
     t.geometric_altitude_valid = false;
     EXPECT_FALSE(FLARMNMEAReporter::Relative(own, t, r));
-    EXPECT_EQ(FLARMNMEAReporter::WritePGRMZ(buf, sizeof(buf), own), 0);
-
-    // With one (geometric 100 ft above pressure): ownship 893 - 100 = 793 ft, the target 3500 ft: 2707 ft = 825 m.
-    PressureAltitude pa;
-    pa.Begin(0);
-    for (int i = 0; i < 3; i++) pa.AddSample({1000, 100, 1000});
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, GeoidFix(-3250), pa));
-    EXPECT_TRUE(own.baro_altitude_valid);
-    EXPECT_EQ(own.baro_altitude_ft, 793);
-    ASSERT_TRUE(FLARMNMEAReporter::Relative(own, t, r));
-    EXPECT_EQ(r.vertical_m, 825);
-    uint16_t len = FLARMNMEAReporter::WritePGRMZ(buf, sizeof(buf), own);
-    EXPECT_EQ(Body(buf, len), "$PGRMZ,793,F,2");
-    // Without a geoid separation there is no height above the ellipsoid to convert.
-    ASSERT_TRUE(FLARMNMEAReporter::OwnshipFromRxPosition(own, rx, true, GNSSFix(), pa));
-    EXPECT_FALSE(own.baro_altitude_valid);
 }
 
 TEST(FLARMNMEA, RelativePositionGeometry) {

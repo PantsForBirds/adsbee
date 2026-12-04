@@ -437,8 +437,8 @@ bool CommsManager::ReportRaw(ReportSink* sinks, uint16_t num_sinks, const Compos
         BUILD_RAW_FRAME(BuildRawModeSFrame(packets.mode_s_packets[i], raw_batch_buf + batch_len),
                         kRawModeSFrameMaxNumChars);
     }
-    for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-        BUILD_RAW_FRAME(BuildRawSubGHzFrame(packets.uat_adsb_packets[i], raw_batch_buf + batch_len),
+    for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+        BUILD_RAW_FRAME(BuildRawSubGHzFrame(packets.sub_ghz_packets[i], raw_batch_buf + batch_len),
                         kRawUATADSBFrameMaxNumChars);
     }
     for (uint16_t i = 0; i < packets.header->num_uat_uplink_packets; i++) {
@@ -469,9 +469,9 @@ bool CommsManager::ReportRaw(ReportSink* sinks, uint16_t num_sinks, const Compos
         char raw_frame_buf[kRawModeSFrameMaxNumChars];
         SEND_RAW_FRAME(BuildRawModeSFrame(packets.mode_s_packets[i], raw_frame_buf), kRawModeSFrameMaxNumChars);
     }
-    for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
+    for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
         char raw_frame_buf[kRawUATADSBFrameMaxNumChars];
-        SEND_RAW_FRAME(BuildRawSubGHzFrame(packets.uat_adsb_packets[i], raw_frame_buf), kRawUATADSBFrameMaxNumChars);
+        SEND_RAW_FRAME(BuildRawSubGHzFrame(packets.sub_ghz_packets[i], raw_frame_buf), kRawUATADSBFrameMaxNumChars);
     }
     for (uint16_t i = 0; i < packets.header->num_uat_uplink_packets; i++) {
         char raw_frame_buf[kRawUATUplinkFrameMaxNumChars];
@@ -519,9 +519,10 @@ static uint16_t BuildBeastBatch(uint8_t* buf, size_t buf_size, const CompositeAr
                           BeastReporter::kModeSBeastFrameMaxLenBytes);
     }
     if (protocol != SettingsManager::kBeastNoUAT) {
-        for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-            if (packets.uat_adsb_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;  // No ADS-L in Beast.
-            BUILD_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(buf + batch_len, packets.uat_adsb_packets[i]),
+        for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+            if (packets.sub_ghz_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB)
+                continue;  // No ADS-L in Beast.
+            BUILD_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(buf + batch_len, packets.sub_ghz_packets[i]),
                               BeastReporter::kUATADSBBeastFrameMaxLenBytes);
         }
     }
@@ -599,10 +600,10 @@ bool CommsManager::ReportBeast(const ReportSinkInfo* sinks, uint16_t num_sinks,
                              BeastReporter::kModeSBeastFrameMaxLenBytes);
         }
         if (protocol != SettingsManager::kBeastNoUAT) {
-            for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
+            for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
                 // No ADS-L in Beast.
-                if (packets.uat_adsb_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;
-                SEND_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(beast_frame_buf, packets.uat_adsb_packets[i]),
+                if (packets.sub_ghz_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;
+                SEND_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(beast_frame_buf, packets.sub_ghz_packets[i]),
                                  BeastReporter::kUATADSBBeastFrameMaxLenBytes);
             }
         }
@@ -839,9 +840,7 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         // Build the ownship report up front: its validity also drives the heartbeat's GPS Position Valid flag.
         // Selecting RX_POSITION=GNSS routes the latest fresh GNSS fix populated by ADSBee::UpdateRxPosition().
         GDL90Reporter::GDL90TargetReportData ownship_data;
-        bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rx_position, rx_position_available,
-                                                                   gnss_fix, aircraft_dictionary.pressure_altitude);
-        gdl90.pressure_altitude = &aircraft_dictionary.pressure_altitude;
+        bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rx_position, rx_position_available);
         gdl90_ownship_icao_ = AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available);
 
         gdl90.gnss_position_valid = have_position;

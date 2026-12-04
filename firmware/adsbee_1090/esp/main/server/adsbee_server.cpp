@@ -423,13 +423,13 @@ bool ADSBeeServer::Update() {
             }
 
             // UAT ADSB Packets, and ADS-L packets in the same section (protocol tag).
-            for (uint16_t i = 0; i < raw_packets.header->num_uat_adsb_packets; i++) {
-                RawSubGHzPacket& raw_uat_adsb_packet = raw_packets.uat_adsb_packets[i];
-                if (raw_uat_adsb_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
-                    aircraft_dictionary.IngestADSLPacket(RawADSLPacket(raw_uat_adsb_packet));
+            for (uint16_t i = 0; i < raw_packets.header->num_sub_ghz_packets; i++) {
+                RawSubGHzPacket& sub_ghz_packet = raw_packets.sub_ghz_packets[i];
+                if (sub_ghz_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
+                    aircraft_dictionary.IngestADSLPacket(RawADSLPacket(sub_ghz_packet));
                     continue;
                 }
-                DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(raw_uat_adsb_packet);
+                DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(sub_ghz_packet);
                 if (!decoded_packet.is_valid) {
                     CONSOLE_ERROR("ADSBeeServer::Update", "Received invalid UAT ADSB packet.");
                     continue;
@@ -532,9 +532,7 @@ bool ADSBeeServer::ReportGDL90() {
     const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
     GDL90Reporter::GDL90TargetReportData ownship_data;
     bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rp2040_status.rx_position,
-                                                               rp2040_status.rx_position_available, rp2040_status.gnss,
-                                                               aircraft_dictionary.pressure_altitude);
-    gdl90.pressure_altitude = &aircraft_dictionary.pressure_altitude;
+                                                               rp2040_status.rx_position_available);
 
     // Heartbeat status flags are sticky members of the shared GDL90Reporter, so set them on every report.
     gdl90.gnss_position_valid = have_position;
@@ -727,8 +725,8 @@ void ADSBeeServer::ReportFLARMNMEA(const SettingsManager::RxPosition& rx_positio
     ble_output.BeginReport();
     const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
     FLARMNMEAReporter::Ownship own;
-    const bool have_ownship = FLARMNMEAReporter::OwnshipFromRxPosition(
-        own, rx_position, rx_position_available, rp2040_status.gnss, aircraft_dictionary.pressure_altitude);
+    const bool have_ownship =
+        FLARMNMEAReporter::OwnshipFromRxPosition(own, rx_position, rx_position_available, rp2040_status.gnss);
     // Our own ADS-B, when ownship comes from it. Its altitudes come from its entry, which says which are valid.
     const uint32_t ownship_icao = have_ownship
                                       ? AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available)

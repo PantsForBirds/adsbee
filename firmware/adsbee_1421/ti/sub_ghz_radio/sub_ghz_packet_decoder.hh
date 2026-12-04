@@ -1,5 +1,6 @@
 #pragma once
 
+#include "adsl_packet.hh"
 #include "data_structures.hh"
 #include "uat_packet.hh"
 
@@ -13,6 +14,7 @@ class SubGHzPacketDecoder {
     // Every ground uplink slot of one UAT frame: uplinks with errors take longer to decode than a slot lasts.
     static constexpr uint16_t kRawUATUplinkPacketQueueDepth = 32;
     static constexpr uint16_t kDecodedUATADSBPacketQueueDepth = 10;
+    static constexpr uint16_t kDecodedADSLPacketQueueDepth = 10;
     static constexpr uint16_t kDecodedUATUplinkPacketQueueDepth = 2;
 
     SubGHzPacketDecoder() = default;
@@ -21,7 +23,7 @@ class SubGHzPacketDecoder {
     // Input queues — filled by SubGHzRadio from the RF interrupt callback.
     PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue =
         PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kRawSubGHzPacketQueueDepth,
-                                    .buffer = raw_uat_adsb_packet_buffer_,
+                                    .buffer = raw_sub_ghz_packet_buffer_,
                                     .overwrite_when_full = true});
 
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_queue =
@@ -38,12 +40,18 @@ class SubGHzPacketDecoder {
                                         .buffer = decoded_uat_adsb_packet_buffer_,
                                         .overwrite_when_full = true});
 
+    // ADS-L packets with their erasures repaired and the CRC checked.
+    PFBQueue<RawADSLPacket> decoded_adsl_packet_out_queue =
+        PFBQueue<RawADSLPacket>({.buf_len_num_elements = kDecodedADSLPacketQueueDepth,
+                                 .buffer = decoded_adsl_packet_buffer_,
+                                 .overwrite_when_full = true});
+
     PFBQueue<DecodedUATUplinkPacket> decoded_uat_uplink_packet_out_queue =
         PFBQueue<DecodedUATUplinkPacket>({.buf_len_num_elements = kDecodedUATUplinkPacketQueueDepth,
                                           .buffer = decoded_uat_uplink_packet_buffer_,
                                           .overwrite_when_full = true});
 
-    static inline uint16_t SyncWordLSBAndMDBTypeCodeToMessageLenBytes(uint8_t sync_word_ls4, uint8_t mdb_type_code) {
+    static inline uint16_t UATSyncWordLSBAndMDBTypeCodeToMessageLenBytes(uint8_t sync_word_ls4, uint8_t mdb_type_code) {
         // Nearest-pattern sync classification, host tested in common code.
         return UATMessageLenBytesFromSyncAndPayloadType(sync_word_ls4, mdb_type_code);
     }
@@ -55,15 +63,17 @@ class SubGHzPacketDecoder {
     bool Update();
 
    private:
-    void DecodeADSBPackets();
+    void DecodeSubGHzPackets();
+    void DecodeUATADSBPacket(const RawSubGHzPacket& packet);
     // ADS-L packets share the ADS-B queues (RawSubGHzPacket::protocol): erasure repair and CRC instead of FEC.
     void DecodeADSLPacket(const RawSubGHzPacket& packet);
-    void DecodeUplinkPacket();
+    void DecodeUATUplinkPacket();
 
     uint32_t num_raw_uat_uplink_packets_dropped_logged_ = 0;
-    RawSubGHzPacket raw_uat_adsb_packet_buffer_[kRawSubGHzPacketQueueDepth] = {};
+    RawSubGHzPacket raw_sub_ghz_packet_buffer_[kRawSubGHzPacketQueueDepth] = {};
     RawUATUplinkPacket raw_uat_uplink_packet_buffer_[kRawUATUplinkPacketQueueDepth] = {};
     DecodedUATADSBPacket decoded_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
+    RawADSLPacket decoded_adsl_packet_buffer_[kDecodedADSLPacketQueueDepth] = {};
     DecodedUATUplinkPacket decoded_uat_uplink_packet_buffer_[kDecodedUATUplinkPacketQueueDepth] = {};
 };
 

@@ -112,6 +112,13 @@ public:
     uint8_t GetMLATSyncFlags() const;
 
 private:
+    /**
+     * Receive handlers, one per receive format (HandlePacketRx() picks one): they turn a received data entry into a raw
+     * packet on the decoder's queues. Called in the RF callback's software interrupt.
+     */
+    bool HandleADSLPacketRx(const uint8_t *chips, uint16_t num_chip_bytes, int8_t rssi_dbm, uint32_t timestamp);
+    bool HandleUATPacketRx(uint8_t *packet_data, uint16_t packet_len_bytes, int8_t rssi_dbm, uint32_t timestamp);
+
     // Routes the sync pin to the radio timer and captures its rising edges. The RAT restarts with the RF client, so
     // this also restarts the fit.
     void StartSyncCapture();
