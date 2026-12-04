@@ -21,8 +21,7 @@ uint16_t FLARMNMEAReporter::Finish(char* buf, uint16_t buf_len, int body_len) {
 }
 
 bool FLARMNMEAReporter::OwnshipFromRxPosition(Ownship& own, const SettingsManager::RxPosition& rx_position,
-                                              bool rx_position_available, bool geoid_separation_valid,
-                                              int32_t geoid_separation_cm, uint8_t num_satellites) {
+                                              bool rx_position_available, const GNSSFix& gnss) {
     own = {};
     if (!rx_position_available || !GDL90Reporter::IsValidOwnshipSource(rx_position.source)) return false;
     own.lat_awb = rx_position.latitude_awb;
@@ -30,13 +29,15 @@ bool FLARMNMEAReporter::OwnshipFromRxPosition(Ownship& own, const SettingsManage
     if (rx_position.source == SettingsManager::RxPosition::kPositionSourceGNSS) {
         own.msl_altitude_valid = true;
         own.msl_altitude_ft = rx_position.gnss_altitude_ft;
-        own.num_satellites = num_satellites;
+        own.num_satellites = gnss.num_satellites;
+        own.hdop_valid = gnss.hdop_valid;
+        own.hdop_hundredths = gnss.hdop_hundredths;
         // HAE, comparable with ADS-B and Remote ID geometric altitudes; none without the geoid separation.
-        own.geometric_altitude_valid = GDL90Reporter::GNSSHeightAboveEllipsoidFt(
-            rx_position.gnss_altitude_ft, geoid_separation_valid, geoid_separation_cm, own.geometric_altitude_ft);
+        own.geometric_altitude_valid =
+            gnss.HeightAboveEllipsoidFt(rx_position.gnss_altitude_ft, own.geometric_altitude_ft);
         if (own.geometric_altitude_valid) {
             own.geoid_separation_valid = true;
-            own.geoid_separation_cm = geoid_separation_cm;
+            own.geoid_separation_cm = gnss.geoid_separation_cm;
         }
     }
     own.track_deg = rx_position.heading_deg;
@@ -309,6 +310,14 @@ uint16_t FLARMNMEAReporter::WriteGPRMC(char* buf, uint16_t buf_len, const Ownshi
     return Finish(buf, buf_len, n);
 }
 
+// "1.23", or empty without a valid HDOP. Capped at 99.99, the largest a receiver reports.
+static void WriteHDOP(char* out, size_t out_len, const FLARMNMEAReporter::Ownship& own) {
+    out[0] = '\0';
+    if (!own.hdop_valid) return;
+    const unsigned hdop = own.hdop_hundredths > 9999 ? 9999u : own.hdop_hundredths;
+    snprintf(out, out_len, "%u.%02u", hdop / 100, hdop % 100);
+}
+
 uint16_t FLARMNMEAReporter::WriteGPGGA(char* buf, uint16_t buf_len, const Ownship& own, const UTCTime& utc) {
     if (!utc.time_valid) return 0;
     char lat[24], lon[24];
@@ -325,14 +334,19 @@ uint16_t FLARMNMEAReporter::WriteGPGGA(char* buf, uint16_t buf_len, const Ownshi
     }
     char sats[8] = "";
     if (own.num_satellites > 0) snprintf(sats, sizeof(sats), "%02u", own.num_satellites);
-    const int n = snprintf(buf, buf_len, "$GPGGA,%02u%02u%02u.00,%s,%s,1,%s,,%s,M,%s,M,,", utc.hour, utc.minute,
-                           utc.second, lat, lon, sats, alt, sep);
+    char hdop[16];
+    WriteHDOP(hdop, sizeof(hdop), own);
+    const int n = snprintf(buf, buf_len, "$GPGGA,%02u%02u%02u.00,%s,%s,1,%s,%s,%s,M,%s,M,,", utc.hour, utc.minute,
+                           utc.second, lat, lon, sats, hdop, alt, sep);
     return Finish(buf, buf_len, n);
 }
 
 uint16_t FLARMNMEAReporter::WriteGPGSA(char* buf, uint16_t buf_len, const Ownship& own) {
     // <Mode>,<FixMode>, 12 satellite IDs, <PDOP>,<HDOP>,<VDOP>.
-    const int n = snprintf(buf, buf_len, "$GPGSA,A,%c,,,,,,,,,,,,,,,", own.msl_altitude_valid ? '3' : '2');
+    char hdop[16];
+    WriteHDOP(hdop, sizeof(hdop), own);
+    const int n =
+        snprintf(buf, buf_len, "$GPGSA,A,%c,,,,,,,,,,,,,,%s,", own.msl_altitude_valid ? '3' : '2', hdop);
     return Finish(buf, buf_len, n);
 }
 

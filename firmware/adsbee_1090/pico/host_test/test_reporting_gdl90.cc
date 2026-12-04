@@ -591,54 +591,70 @@ TEST(GDL90Utils, VFOMFromAltitudeStdDev) {
     EXPECT_EQ(GDL90Reporter::VFOMFromAltitudeStdDevCm(-1), kNA);
 }
 
+// A GNSS fix with a geoid separation and, optionally, an altitude error.
+static GNSSFix FixWithGeoid(bool geoid_valid, int32_t geoid_cm, bool std_dev_valid = false, int32_t std_dev_cm = 0) {
+    GNSSFix fix;
+    fix.geoid_separation_valid = geoid_valid;
+    fix.geoid_separation_cm = geoid_cm;
+    fix.altitude_std_dev_valid = std_dev_valid;
+    fix.altitude_std_dev_cm = std_dev_cm;
+    return fix;
+}
+
 TEST(GDL90Utils, OwnshipGeometricAltitudeFromGNSS) {
     SettingsManager::RxPosition rx_position;
     rx_position.source = SettingsManager::RxPosition::kPositionSourceGNSS;
     rx_position.gnss_altitude_ft = 1500;  // MSL.
     rx_position.baro_altitude_ft = 1234;
 
-    // HAE = MSL + geoid separation: -32.5 m = -106.6 ft -> 1393 ft.
+    // HAE = MSL + geoid separation: -32.5 m = -106.6 ft -> 1393 ft. VFOM = 1.96 x 5 m, rounded up.
     GDL90Reporter::GDL90OwnshipGeometricAltitudeData data;
     ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, /*rx_position_available=*/true,
-                                                                 /*geoid_separation_valid=*/true, -3250, 10));
+                                                                 FixWithGeoid(true, -3250, true, 500)));
     EXPECT_EQ(data.geo_altitude_ft, 1393);
     EXPECT_EQ(data.vfom_m, 10);
     EXPECT_FALSE(data.vertical_warning);
 
-    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, 4690,
-                                                                 GDL90Reporter::GDL90OwnshipGeometricAltitudeData::kVFOMNotAvailable));
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, 4690)));
     EXPECT_EQ(data.geo_altitude_ft, 1654);  // 1500 + 153.9.
     EXPECT_EQ(data.vfom_m, GDL90Reporter::GDL90OwnshipGeometricAltitudeData::kVFOMNotAvailable);
 
     // No geoid separation: an MSL value would be misread as HAE, so nothing is sent.
-    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, false, 0, 10));
+    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(false, 0)));
     // No fresh fix.
-    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, false, true, -3250, 10));
+    EXPECT_FALSE(
+        GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, false, FixWithGeoid(true, -3250)));
 
     // Geoid separation rounds to the nearest foot: 15 cm = 0.49 ft, 16 cm = 0.52 ft.
-    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, 15, 10));
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, 15)));
     EXPECT_EQ(data.geo_altitude_ft, 1500);
-    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, 16, 10));
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, 16)));
     EXPECT_EQ(data.geo_altitude_ft, 1501);
-    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, -16, 10));
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, -16)));
     EXPECT_EQ(data.geo_altitude_ft, 1499);
     // A geoid separation beyond 1 km is a bad sentence.
-    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, 100001, 10));
-    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, -100001, 10));
+    EXPECT_FALSE(
+        GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, 100001)));
+    EXPECT_FALSE(
+        GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, -100001)));
 }
 
-TEST(GDL90Utils, GNSSHeightAboveEllipsoid) {
+TEST(GNSSFix, HeightAboveEllipsoid) {
     int32_t hae_ft = 0;
-    ASSERT_TRUE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(1500, true, -3250, hae_ft));
+    ASSERT_TRUE(FixWithGeoid(true, -3250).HeightAboveEllipsoidFt(1500, hae_ft));
     EXPECT_EQ(hae_ft, 1393);
-    ASSERT_TRUE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(-200, true, 3048, hae_ft));
+    ASSERT_TRUE(FixWithGeoid(true, 3048).HeightAboveEllipsoidFt(-200, hae_ft));
     EXPECT_EQ(hae_ft, -100);
+    GNSSFix fix = FixWithGeoid(true, 3048);
+    fix.altitude_msl_ft = 1000;
+    ASSERT_TRUE(fix.HeightAboveEllipsoidFt(hae_ft));  // The fix's own altitude.
+    EXPECT_EQ(hae_ft, 1100);
     hae_ft = 7;
-    EXPECT_FALSE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(1500, false, -3250, hae_ft));
-    EXPECT_FALSE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(1500, true, 100001, hae_ft));
+    EXPECT_FALSE(FixWithGeoid(false, -3250).HeightAboveEllipsoidFt(1500, hae_ft));
+    EXPECT_FALSE(FixWithGeoid(true, 100001).HeightAboveEllipsoidFt(1500, hae_ft));
     EXPECT_EQ(hae_ft, 7);  // Untouched without an answer.
     // Bounded: no overflow from an absurd MSL altitude.
-    ASSERT_TRUE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(INT32_MAX, true, 100000, hae_ft));
+    ASSERT_TRUE(FixWithGeoid(true, 100000).HeightAboveEllipsoidFt(INT32_MAX, hae_ft));
     EXPECT_EQ(hae_ft, 1000000 + 3281);
     // CentimetersToFeetRounded matches the old x25/762 half-away-from-zero rounding everywhere in range.
     for (int32_t cm = -100000; cm <= 100000; cm += 7) {
@@ -658,7 +674,8 @@ TEST(GDL90Utils, OwnshipGeometricAltitudeOnlyForGNSS) {
                         SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO}) {
         rx_position.source = source;
         GDL90Reporter::GDL90OwnshipGeometricAltitudeData data;
-        EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, -3250, 10))
+        EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true,
+                                                                      FixWithGeoid(true, -3250, true, 500)))
             << "source " << static_cast<int>(source);
     }
 }

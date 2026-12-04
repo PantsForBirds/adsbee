@@ -5,6 +5,7 @@
 #include "adsb_types.hh"
 #include "aircraft_dictionary.hh"
 #include "geo_utils.hh"
+#include "gnss/gnss_fix.hh"
 #include "settings.hh"
 
 /**
@@ -19,7 +20,7 @@
  * and Remote ID geometric altitudes are heights above the WGS-84 ellipsoid (HAE); a GNSS receiver's altitude is above
  * mean sea level, which differs from HAE by the local geoid height (up to about 100 m). A GNSS ownship therefore has a
  * geometric altitude only when the receiver reports its geoid separation (HAE = MSL + separation, as the GDL90 Ownship
- * Geometric Altitude message, GDL90Reporter::GNSSHeightAboveEllipsoidFt()); without one it is not compared with them. Baro and geometric altitudes differ by the weather and temperature, so they are compared only through a
+ * Geometric Altitude message, GNSSFix::HeightAboveEllipsoidFt()); without one it is not compared with them. Baro and geometric altitudes differ by the weather and temperature, so they are compared only through a
  * measured difference: ADS-B airborne velocity messages carry each aircraft's GNSS minus baro difference, from which
  * the dictionary derives its geometric altitude. A target with no altitude in ownship's references gets no PFLAA
  * (FTD-012 defines no "unknown" RelativeVertical, and XCSoar drops a PFLAA without one); it is still counted in PFLAU.
@@ -73,6 +74,8 @@ class FLARMNMEAReporter {
         bool geoid_separation_valid = false;
         int32_t geoid_separation_cm = 0;  // GNSS geoid height above the WGS-84 ellipsoid, for GPGGA.
         uint8_t num_satellites = 0;       // Used in the GNSS fix, for GPGGA; 0 = unknown.
+        bool hdop_valid = false;
+        uint16_t hdop_hundredths = 0;  // Horizontal dilution of precision x 100, for GPGGA and GPGSA.
         bool geometric_altitude_valid = false;
         int32_t geometric_altitude_ft = 0;  // Height above the WGS-84 ellipsoid.
         bool baro_altitude_valid = false;
@@ -118,14 +121,11 @@ class FLARMNMEAReporter {
      * Ownship from the receiver position. A GNSS fix gives the mean sea level altitude (GPGGA) and, with the receiver's
      * geoid separation, a geometric altitude (MSL + separation) to compare traffic with; without one, none. For the tracked aircraft with the configured ICAO address, RxPosition carries altitudes
      * without validity flags: they are left invalid, and OwnshipAltitudesFromAircraft() sets them from the aircraft.
-     * @param[in] geoid_separation_valid Whether the GNSS receiver reported a geoid separation (GNSS source only).
-     * @param[in] geoid_separation_cm Geoid height above the WGS-84 ellipsoid, in centimeters.
-     * @param[in] num_satellites Satellites used in the GNSS fix, 0 if unknown (GNSS source only).
+     * @param[in] gnss The GNSS fix, for its geoid separation, satellites and HDOP (GNSS source only).
      * @retval False if the position isn't this aircraft's own (GDL90Reporter::IsValidOwnshipSource) or unavailable.
      */
     static bool OwnshipFromRxPosition(Ownship& own, const SettingsManager::RxPosition& rx_position,
-                                      bool rx_position_available, bool geoid_separation_valid = false,
-                                      int32_t geoid_separation_cm = 0, uint8_t num_satellites = 0);
+                                      bool rx_position_available, const GNSSFix& gnss = GNSSFix());
 
     // Baro and geometric altitudes of the tracked aircraft that is ownship, as valid as the aircraft has them.
     static void OwnshipAltitudesFromAircraft(Ownship& own, const ModeSAircraft& aircraft);
@@ -161,11 +161,10 @@ class FLARMNMEAReporter {
     static uint16_t WritePFLAA(char* buf, uint16_t buf_len, const Ownship& own, const Target& target);
     // 0 without a valid UTC time.
     static uint16_t WriteGPRMC(char* buf, uint16_t buf_len, const Ownship& own, const UTCTime& utc);
-    // Fix quality 1, HDOP empty. Satellites, altitude (MSL) and geoid separation only when known. 0 without a valid UTC
-    // time.
+    // Fix quality 1. Satellites, HDOP, altitude (MSL) and geoid separation only when known. 0 without a valid UTC time.
     static uint16_t WriteGPGGA(char* buf, uint16_t buf_len, const Ownship& own, const UTCTime& utc);
-    // Fix mode 3 (3D) with an MSL altitude, else 2. Satellite IDs and DOPs empty (unknown). A FLARM sends it by default
-    // (FTD-014 NMEAOUT 1), and SkyDemon reportedly needs it.
+    // Fix mode 3 (3D) with an MSL altitude, else 2. HDOP when known; satellite IDs, PDOP and VDOP empty (unknown). A
+    // FLARM sends it by default (FTD-014 NMEAOUT 1), and SkyDemon reportedly needs it.
     static uint16_t WriteGPGSA(char* buf, uint16_t buf_len, const Ownship& own);
     /**
      * Sets the date from a POSIX time near the UTC time of day in utc (e.g. the last GNSS PPS edge), a day later or

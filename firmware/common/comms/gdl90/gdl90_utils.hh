@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aircraft_dictionary.hh"
+#include "gnss/gnss_fix.hh"
 #include "macros.hh"    // for MIN macro.
 #include "settings.hh"  // for SettingsManager::RxPosition.
 
@@ -234,19 +235,6 @@ class GDL90Reporter {
     static uint16_t VFOMFromAltitudeStdDevCm(int32_t std_dev_cm);
 
     /**
-     * A GNSS receiver's height above the WGS-84 ellipsoid (HAE) from its altitude above MSL and its geoid separation
-     * (GGA field 11): HAE = MSL + geoid separation. Integer math only. Shared by the GDL90 Ownship Geometric Altitude
-     * message and the FLARM NMEA ownship, so both send the same altitude.
-     * @param[in] msl_altitude_ft GNSS altitude above MSL, feet.
-     * @param[in] geoid_separation_valid Whether the receiver reported a geoid separation.
-     * @param[in] geoid_separation_cm Geoid height above the WGS-84 ellipsoid, in centimeters.
-     * @param[out] hae_ft Height above the ellipsoid, feet.
-     * @retval False without a geoid separation, or with one outside the real +/-110 m (a bad sentence).
-     */
-    static bool GNSSHeightAboveEllipsoidFt(int32_t msl_altitude_ft, bool geoid_separation_valid,
-                                           int32_t geoid_separation_cm, int32_t& hae_ft);
-
-    /**
      * Populate an Ownship Geometric Altitude message from a GNSS receiver position. Only a GNSS ownship gets one: the
      * tracked aircraft source already reports that aircraft's pressure altitude in the ownship report.
      *
@@ -258,15 +246,12 @@ class GDL90Reporter {
      * @param[out] data Message data to fill.
      * @param[in] rx_position Receiver position. gnss_altitude_ft is the GNSS altitude above MSL.
      * @param[in] rx_position_available Whether rx_position currently holds a fresh position.
-     * @param[in] geoid_separation_valid Whether the receiver reported a geoid separation.
-     * @param[in] geoid_separation_cm Geoid height above the WGS-84 ellipsoid, in centimeters.
-     * @param[in] vfom_m Vertical Figure of Merit in meters, or kVFOMNotAvailable.
+     * @param[in] gnss The GNSS fix: geoid separation, and altitude error for the Vertical Figure of Merit (VFOM).
      * @retval True if a message should be sent: GNSS ownship with a fresh fix and a geoid separation.
      */
     static bool BuildOwnshipGeometricAltitudeData(GDL90OwnshipGeometricAltitudeData& data,
                                                   const SettingsManager::RxPosition& rx_position,
-                                                  bool rx_position_available, bool geoid_separation_valid,
-                                                  int32_t geoid_separation_cm, uint16_t vfom_m);
+                                                  bool rx_position_available, const GNSSFix& gnss);
 
     /**
      * Write a GDL90 message for ownship or traffic data. This function calls the version that takes a

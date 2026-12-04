@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "gnss/gnss_fix.hh"
+
 /**
  * Generic, receiver-agnostic NMEA 0183 parser.
  *
@@ -56,11 +58,14 @@ class NMEAParser {
         int32_t speed_kts = 0;          // Speed over ground, knots.
         uint8_t num_satellites = 0;     // Satellites used in the GGA fix.
         uint8_t fix_quality = 0;        // GGA fix quality (0 = no fix, 1 = GPS, 2 = DGPS, ...).
+        bool hdop_valid = false;        // The last GGA carried a horizontal dilution of precision.
+        int32_t hdop_hundredths = 0;    // GGA HDOP x 100.
         bool utc_time_valid = false;    // True when a valid NMEA UTC time has been parsed.
         uint8_t utc_hour = 0;
         uint8_t utc_minute = 0;
         uint8_t utc_second = 0;
         uint16_t utc_millisecond = 0;
+        uint32_t utc_timestamp_ms = 0;  // Caller-supplied timestamp of the last parsed UTC time (fix or not).
         uint32_t last_update_timestamp_ms = 0;  // Caller-supplied timestamp of last applied fix.
     };
 
@@ -77,6 +82,13 @@ class NMEAParser {
      * @retval Const reference to the most recently merged fix.
      */
     const GNSSFix& fix() const { return fix_; }
+
+    /**
+     * The fix as of now_ms, each value valid only if reported within ::GNSSFix::kStaleTimeoutMs, and UTC carried
+     * forward from the time it was read.
+     * @param[in] now_ms Time on the clock given to SetTimestampMs().
+     */
+    ::GNSSFix Snapshot(uint32_t now_ms) const;
 
     /**
      * Set the timestamp (ms) recorded on the fix when the next sentence is applied. The parser is

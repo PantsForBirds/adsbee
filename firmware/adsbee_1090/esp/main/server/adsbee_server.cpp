@@ -536,16 +536,14 @@ bool ADSBeeServer::ReportGDL90() {
 
     // Heartbeat status flags are sticky members of the shared GDL90Reporter, so set them on every report.
     gdl90.gnss_position_valid = have_position;
-    gdl90.utc_timing_is_valid = rp2040_status.gnss_utc_time_valid;
+    gdl90.utc_timing_is_valid = rp2040_status.gnss.utc_valid;
     gdl90.maintenance_required = false;
 
     // Heartbeat Message
     // The heartbeat time stamp is UTC only when the UTC OK flag says so.
-    const uint32_t utc_sec_of_day =
-        (rp2040_status.gnss_utc_hour * 60u + rp2040_status.gnss_utc_minute) * 60u + rp2040_status.gnss_utc_second;
     message.len = gdl90.WriteGDL90HeartbeatMessage(
         message.data, CommsManager::NetworkMessage::kMaxLenBytes,
-        rp2040_status.gnss_utc_time_valid ? utc_sec_of_day : get_time_since_boot_ms() / 1000,
+        rp2040_status.gnss.utc_valid ? rp2040_status.gnss.utc_ms_of_day / 1000 : get_time_since_boot_ms() / 1000,
         aircraft_dictionary.metrics.valid_squitter_frames + aircraft_dictionary.metrics.valid_extended_squitter_frames +
             aircraft_dictionary.metrics.valid_uat_adsb_frames,  // ADS-B message count includes UAT ADS-B messages.
         aircraft_dictionary.metrics.valid_uat_uplink_frames);
@@ -567,12 +565,8 @@ bool ADSBeeServer::ReportGDL90() {
 
     // Ownship Geometric Altitude, right after the ownship report (GNSS ownship only).
     GDL90Reporter::GDL90OwnshipGeometricAltitudeData geo_altitude_data;
-    if (GDL90Reporter::BuildOwnshipGeometricAltitudeData(
-            geo_altitude_data, rp2040_status.rx_position, rp2040_status.rx_position_available,
-            rp2040_status.gnss_geoid_separation_valid, rp2040_status.gnss_geoid_separation_cm,
-            rp2040_status.gnss_altitude_std_dev_valid
-                ? GDL90Reporter::VFOMFromAltitudeStdDevCm(rp2040_status.gnss_altitude_std_dev_cm)
-                : GDL90Reporter::GDL90OwnshipGeometricAltitudeData::kVFOMNotAvailable)) {
+    if (GDL90Reporter::BuildOwnshipGeometricAltitudeData(geo_altitude_data, rp2040_status.rx_position,
+                                                         rp2040_status.rx_position_available, rp2040_status.gnss)) {
         message.len = gdl90.WriteGDL90OwnshipGeometricAltitudeMessage(
             message.data, CommsManager::NetworkMessage::kMaxLenBytes, geo_altitude_data);
         SendGDL90(message);
@@ -702,11 +696,12 @@ static FLARMNMEAReporter::UTCTime FLARMNMEAUTCTime(const ObjectDictionary::RP204
         utc.month = static_cast<uint8_t>(tm_utc.tm_mon + 1);
         utc.day = static_cast<uint8_t>(tm_utc.tm_mday);
     }
-    if (rp2040_status.gnss_utc_time_valid) {
+    if (rp2040_status.gnss.utc_valid) {
+        const uint32_t utc_s = rp2040_status.gnss.utc_ms_of_day / 1000;
         utc.time_valid = true;
-        utc.hour = rp2040_status.gnss_utc_hour % 24;
-        utc.minute = rp2040_status.gnss_utc_minute % 60;
-        utc.second = rp2040_status.gnss_utc_second % 60;
+        utc.hour = static_cast<uint8_t>(utc_s / 3600 % 24);
+        utc.minute = static_cast<uint8_t>(utc_s / 60 % 60);
+        utc.second = static_cast<uint8_t>(utc_s % 60);
     } else if (clock_set) {
         utc.time_valid = true;
         utc.hour = static_cast<uint8_t>(tm_utc.tm_hour);
@@ -731,10 +726,7 @@ void ADSBeeServer::ReportFLARMNMEA(const SettingsManager::RxPosition& rx_positio
     const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
     FLARMNMEAReporter::Ownship own;
     const bool have_ownship =
-        FLARMNMEAReporter::OwnshipFromRxPosition(own, rx_position, rx_position_available,
-                                                 rp2040_status.gnss_geoid_separation_valid,
-                                                 rp2040_status.gnss_geoid_separation_cm,
-                                                 rp2040_status.gnss_num_satellites);
+        FLARMNMEAReporter::OwnshipFromRxPosition(own, rx_position, rx_position_available, rp2040_status.gnss);
     // Our own ADS-B, when ownship comes from it. Its altitudes come from its entry, which says which are valid.
     const uint32_t ownship_icao = have_ownship
                                       ? AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available)
@@ -1179,11 +1171,10 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
     // Device Status
     const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
     char gnss_utc_time[9] = "--:--:--";
-    if (rp2040_status.gnss_utc_time_valid) {
-        snprintf(gnss_utc_time, sizeof(gnss_utc_time), "%02u:%02u:%02u",
-                 static_cast<unsigned>(rp2040_status.gnss_utc_hour % 24),
-                 static_cast<unsigned>(rp2040_status.gnss_utc_minute % 60),
-                 static_cast<unsigned>(rp2040_status.gnss_utc_second % 61));
+    if (rp2040_status.gnss.utc_valid) {
+        const unsigned utc_s = rp2040_status.gnss.utc_ms_of_day / 1000;
+        snprintf(gnss_utc_time, sizeof(gnss_utc_time), "%02u:%02u:%02u", utc_s / 3600 % 24, utc_s / 60 % 60,
+                 utc_s % 60);
     }
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
@@ -1193,17 +1184,17 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
              rp2040_status.timestamp_ms, rp2040_status.core_0_usage_percent, rp2040_status.core_1_usage_percent,
              rp2040_status.temperature_deg_c, rp2040_status.noise_floor_dbm, rp2040_status.noise_floor_mv);
     char gnss_lat_str[kAWBDegStrMaxLen], gnss_lon_str[kAWBDegStrMaxLen];
-    FormatAWBDeg(gnss_lat_str, sizeof(gnss_lat_str), rp2040_status.gnss_latitude_awb, 6);
-    FormatAWBDeg(gnss_lon_str, sizeof(gnss_lon_str), rp2040_status.gnss_longitude_awb, 6);
+    FormatAWBDeg(gnss_lat_str, sizeof(gnss_lat_str), rp2040_status.gnss.latitude_awb, 6);
+    FormatAWBDeg(gnss_lon_str, sizeof(gnss_lon_str), rp2040_status.gnss.longitude_awb, 6);
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              ", \"gnss\": { \"enabled\": %s, \"fix_valid\": %s, \"latitude_deg\": %s, "
              "\"longitude_deg\": %s, \"altitude_ft\": %ld, \"heading_deg\": %.1f, \"speed_kts\": %ld, "
              "\"num_satellites\": %u, \"utc_time\": \"%s\" }",
-             rp2040_status.gnss_enabled ? "true" : "false", rp2040_status.gnss_fix_valid ? "true" : "false",
-             gnss_lat_str, gnss_lon_str, static_cast<long>(rp2040_status.gnss_altitude_ft),
-             rp2040_status.gnss_heading_deg, static_cast<long>(rp2040_status.gnss_speed_kts),
-             static_cast<unsigned int>(rp2040_status.gnss_num_satellites), gnss_utc_time);
+             rp2040_status.gnss.enabled ? "true" : "false", rp2040_status.gnss.position_valid ? "true" : "false",
+             gnss_lat_str, gnss_lon_str, static_cast<long>(rp2040_status.gnss.altitude_msl_ft),
+             rp2040_status.gnss.heading_deg, static_cast<long>(rp2040_status.gnss.speed_kts),
+             static_cast<unsigned int>(rp2040_status.gnss.num_satellites), gnss_utc_time);
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              ", \"subg\": { \"uptime_ms\": %lu, \"user_core_usage_percent\": %u, "
