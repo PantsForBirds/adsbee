@@ -1,4 +1,5 @@
 #include "beast/beast_utils.hh"  // For beast reporting.
+#include "board_identity.hh"
 #include "comms.hh"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -165,8 +166,8 @@ bool CommsManager::IPInit() {
                       settings_manager.settings.core_network_settings.hostname, err);
         return false;
     }
-    // Set default instance.
-    mdns_instance_name_set("ADSBee 1090");
+    // Instance name: the product, e.g. "ADSBee 1090U" (known since the settings arrived).
+    mdns_instance_name_set(BoardIdentity::ProductName());
     HeapDiagnostics::Mark("ip_mdns");
 
     CONSOLE_INFO("CommsManager::IPInit", "MDNS initialized with hostname %s.\n",

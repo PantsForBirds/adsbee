@@ -94,6 +94,7 @@ class AutoUpdateManager : public AutoUpdatePlatform {
 
     TaskHandle_t task_ = nullptr;
     SemaphoreHandle_t updater_mutex_ = xSemaphoreCreateMutex();
+    SemaphoreHandle_t identity_mutex_ = xSemaphoreCreateMutex();  // GetIdentity(): one request at a time.
     AutoUpdater* updater_ = nullptr;  // Exists while the setting is on.
     uint32_t next_run_timestamp_ms_ = 0;
     volatile bool low_memory_ = false;

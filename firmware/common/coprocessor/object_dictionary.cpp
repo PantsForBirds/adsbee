@@ -4,6 +4,7 @@
 #ifdef ON_ESP32
 #include "adsbee_server.hh"
 #include "auto_update_manager.hh"
+#include "board_identity.hh"
 #include "cpu_utils.hh"
 #include "device_info.hh"
 #include "esp32_firmware_check.hh"
@@ -241,6 +242,36 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             memcpy((uint8_t*)&device_identity + offset, buf, buf_len);
             if (offset + buf_len == sizeof(device_identity)) {
                 device_identity_valid = true;
+            }
+            break;
+        }
+        case kAddrBoardInfo: {
+            if (!BoardIdentity::SetFromBoardInfo(buf, buf_len, offset)) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "Board info must be %d bytes at offset 0.", sizeof(BoardInfo));
+                return false;
+            }
+            // Logged at INFO by ADSBeeServer::Init(): the log level arrives with the settings, after this.
+            if (!BoardIdentity::IsKnown()) {
+                CONSOLE_WARNING("ObjectDictionary::SetBytes", "No valid part code from the RP2040: board unknown.");
+            }
+            break;
+        }
+        case kAddrWingletTest: {
+            if (winglet_test_request_queue == nullptr) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "Winglet test request, but this is not a Winglet.");
+                return false;
+            }
+            if (buf_len != sizeof(WingletTestRequest) || offset != 0) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "Winglet test request must be %d bytes at offset 0.",
+                              sizeof(WingletTestRequest));
+                return false;
+            }
+            WingletTestRequest request;
+            memcpy(&request, buf, sizeof(request));
+            request.command[WingletTestRequest::kCommandMaxLen] = '\0';
+            if (xQueueSend(winglet_test_request_queue, &request, 0) != pdTRUE) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "Winglet test busy, dropped '%s'.", request.command);
+                return false;
             }
             break;
         }

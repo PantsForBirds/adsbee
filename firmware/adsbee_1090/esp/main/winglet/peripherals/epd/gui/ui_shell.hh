@@ -1,0 +1,139 @@
+#ifndef UI_SHELL_HH_
+#define UI_SHELL_HH_
+
+#include <cstdint>
+
+#include "canvas.hh"
+#include "ui_draw.hh"
+#include "ui_frame.hh"
+#include "ui_model.hh"
+
+// The Winglet UI shell (port of makeConcept().create() in the simulator's src/concepts/wl/product.js, concept #5):
+// navigation stack, the key grammar, the alert layer's key behaviour, the screen table and Render().
+//
+// Key grammar (C3-13, one on every screen, hints drawn beside the keys):
+//   Up / Down   range on the traffic screen; move the selection in lists; previous / next page or aircraft
+//   OK          open / select / change the selected setting
+//   Back        back one screen; on a home screen it opens the menu
+//   hold Back   menu, from anywhere          hold OK   options (light, altitude band, buzzer), from a home
+//   While a Warning sounds, the first press of ANY key only silences it; the banner stays (C1-15 A).
+// Events: kPress on the debounced press edge (silencing only), kShort on release before the long-press time,
+// kLong once at the long-press time (no kShort follows). See ButtonDebouncer in ui_input.hh.
+//
+// Pure C++ (no ESP-IDF): the host parity harness drives it with the simulator's fixtures.
+
+namespace winglet_ui {
+
+enum class Key : uint8_t { kUp, kOk, kDown, kBack };
+enum class KeyEv : uint8_t { kPress, kShort, kLong };
+
+enum class ScreenId : uint8_t {
+    kTraffic, kStatus, kGsum, kGlist, kGcard, kFeeder, kFinfo, kMenu, kSettings, kOptions, kDiag, kAtt, kCount, kNone = 0xFF
+};
+const char* ScreenName(ScreenId s);  // "traffic", "status", ... (the simulator's names)
+
+constexpr int kDiagPages = 5;
+extern const char* const kDiagPageNames[kDiagPages];  // Radios, GNSS, Power, Network, Sensors
+
+// Remembered settings (NVS on the device; the harness keeps them in memory).
+class SettingsStore {
+   public:
+    virtual ~SettingsStore() = default;
+    virtual bool Load(Settings& s) = 0;        // false: keep the defaults
+    virtual void Save(const Settings& s) = 0;
+};
+
+struct UiState {
+    Settings settings;
+    Memory mem;
+    ScreenId stack[8];
+    int depth = 0;
+    ScreenId screen = ScreenId::kNone;  // kNone = the mode's home
+    int range_i = 2;
+    int list_sel = 0, list_top = 0;
+    char card_hex[8] = "";   // the aircraft shown on the card ("" = none: take list_sel)
+    int menu_sel = 0, menu_top = 0, set_sel = 0, opt_sel = 0, diag_page = 0;
+    bool dirty = true, full = true;
+    bool is_home = true, saved_note = false;
+    int swallow = -1;        // key whose press only silenced the buzzer (-1 none)
+    char last_warn[20] = "";  // warning id + "!" when sounding: a change pushes a frame at once
+    bool urgent = false;
+};
+
+class Shell;
+struct Ctx {
+    Canvas* c;          // null in hints() and key()
+    const Derived& D;
+    UiState& st;
+    Shell& nav;
+};
+
+struct ScreenDef {
+    void (*draw)(Ctx&);
+    void (*hints)(Ctx&, Hints&);
+    void (*key)(Ctx&, Key);
+};
+
+class Shell {
+   public:
+    // work: scratch storage (PSRAM on the device). store may be null (nothing remembered).
+    Shell(UiWork& work, SettingsStore* store);
+
+    void OnKey(Key k, KeyEv ev);
+    // Derives the frame and draws the current screen into c (always draws).
+    void Render(Canvas& c, const UiFrame& fr);
+    // Derives only (no drawing): keeps the alert layer, LEDs and urgent detection current between frames.
+    void Update(const UiFrame& fr);
+
+    ScreenId Current() const;
+    ScreenId Home() const;
+    bool IsHome() const { return st_.is_home; }
+    const Derived& D() const { return D_; }
+    UiState& state() { return st_; }
+    UiWork& work() { return work_; }
+    // A new Warning (or the buzzer state changed) since the last call: push a frame at once.
+    bool TakeUrgent() { const bool u = st_.urgent; st_.urgent = false; return u; }
+    bool WarningUp() const { return D_.warning >= 0; }
+    bool Sounding() const { return D_.sounding; }
+    // A screen change or a page drawn whole: the next push is a full refresh.
+    bool TakeFull() { const bool f = st_.full; st_.full = false; return f; }
+    void GetHints(Hints& h);
+    LedState Leds(bool phase) const { return LedStateOf(D_, phase); }
+    void SetMode(Mode m);  // test hook
+
+    // navigation (screens call these)
+    void Go(ScreenId s);
+    void Back();
+    void OpenFromMenu(ScreenId s);
+    void SettingChanged(SettingId id);
+
+   private:
+    void DeriveFrame(const UiFrame& fr);
+    UiWork& work_;
+    SettingsStore* store_;
+    UiState st_;
+    Derived D_;
+    bool have_d_ = false;
+};
+
+// ---- helpers shared by screens (product.js) ----------------------------------------------------------
+// Aircraft in list order: nearest first, then those without a position by callsign. idx[] = indices into D.T.all.
+int SortedAircraft(const Derived& D, int* idx);
+// The aircraft on the card: index into the sorted list (or -1). n_out = list length.
+int SelectedAircraft(const UiState& st, const Derived& D, int* idx, int* n_out);
+// Settings on the Options page (hold OK): cockpit Light, Altitude band, Traffic buzzer; else Light.
+int OptionsOf(Mode m, SettingId* out);
+extern const char* const kSettingHelp[kNumSettings];
+// range hint: In/Out + "5 NM" or "at end"
+void RangeHint(const UiState& st, int d, Hint& h);
+void SetHint(Hint& h, const char* w, const char* sub = nullptr, const char* hold = nullptr);
+// The feeder's web page address: Ethernet, else the joined Wi-Fi network; nullptr when none (scr_feeder.cpp).
+const char* FeederIp(const UiFrame& fr);
+
+// the screens (one file each under gui/screens/)
+extern const ScreenDef kTrafficScreen, kStatusScreen, kGsumScreen, kGlistScreen, kGcardScreen, kFeederScreen,
+    kFinfoScreen, kMenuScreen, kSettingsScreen, kOptionsScreen, kDiagScreen, kAttScreen;
+
+}  // namespace winglet_ui
+
+#endif  // UI_SHELL_HH_

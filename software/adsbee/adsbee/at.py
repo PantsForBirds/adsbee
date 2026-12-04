@@ -5,6 +5,17 @@ import asyncio
 import websocket
 import zlib # For CRC32 calculation.
 
+WINGLET_PART_NUMBER = 10260008  # ADSBee Winglet (SettingsManager::DeviceInfo::kPNADSBeeWinglet).
+
+
+def part_number_from_part_code(part_code):
+    """
+    Returns the part number in a part code NNNNNNNNNR-YYYYMMDD-VVXXXX (its first 9 digits) as an int, or None.
+    """
+    match = re.match(r"^(\d{9})[A-Z]-", part_code)
+    return int(match.group(1)) if match else None
+
+
 class ADSBeeAT:
     MS_PER_SEC = 1000
 
@@ -183,6 +194,13 @@ class ADSBeeAT:
         self.send_cmd(f"AT+DEVICE_INFO={device_info_passcode},{device_info_version},{serial_label_str},{ota_keys_str}\r\n")
         # Reset and save settings to generate default WiFi AP names, receiver UID, etc.
         self.send_cmd(f"AT+SETTINGS=RESET\r\n")
+        if part_number_from_part_code(serial_label_str) == WINGLET_PART_NUMBER:
+            # ADSBee Winglet: turn on its MAX-M10S GNSS module (u-blox receiver type) and make it the receiver
+            # position source. The firmware doesn't turn GNSS on by itself; this is the factory setting.
+            response = self.send_cmd(f"AT+GNSS=1,UBX_MIA\r\n", wait_for_ok_or_error=True)
+            if any("ERROR" in line for line in response):
+                print(f"WARNING: AT+GNSS=1,UBX_MIA failed (GNSS module not responding?): {response}")
+            self.send_cmd(f"AT+RX_POSITION=GNSS\r\n")
         self.send_cmd(f"AT+SETTINGS=SAVE\r\n")
         time.sleep(1) # Saving settings takes a while due to EEPROM write.
         # Reboot ESP32 to allow it to load new settings.

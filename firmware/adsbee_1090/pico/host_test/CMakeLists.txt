@@ -109,6 +109,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_spi_link_gate.cc
         test_at_console_guard.cc
         test_auto_update.cc
+        test_board_identity.cc
         test_wifi_network_selector.cc
         test_feed_datagram.cc
         test_flarm_nmea.cc
@@ -127,6 +128,8 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_r1090_rssi.cc
         test_tl_learner.cc
         ${CMAKE_SOURCE_DIR}/application/tl_learner.cc
+        test_winglet_gdl90.cc
+        ${CMAKE_SOURCE_DIR}/../esp/main/winglet/winglet_gdl90.cpp
     )
 
     target_include_directories(${_test_tgt} PRIVATE
@@ -139,8 +142,12 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         ${CMAKE_SOURCE_DIR}/../esp/main/mlat_sync # esp32_clock_math.hh
         ${CMAKE_SOURCE_DIR}/application/peripherals # sync_pulse_service.hh
         ${CMAKE_SOURCE_DIR}/../esp/main/ble # gdl90_ble_stream.hh, ble_output_buffers.hh
+        ${CMAKE_SOURCE_DIR}/../esp/main/winglet # winglet_gdl90.hh, ahrs_source.hh
         .
         mocks
+        # Last, so no host header is shadowed:
+        ${CMAKE_SOURCE_DIR}/../esp/main # board_identity.hh
+        ${ADSBEE_COMMON_DIR}/comms # gdl90/gdl90_utils.hh as the ESP32 includes it
     )
 endforeach()
 
@@ -148,6 +155,9 @@ add_subdirectory(uat)
 
 # Make test runnable with "make test".
 enable_testing()
+
+# ADSBee Winglet UI host tests (part of the 1090 image since it runs on the Winglet too).
+add_subdirectory(${CMAKE_SOURCE_DIR}/../esp/main/winglet/peripherals/epd/gui/tools ${CMAKE_BINARY_DIR}/winglet_ui_tests)
 
 include(GoogleTest)
 foreach(_test_tgt IN ITEMS host_test host_test_fpu)

@@ -1,4 +1,30 @@
 dependencies:
+  andresragot/glm:
+    component_hash: 58152278271632938d67d7158afa5dd961a8b708d2bab0ccbf6af1ea1fd0f5bf
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.4.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32
+    - esp32s2
+    - esp32s3
+    - esp32c3
+    - esp32p4
+    version: 1.0.3
+  espressif/led_strip:
+    component_hash: 28621486f77229aaf81c71f5e15d6fbf36c2949cf11094e07090593e659e7639
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 3.0.3
   espressif/mdns:
     component_hash: d36b265164be5139f92de993f08f5ecaa0de0c0acbf84deee1f10bb5902d04ff
     dependencies:
@@ -14,8 +40,10 @@ dependencies:
       type: idf
     version: 5.4.4
 direct_dependencies:
+- andresragot/glm
+- espressif/led_strip
 - espressif/mdns
 - idf
-manifest_hash: eef174d48c1f9390e76d859b26799f04f0660794f3eee22ed2b9a2aa45ae0783
+manifest_hash: 2d512f46c360f9020e63b8c62e91e309c57b469676aab42a06c807dabdac8830
 target: esp32s3
 version: 2.0.0

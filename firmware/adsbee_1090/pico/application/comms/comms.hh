@@ -148,6 +148,7 @@ class CommsManager {
     CPP_AT_CALLBACK(ATWatchdogCallback);
     CPP_AT_CALLBACK(ATWiFiAPCallback);
     CPP_AT_CALLBACK(ATWiFiSTACallback);
+    CPP_AT_CALLBACK(ATWingletTestCallback);  // ADSBee Winglet only: winglet/winglet_at.cc.
     CPP_AT_CALLBACK(ATWiFiSTANetworkCallback);
     CPP_AT_CALLBACK(ATBootloader);
 
