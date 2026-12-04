@@ -1468,6 +1468,7 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
 #ifdef SWARM_RECORDING
     uint16_t num_swarm_aircraft = 0;
 #endif
+    pressure_altitude.Clear();
     // Iterate over each key-value pair in the unordered_map. Prune if stale, update metrics if still fresh.
     for (auto it = dict.begin(); it != dict.end(); /* No increment here */) {
         uint32_t last_message_timestamp_ms =
@@ -1508,6 +1509,10 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
                         const bool new_position = aircraft.distance_reference_epoch == kDistanceEpochStale;
                         UpdateDistanceAndBearing(aircraft, aircraft.HasBitFlag(T::kBitFlagPositionValid));
                         if (new_position) RecordRange(aircraft);
+                    }
+                    using T = std::remove_reference_t<decltype(aircraft)>;
+                    if constexpr (std::is_same_v<T, ModeSAircraft> || std::is_same_v<T, UATAircraft>) {
+                        pressure_altitude.AddAircraft(aircraft);
                     }
                 },
                 it->second);

@@ -21,7 +21,8 @@ uint16_t FLARMNMEAReporter::Finish(char* buf, uint16_t buf_len, int body_len) {
 }
 
 bool FLARMNMEAReporter::OwnshipFromRxPosition(Ownship& own, const SettingsManager::RxPosition& rx_position,
-                                              bool rx_position_available, const GNSSFix& gnss) {
+                                              bool rx_position_available, const GNSSFix& gnss,
+                                              const PressureAltitude* pressure_altitude) {
     own = {};
     if (!rx_position_available || !GDL90Reporter::IsValidOwnshipSource(rx_position.source)) return false;
     own.lat_awb = rx_position.latitude_awb;
@@ -38,6 +39,8 @@ bool FLARMNMEAReporter::OwnshipFromRxPosition(Ownship& own, const SettingsManage
         if (own.geometric_altitude_valid) {
             own.geoid_separation_valid = true;
             own.geoid_separation_cm = gnss.geoid_separation_cm;
+            own.baro_altitude_valid = pressure_altitude != nullptr &&
+                                      pressure_altitude->FromGeometric(own.geometric_altitude_ft, own.baro_altitude_ft);
         }
     }
     own.track_deg = rx_position.heading_deg;

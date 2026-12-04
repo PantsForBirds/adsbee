@@ -840,7 +840,9 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         // Build the ownship report up front: its validity also drives the heartbeat's GPS Position Valid flag.
         // Selecting RX_POSITION=GNSS routes the latest fresh GNSS fix populated by ADSBee::UpdateRxPosition().
         GDL90Reporter::GDL90TargetReportData ownship_data;
-        bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rx_position, rx_position_available);
+        bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rx_position, rx_position_available,
+                                                                   gnss_fix, &aircraft_dictionary.pressure_altitude);
+        gdl90.pressure_altitude = &aircraft_dictionary.pressure_altitude;
         gdl90_ownship_icao_ = AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available);
 
         gdl90.gnss_position_valid = have_position;
