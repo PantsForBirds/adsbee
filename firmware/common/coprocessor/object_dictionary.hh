@@ -328,8 +328,8 @@ class ObjectDictionary {
         uint16_t pending_raw_packets_len_bytes = 0;  // Number of bytes of raw packets waiting to be read by the master.
 
         // Counters for number of packets received since the last time the device info struct was read.
-        uint16_t num_raw_uat_adsb_packets = 0;
-        uint16_t num_valid_uat_adsb_packets = 0;
+        uint16_t num_raw_sub_ghz_packets = 0;
+        uint16_t num_valid_sub_ghz_packets = 0;
         uint16_t num_raw_uat_uplink_packets = 0;
         uint16_t num_valid_uat_uplink_packets = 0;
 
@@ -493,8 +493,8 @@ class ObjectDictionary {
     SettingsManager::DeviceIdentity device_identity = {};
     volatile bool device_identity_valid = false;
 #elif defined(ON_TI)
-    PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_queue =
-        PFBQueue<RawUATADSBPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue =
+        PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
                                     .buffer = raw_uat_adsb_packet_buffer_,
                                     .overwrite_when_full = true});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_queue =
@@ -503,8 +503,8 @@ class ObjectDictionary {
                                       .overwrite_when_full = false});  // The decoder logs packets that don't fit.
 
     struct SubGHzRadioMetrics {
-        uint16_t num_raw_uat_adsb_packets = 0;
-        uint16_t num_valid_uat_adsb_packets = 0;
+        uint16_t num_raw_sub_ghz_packets = 0;
+        uint16_t num_valid_sub_ghz_packets = 0;
         uint16_t num_raw_uat_uplink_packets = 0;
         uint16_t num_valid_uat_uplink_packets = 0;
     };
@@ -531,7 +531,7 @@ class ObjectDictionary {
     char network_console_message_buffer_[kNetworkConsoleRxQueueDepth] = {};
 #elif defined(ON_TI)
     // CC1312
-    RawUATADSBPacket raw_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
+    RawSubGHzPacket raw_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
     RawUATUplinkPacket raw_uat_uplink_packet_buffer_[kDecodedUATUplinkPacketQueueDepth] = {};
 #endif
 };

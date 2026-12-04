@@ -25,7 +25,7 @@ class ADSBeeServer {
     // the rest of an array ("Queue full, dropped ... UAT ADS-B").
     static constexpr uint16_t kMaxNumUATADSBPacketsPerCompositeArray =
         (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) /
-        sizeof(RawUATADSBPacket);
+        sizeof(RawSubGHzPacket);
     static const uint16_t kMaxNumUATADSBPackets = 2 * kMaxNumUATADSBPacketsPerCompositeArray;
     // A single composite array from the RP2040 can carry this many UAT uplink packets. The in-queue must hold at least
     // that many, or UnpackRawPacketsBufferToQueues() drops the rest of the array ("UAT Uplink queue full, cannot
@@ -146,8 +146,8 @@ class ADSBeeServer {
     PFBQueue<RawModeSPacket> raw_mode_s_packet_in_queue =
         PFBQueue<RawModeSPacket>({.buf_len_num_elements = kMaxNumModeSPackets,
                                   .buffer = raw_mode_s_packet_in_queue_buffer_});
-    PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_in_queue =
-        PFBQueue<RawUATADSBPacket>({.buf_len_num_elements = kMaxNumUATADSBPackets,
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_in_queue =
+        PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kMaxNumUATADSBPackets,
                                     .buffer = raw_uat_adsb_packet_in_queue_buffer_});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_in_queue =
         PFBQueue<RawUATUplinkPacket>({.buf_len_num_elements = kMaxNumUATUplinkPackets,
@@ -227,7 +227,7 @@ class ADSBeeServer {
 
     // Queue for raw packets from RP2040.
     RawModeSPacket raw_mode_s_packet_in_queue_buffer_[kMaxNumModeSPackets];
-    RawUATADSBPacket raw_uat_adsb_packet_in_queue_buffer_[kMaxNumUATADSBPackets];
+    RawSubGHzPacket raw_uat_adsb_packet_in_queue_buffer_[kMaxNumUATADSBPackets];
     RawUATUplinkPacket raw_uat_uplink_packet_in_queue_buffer_[kMaxNumUATUplinkPackets];
 
     uint8_t* raw_packets_buf_ = nullptr;

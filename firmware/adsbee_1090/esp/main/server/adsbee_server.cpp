@@ -353,7 +353,7 @@ bool ADSBeeServer::Update() {
     // Run raw packet ingestion and reporting if queues are >50% full or every 200ms.
     bool at_least_one_queue_half_full =
         (raw_mode_s_packet_in_queue.Length() > raw_mode_s_packet_in_queue.MaxNumElements() / 2) ||
-        (raw_uat_adsb_packet_in_queue.Length() > raw_uat_adsb_packet_in_queue.MaxNumElements() / 2) ||
+        (raw_sub_ghz_packet_in_queue.Length() > raw_sub_ghz_packet_in_queue.MaxNumElements() / 2) ||
         (raw_uat_uplink_packet_in_queue.Length() > raw_uat_uplink_packet_in_queue.MaxNumElements() / 2);
 
     if (timestamp_ms - last_raw_packet_process_timestamp_ms_ > kRawPacketProcessingIntervalMs ||
@@ -371,7 +371,7 @@ bool ADSBeeServer::Update() {
         // packet reporting time interval.
         CompositeArray::RawPackets raw_packets = CompositeArray::PackRawPacketsBuffer(
             raw_packets_buf_, CompositeArray::RawPackets::kMaxLenBytes, &(adsbee_server.raw_mode_s_packet_in_queue),
-            &(adsbee_server.raw_uat_adsb_packet_in_queue), &(adsbee_server.raw_uat_uplink_packet_in_queue),
+            &(adsbee_server.raw_sub_ghz_packet_in_queue), &(adsbee_server.raw_uat_uplink_packet_in_queue),
             remote_id_manager.GetFeedQueue());  // Remote ID for feeds; nullptr packs none.
 
         if (!raw_packets.IsValid()) {
@@ -422,10 +422,14 @@ bool ADSBeeServer::Update() {
                 }
             }
 
-            // UAT ADSB Packets
-            for (uint16_t i = 0; i < raw_packets.header->num_uat_adsb_packets; i++) {
-                RawUATADSBPacket& raw_uat_adsb_packet = raw_packets.uat_adsb_packets[i];
-                DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(raw_uat_adsb_packet);
+            // UAT ADSB Packets, and ADS-L packets in the same section (protocol tag).
+            for (uint16_t i = 0; i < raw_packets.header->num_sub_ghz_packets; i++) {
+                RawSubGHzPacket& sub_ghz_packet = raw_packets.sub_ghz_packets[i];
+                if (sub_ghz_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
+                    aircraft_dictionary.IngestADSLPacket(RawADSLPacket(sub_ghz_packet));
+                    continue;
+                }
+                DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(sub_ghz_packet);
                 if (!decoded_packet.is_valid) {
                     CONSOLE_ERROR("ADSBeeServer::Update", "Received invalid UAT ADSB packet.");
                     continue;
@@ -618,6 +622,12 @@ bool ADSBeeServer::ReportGDL90() {
                 return 0;  // Don't report drones without a valid position.
             }
             return gdl90.WriteGDL90TargetReportMessage(buf, buf_len, *remote_id_aircraft, false);
+        }
+        if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr.second)); adsl_aircraft) {
+            if (!adsl_aircraft->HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) {
+                return 0;
+            }
+            return gdl90.WriteGDL90TargetReportMessage(buf, buf_len, *adsl_aircraft, false);
         }
         if (log) {
             CONSOLE_WARNING("CommsManager::ReportGDL90", "Unknown aircraft type in dictionary for UID 0x%lx.",
@@ -1124,34 +1134,8 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
     if (get_time_since_boot_ms() - adsbee_server.last_rp2040_metrics_timestamp_ms_ > kRP2040MetricsStaleTimeoutMs) {
         adsbee_server.rp2040_aircraft_dictionary_metrics = AircraftDictionary::Metrics();
     }
-    // Steal demods_1090.
-    combined_metrics.demods_1090 = adsbee_server.rp2040_aircraft_dictionary_metrics.demods_1090;
-    for (uint16_t i = 0; i < AircraftDictionary::kMaxNumSources; i++) {
-        combined_metrics.demods_1090_by_source[i] +=
-            adsbee_server.rp2040_aircraft_dictionary_metrics.demods_1090_by_source[i];
-    }
-    // Steal raw_squitter_frames.
-    combined_metrics.raw_squitter_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_squitter_frames;
-    for (uint16_t i = 0; i < AircraftDictionary::kMaxNumSources; i++) {
-        combined_metrics.raw_squitter_frames_by_source[i] +=
-            adsbee_server.rp2040_aircraft_dictionary_metrics.raw_squitter_frames_by_source[i];
-    }
-    // Steal raw_extended_squitter_frames.
-    combined_metrics.raw_extended_squitter_frames =
-        adsbee_server.rp2040_aircraft_dictionary_metrics.raw_extended_squitter_frames;
-    for (uint16_t i = 0; i < AircraftDictionary::kMaxNumSources; i++) {
-        combined_metrics.raw_extended_squitter_frames_by_source[i] +=
-            adsbee_server.rp2040_aircraft_dictionary_metrics.raw_extended_squitter_frames_by_source[i];
-    }
-    // Steal UAT metrics.
-    combined_metrics.raw_uat_adsb_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_uat_adsb_frames;
-    combined_metrics.valid_uat_adsb_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.valid_uat_adsb_frames;
-    combined_metrics.raw_uat_uplink_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_uat_uplink_frames;
-    combined_metrics.valid_uat_uplink_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.valid_uat_uplink_frames;
-    // Bit error corrections happen on the RP2040.
-    for (uint16_t i = 0; i < AircraftDictionary::kNumCorrectionKinds; i++) {
-        combined_metrics.corrected_frames[i] = adsbee_server.rp2040_aircraft_dictionary_metrics.corrected_frames[i];
-    }
+    // Counts only the RP2040 measures come from its metrics.
+    combined_metrics.TakeRP2040Counts(adsbee_server.rp2040_aircraft_dictionary_metrics);
 
     // Broadcast dictionary metrics over the metrics Websocket.
     char metrics_message[kNetworkMetricsMessageMaxLen];
