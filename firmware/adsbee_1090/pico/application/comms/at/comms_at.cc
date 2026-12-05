@@ -2006,11 +2006,12 @@ CPP_AT_CALLBACK(CommsManager::ATRxEnableCallback) {
 
 CPP_AT_HELP_CALLBACK(CommsManager::ATRxEnableHelpCallback) {
     CPP_AT_PRINTF(
-        "RX_ENABLE=<all_enabled [1,0]>,<1090_enabled [1,0]>,<subg_enabled [1,0]>\r\n\tOK\r\n\tEnables or disables the "
-        "receiver(s) "
-        "from receiving messages. First arg overrides others if present.\r\n\tAT+RX_ENABLE?\r\n\t1090 Receiver: "
-        "<1090_enabled [ENABLED,DISABLED]>\r\n\tSubG Receiver: <subg_en> [ENABLED,DISABLED]>\r\n\tQuery whether the "
-        "receiver(s) are enabled.\r\n");
+        "AT+RX_ENABLE=<all_enabled [1,0]>,<1090_enabled [1,0]>,<subg_enabled [1,0]>\r\n\tOK\r\n\tEnables or "
+        "disables the receivers. Every argument is optional: leave one empty to keep that receiver as it is. "
+        "all_enabled, if given, sets every receiver and the other arguments are ignored.\r\n\tAT+RX_ENABLE=,1,0 "
+        "1090MHz only. AT+RX_ENABLE=,0,1 Sub-GHz only. AT+RX_ENABLE=0 all off. AT+RX_ENABLE=1 all on.\r\n\t"
+        "AT+RX_ENABLE?\r\n\t1090 Receiver: <1090_enabled [ENABLED,DISABLED]>\r\n\tSubG Receiver: <subg_enabled "
+        "[ENABLED,DISABLED]>\r\n\tQuery whether the receivers are enabled.\r\n");
 }
 
 void ATRxPositionHelpCallback() {
