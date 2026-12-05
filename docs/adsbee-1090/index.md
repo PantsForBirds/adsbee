@@ -43,5 +43,5 @@ Datasheets are available on GitHub:
 
 ## Software
 
-- [ADSBee 1090 web console](https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1090_console/README.md)
+- [ADSBee 1090 Web Console](https://adsbee.aero/console/1090): terminal, settings, firmware updates and a live map in the browser, over USB (Chrome or Edge) or the network ([source](https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1090_console/README.md))
 - [Building the firmware](https://github.com/PantsForBirds/adsbee/blob/main/firmware/README.md)

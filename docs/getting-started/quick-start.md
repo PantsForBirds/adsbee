@@ -52,6 +52,10 @@ The ADSBee 1090’s settings can be changed via its Command Line Interface (CLI)
 
 ![AT+HELP output in a USB serial terminal (serialterminal.com)](../assets/getting-started/2024-11-image-2-1024x769.png)
 
+!!! tip
+
+    The [ADSBee 1090 Web Console](https://adsbee.aero/console/1090) connects over USB in Chrome or Edge, with no serial terminal to set up. It adds a settings GUI, firmware updates and a live map.
+
 #### Recommended Terminal Software
 
 - Android: [Serial USB Terminal](https://play.google.com/store/apps/details?id=de.kai_morich.serial_usb_terminal&pcampaignid=web_share) by Kai Morich
