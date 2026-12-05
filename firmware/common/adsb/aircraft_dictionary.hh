@@ -16,7 +16,7 @@
 #include "json_utils.hh"
 #include "macros.hh"
 #include "mode_s_packet.hh"
-#include "pressure_altitude.hh"
+#include "baro_altitude.hh"
 #include "range_map.hh"
 #include "remote_id_packet.hh"
 #ifdef SWARM_RECORDING
@@ -1784,7 +1784,7 @@ class AircraftDictionary {
 
     Metrics metrics;
 
-    PressureAltitude pressure_altitude;  // From the ADS-B aircraft nearby; refilled by Update().
+    BaroAltitude baro_altitude;  // From the ADS-B aircraft nearby; refilled by Update().
 
     AircraftEntry* lowest_aircraft_entry = nullptr;  // Pointer to the aircraft entry with the lowest valid GNSS
                                                      // altitude. Useful for approximating receiver position.

@@ -3,10 +3,10 @@
 #include <cstdint>
 
 /**
- * Converts a geometric altitude (WGS-84) to pressure altitude with the median geometric-minus-baro difference of nearby
- * ADS-B aircraft at a similar altitude. AircraftDictionary::Update() refills it.
+ * Converts a geometric altitude (WGS-84) to baro altitude with the median geometric-minus-baro difference of nearby
+ * ADS-B aircraft at a similar altitude. AircraftDictionary::Update() refills it; an empty one is never available.
  */
-class PressureAltitude {
+class BaroAltitude {
    public:
     static constexpr uint32_t kMaxDistanceM = 92600;  // 50 NM.
     static constexpr int32_t kAltitudeBandFt = 5000;  // The difference grows with altitude: compare like with like.
@@ -14,6 +14,9 @@ class PressureAltitude {
     static constexpr uint16_t kMaxAircraft = 16;  // The nearest are kept.
 
     void Clear() { num_ = 0; }
+
+    // True with at least kMinAircraft aircraft; FromGeometric() still needs them within kAltitudeBandFt.
+    bool IsAvailable() const { return num_ >= kMinAircraft; }
 
     // Adds a ModeSAircraft or UATAircraft if it is airborne, within kMaxDistanceM and reports both altitudes.
     template <typename T>
@@ -36,8 +39,9 @@ class PressureAltitude {
                        aircraft.distance_m};
     }
 
-    // False if fewer than kMinAircraft aircraft are within kAltitudeBandFt of geometric_ft; pressure_ft is unchanged.
-    bool FromGeometric(int32_t geometric_ft, int32_t& pressure_ft) const {
+    // False if fewer than kMinAircraft aircraft are within kAltitudeBandFt of geometric_ft; baro_ft is unchanged.
+    bool FromGeometric(int32_t geometric_ft, int32_t& baro_ft) const {
+        if (!IsAvailable()) return false;
         int32_t sorted[kMaxAircraft];
         uint16_t n = 0;
         for (uint16_t i = 0; i < num_; i++) {
@@ -48,7 +52,7 @@ class PressureAltitude {
             sorted[j] = samples_[i].difference_ft;
         }
         if (n < kMinAircraft) return false;
-        pressure_ft = geometric_ft - (n % 2 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2);
+        baro_ft = geometric_ft - (n % 2 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2);
         return true;
     }
 

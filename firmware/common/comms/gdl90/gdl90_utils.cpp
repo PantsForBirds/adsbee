@@ -249,7 +249,7 @@ bool GDL90Reporter::IsValidOwnshipSource(SettingsManager::RxPosition::PositionSo
 bool GDL90Reporter::BuildOwnshipReportData(GDL90TargetReportData& data,
                                            const SettingsManager::RxPosition& rx_position,
                                            bool rx_position_available, const GNSSFix& gnss,
-                                           const PressureAltitude* pressure_altitude) {
+                                           const BaroAltitude& baro_altitude) {
     data = {};
     memcpy(data.callsign, "ADSBEE  ", sizeof(data.callsign) - 1);
     data.address_type = GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
@@ -262,13 +262,12 @@ bool GDL90Reporter::BuildOwnshipReportData(GDL90TargetReportData& data,
     bool from_tracked_aircraft = rx_position.source == SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO;
     data.latitude_awb = rx_position.latitude_awb;
     data.longitude_awb = rx_position.longitude_awb;
-    // The ownship report altitude is pressure altitude. A GNSS fix gets it from nearby ADS-B; without an estimate it is
+    // The ownship report altitude is baro altitude. A GNSS fix gets it from nearby ADS-B; when not available it is
     // invalid (INT32_MIN encodes as 0xFFF), never the geometric altitude.
     data.altitude_ft = from_tracked_aircraft ? rx_position.baro_altitude_ft : INT32_MIN;
     int32_t geometric_ft;
-    if (!from_tracked_aircraft && pressure_altitude != nullptr &&
-        gnss.HeightAboveEllipsoidFt(rx_position.gnss_altitude_ft, geometric_ft)) {
-        pressure_altitude->FromGeometric(geometric_ft, data.altitude_ft);
+    if (!from_tracked_aircraft && gnss.HeightAboveEllipsoidFt(rx_position.gnss_altitude_ft, geometric_ft)) {
+        baro_altitude.FromGeometric(geometric_ft, data.altitude_ft);
     }
     data.speed_kts = rx_position.speed_kts;
     data.direction_deg = rx_position.heading_deg;
@@ -457,9 +456,9 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
     data.address_type = GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
     data.latitude_awb = aircraft.latitude_awb;
     data.longitude_awb = aircraft.longitude_awb;
-    // Drones report geometric (WGS84) altitude; GDL90 wants pressure altitude: converted when there is an estimate.
+    // Drones report geometric (WGS84) altitude; GDL90 wants baro altitude: converted when available.
     data.altitude_ft = aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagGNSSAltitudeValid)
-                           ? PressureFt(aircraft.gnss_altitude_ft)
+                           ? BaroFt(aircraft.gnss_altitude_ft)
                            : INT32_MIN;
     data.direction_deg = aircraft.direction_deg;
 
@@ -505,9 +504,9 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
                             : GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
     data.latitude_awb = aircraft.latitude_awb;
     data.longitude_awb = aircraft.longitude_awb;
-    // ADS-L only carries altitude above the WGS-84 ellipsoid; GDL90 wants pressure altitude: converted when possible.
+    // ADS-L only carries altitude above the WGS-84 ellipsoid; GDL90 wants baro altitude: converted when available.
     data.altitude_ft = aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid)
-                           ? PressureFt(aircraft.gnss_altitude_ft)
+                           ? BaroFt(aircraft.gnss_altitude_ft)
                            : INT32_MIN;
     data.direction_deg = aircraft.direction_deg;
     data.SetMiscIndicator(aircraft.HasBitFlag(ADSLAircraft::kBitFlagDirectionValid)

@@ -533,8 +533,8 @@ bool ADSBeeServer::ReportGDL90() {
     GDL90Reporter::GDL90TargetReportData ownship_data;
     bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rp2040_status.rx_position,
                                                                rp2040_status.rx_position_available, rp2040_status.gnss,
-                                                               &aircraft_dictionary.pressure_altitude);
-    gdl90.pressure_altitude = &aircraft_dictionary.pressure_altitude;
+                                                               aircraft_dictionary.baro_altitude);
+    gdl90.baro_altitude = aircraft_dictionary.baro_altitude;
 
     // Heartbeat status flags are sticky members of the shared GDL90Reporter, so set them on every report.
     gdl90.gnss_position_valid = have_position;
@@ -729,7 +729,7 @@ void ADSBeeServer::ReportFLARMNMEA(const SettingsManager::RxPosition& rx_positio
     FLARMNMEAReporter::Ownship own;
     const bool have_ownship =
         FLARMNMEAReporter::OwnshipFromRxPosition(own, rx_position, rx_position_available, rp2040_status.gnss,
-                                                 &aircraft_dictionary.pressure_altitude);
+                                                 aircraft_dictionary.baro_altitude);
     // Our own ADS-B, when ownship comes from it. Its altitudes come from its entry, which says which are valid.
     const uint32_t ownship_icao = have_ownship
                                       ? AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available)
