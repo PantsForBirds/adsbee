@@ -122,10 +122,12 @@ class FLARMNMEAReporter {
      * geoid separation, a geometric altitude (MSL + separation) to compare traffic with; without one, none. For the tracked aircraft with the configured ICAO address, RxPosition carries altitudes
      * without validity flags: they are left invalid, and OwnshipAltitudesFromAircraft() sets them from the aircraft.
      * @param[in] gnss The GNSS fix, for its geoid separation, satellites and HDOP (GNSS source only).
+     * @param[in] baro_altitude Gives a GNSS ownship a baro altitude (PGRMZ) when it is available.
      * @retval False if the position isn't this aircraft's own (GDL90Reporter::IsValidOwnshipSource) or unavailable.
      */
     static bool OwnshipFromRxPosition(Ownship& own, const SettingsManager::RxPosition& rx_position,
-                                      bool rx_position_available, const GNSSFix& gnss = GNSSFix());
+                                      bool rx_position_available, const GNSSFix& gnss = GNSSFix(),
+                                      const BaroAltitude& baro_altitude = BaroAltitude());
 
     // Baro and geometric altitudes of the tracked aircraft that is ownship, as valid as the aircraft has them.
     static void OwnshipAltitudesFromAircraft(Ownship& own, const ModeSAircraft& aircraft);

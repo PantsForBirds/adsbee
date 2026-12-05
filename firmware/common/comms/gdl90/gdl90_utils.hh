@@ -210,11 +210,13 @@ class GDL90Reporter {
      * @param[out] data Target report data to fill. Callsign and address type are always written.
      * @param[in] rx_position Receiver position to report.
      * @param[in] rx_position_available Whether rx_position currently holds a fresh position.
+     * @param[in] gnss, baro_altitude Give a GNSS position a baro altitude; not available: invalid.
      * @retval True if data carries a valid ownship position (also the value for the heartbeat's GPS Position Valid
      * flag), false otherwise.
      */
     static bool BuildOwnshipReportData(GDL90TargetReportData& data, const SettingsManager::RxPosition& rx_position,
-                                       bool rx_position_available);
+                                       bool rx_position_available, const GNSSFix& gnss = GNSSFix(),
+                                       const BaroAltitude& baro_altitude = BaroAltitude());
 
     /**
      * Write a GDL90 Ownship Geometric Altitude message (ID 11).
@@ -336,6 +338,13 @@ class GDL90Reporter {
                                            const char* device_name = "ADSBee",
                                            const char* device_long_name = "ADSBee",
                                            bool wgs84_geo_alt_datum = true);
+
+    // Converts Remote ID and ADS-L geometric altitudes to baro altitude; not available: sent as geometric.
+    BaroAltitude baro_altitude;  // A copy of AircraftDictionary::baro_altitude, set on every report.
+    int32_t BaroFt(int32_t geometric_ft) const {
+        baro_altitude.FromGeometric(geometric_ft, geometric_ft);
+        return geometric_ft;
+    }
 
     // Bit Flags for Message ID 0 (Heartbeat).
     bool uat_initialized = true;

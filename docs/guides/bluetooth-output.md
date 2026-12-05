@@ -42,7 +42,7 @@ SkyDemon, SeeYou Navigator and Enroute read Bluetooth traffic as FLARM NMEA: use
 | Sentence | Sent | Content |
 |---|---|---|
 | `GPRMC`, `GPGGA` | Ownship known and UTC time known (GNSS, or NTP) | Ownship position, speed, track; GNSS altitude (mean sea level) |
-| `PGRMZ` | Ownship from its own ADS-B | Ownship pressure altitude |
+| `PGRMZ` | Ownship from its own ADS-B, or GNSS ownship with 3+ ADS-B aircraft nearby (median GNSS minus baro difference) | Ownship pressure altitude |
 | `PFLAU` | Always | Heartbeat: number of aircraft received, GPS state. `TX` is 0 and there are no alarms |
 | `PFLAA` | Ownship known, aircraft altitude comparable (below) | One per aircraft, nearest first: position relative to ownship, track, speed, climb, aircraft type, source (ADS-B, ADS-R, TIS-B), signal strength |
 
