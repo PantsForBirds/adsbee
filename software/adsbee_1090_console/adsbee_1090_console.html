@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <title>ADSBee 1090 Console</title>
+    <title>ADSBee 1090 Web Console</title>
     <!-- ADSBee icon, inlined as a data URI: this console is a single self-contained
          file with no server and no sibling assets, so it cannot reference favicon.png
          the way the 1090 page does. Source: firmware/adsbee_1090/esp/main/server/web/favicon.png -->
@@ -10178,7 +10178,7 @@ class Settings1090Transport {
                 if (liveMap) liveMap.deselect();
             });
             initResizeHandle();
-            appendToTerminal('ADSBee 1090 Console\n');
+            appendToTerminal('ADSBee 1090 Web Console\n');
             appendToTerminal('Choose USB Serial or Network above and click Connect.\n\n');
             focusTerminal();
         });

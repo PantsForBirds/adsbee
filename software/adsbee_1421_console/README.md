@@ -1,10 +1,12 @@
-# ADSBee m1421 Web Console
+# ADSBee 1421 Web Console
 
-A single-file, self-contained web console for the ADSBee m1421 (TI CC1314R10) that
-mimics the ADSBee 1090 ESP32 web interface, but talks to the device over the
-**Web Serial API** instead of WebSockets. Open `adsbee_1421_console.html` directly in
-Chrome or Edge (works from `file://`), connect the module through the ADSBee 1421
-Programmer (`firmware/adsbee_1421/programmer/`) and click **Connect**.
+Online: <https://adsbee.aero/console/1421>
+
+A single-file, self-contained web console for the ADSBee m1421 and the ADSBee 1421
+Devkit (TI CC1314R10) that mimics the ADSBee 1090 ESP32 web interface, but talks to the
+device over the **Web Serial API** instead of WebSockets. Open `adsbee_1421_console.html`
+directly in Chrome or Edge (works from `file://`), connect the module through the ADSBee
+1421 Programmer (`firmware/adsbee_1421/programmer/`) and click **Connect**.
 
 ## Features
 
