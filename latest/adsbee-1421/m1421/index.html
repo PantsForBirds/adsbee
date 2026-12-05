@@ -1689,8 +1689,8 @@
 <p><img alt="ADSBee 1421 Developer Kit" src="../../assets/adsbee-1421/2026-07-adsbee-1421-devkit-1024x683.png" /></p>
 <h2 id="firmware-and-software">Firmware and Software<a class="headerlink" href="#firmware-and-software" title="Permanent link">&para;</a></h2>
 <p>ADSBee m1421 firmware lives in the main <a href="https://github.com/PantsForBirds/adsbee">ADSBee repository</a> under <code>firmware/adsbee_1421/</code>, and shares its Mode S / UAT decoders and aircraft dictionary with ADSBee 1090. Releases are tagged <code>adsbee_1421-&lt;version&gt;</code> on the <a href="https://github.com/PantsForBirds/adsbee/releases">releases page</a>. Each release includes the firmware <code>.hex</code> and an <code>adsbee_1421_programmer-fw&lt;version&gt;.uf2</code> image for the ADSBee 1421 Programmer. Use <code>AT+DEVICE_INFO?</code> to see which version your module is running.</p>
-<p>The <a href="https://adsbee.aero/console/1421/adsbee_1421_console.html">ADSBee 1421 web console</a> on adsbee.aero connects to an ADSBee 1421 over Web Serial (Chrome or Edge). It gives you an AT command terminal, a settings GUI, firmware upload, and a live map of the aircraft you’re receiving. It’s a single HTML file, so you can download it and use it offline. Its source and feature list are in the <a href="https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1421_console/README.md">console README</a>.</p>
-<p><img alt="The ADSBee 1421 web console showing a live map of received aircraft." src="../../assets/adsbee-1421/2026-08-image-3-1024x886.png" /></p>
+<p>The <a href="https://adsbee.aero/console/1421">ADSBee 1421 Web Console</a> connects to an ADSBee 1421 over Web Serial (Chrome or Edge). It gives you an AT command terminal, a settings GUI, firmware upload, and a live map of the aircraft you’re receiving. It’s a single HTML file, so you can download it and use it offline. Its source and feature list are in the <a href="https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1421_console/README.md">console README</a>.</p>
+<p><img alt="The ADSBee 1421 Web Console showing a live map of received aircraft." src="../../assets/adsbee-1421/2026-08-image-3-1024x886.png" /></p>
 <p>To build the firmware yourself (everything runs in Docker, so you only need Docker and git), follow the <a href="https://github.com/PantsForBirds/adsbee/blob/main/firmware/README.md">firmware README</a>; <code>bash firmware/build.sh adsbee_1421</code> produces <code>adsbee_1421-&lt;version&gt;.hex</code>.</p>
 <h2 id="open-source-hardware-software">Open Source Hardware + Software<a class="headerlink" href="#open-source-hardware-software" title="Permanent link">&para;</a></h2>
 <p>ADSBee m1421’s firmware and schematic are released under a GNU GPL v3 license. For very high volume applications (above 1k pieces per purchase, or more than 12k pieces per year) or commercial licensing requests, please contact <a href="mailto:john@pantsforbirds.com">john@pantsforbirds.com</a>.</p>
@@ -1698,7 +1698,7 @@
 <ul>
 <li><a href="https://github.com/PantsForBirds/adsbee/blob/main/word/exports/datasheet_adsbee_m1421.pdf">ADSBee m1421 datasheet</a> and <a href="https://github.com/PantsForBirds/adsbee/tree/main/kicad/adsbee_m1421">schematic</a></li>
 <li><a href="https://pantsforbirds.com/the-worlds-smallest-dual-band-ads-b-receiver-module/">The World’s Smallest Dual-Band ADS-B Receiver Module</a> (announcement)</li>
-<li><a href="https://adsbee.aero/console/1421/adsbee_1421_console.html">ADSBee 1421 web console</a></li>
+<li><a href="https://adsbee.aero/console/1421">ADSBee 1421 Web Console</a></li>
 <li><a href="../../adsbee-1090/">ADSBee 1090</a>, <a href="../../getting-started/quick-start/">Quick Start</a>, and <a href="../../adsbee-1090/winglet/">ADSBee Winglet</a></li>
 <li><a href="https://discord.gg/KRgVT9sSVW">Pants for Birds Discord</a></li>
 </ul>
