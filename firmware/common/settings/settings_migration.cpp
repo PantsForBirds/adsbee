@@ -374,23 +374,24 @@ void SettingsMigrator::MigrateV20ToV21(const settings_v20::Settings& in, setting
 }
 
 void SettingsMigrator::MigrateV21ToV22(const settings_v21::Settings& in, SettingsManager::Settings& out) {
-    // v22 widened feed receiver IDs from 8 bytes to 16 (UUIDs). Fields before them keep their offsets; fields after
-    // them moved by the same amount, so both runs are block copies.
+    // v22 holds each feed's 16-byte UUID where v21 held its 8-byte receiver ID. Fields before them keep their offsets;
+    // fields after them moved by the same amount, so both runs are block copies.
     constexpr size_t kHeadLen = offsetof(settings_v21::Settings, feed_receiver_ids);
     constexpr size_t kTailStart = offsetof(settings_v21::Settings, mavlink_system_id);
     constexpr size_t kOutTailStart = offsetof(SettingsManager::Settings, mavlink_system_id);
-    static_assert(offsetof(SettingsManager::Settings, feed_receiver_ids) == kHeadLen,
-                  "v22 must keep v21's layout before feed_receiver_ids.");
+    static_assert(offsetof(SettingsManager::Settings, feed_uuids) == kHeadLen,
+                  "v22 must keep v21's layout before the feed IDs.");
     static_assert(sizeof(out) - kOutTailStart == sizeof(in) - kTailStart && kOutTailStart % 4 == kTailStart % 4,
-                  "v22 must keep v21's layout after feed_receiver_ids.");
+                  "v22 must keep v21's layout after the feed IDs.");
     new (&out) SettingsManager::Settings();  // In place: a temporary would take another struct of stack.
     memcpy(static_cast<void*>(&out), &in, kHeadLen);
     memcpy(reinterpret_cast<uint8_t*>(&out) + kOutTailStart, reinterpret_cast<const uint8_t*>(&in) + kTailStart,
            sizeof(in) - kTailStart);
     out.settings_version = kSettingsVersion;
-    // Same UUID the feed sent before (Beast 0xE4), so aggregators keep the receiver's identity.
+    // Each receiver ID becomes the UUID the feed already sent for it (Beast 0xE4), so aggregators keep the receiver's
+    // identity.
     for (uint16_t i = 0; i < settings_v21::kMaxNumFeeds; i++) {
-        UUID::FromLegacyID(in.feed_receiver_ids[i], out.feed_receiver_ids[i]);
+        UUID::FromReceiverID(in.feed_receiver_ids[i], out.feed_uuids[i]);
     }
 }
 

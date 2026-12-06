@@ -5,13 +5,13 @@
 
 #include "uuid.hh"
 
-// Value of AT+FEED_RECEIVER_ID, case-insensitive: a UUID (32 hex digits, dashes ignored), 16 hex digits (sent as the
-// UUID of those 8 bytes twice), NEW or DEFAULT.
+// Value of AT+FEED_RECEIVER_ID, case-insensitive: a UUID (32 hex digits, dashes ignored), a receiver ID (16 hex digits,
+// sent as the UUID of the receiver ID twice), NEW or DEFAULT.
 namespace FeedReceiverID {
 
 static constexpr uint16_t kNumBytes = UUID::kNumBytes;
 
-enum Parsed { kInvalid, kHex, kNew, kDefault };
+enum Parsed { kInvalid, kUUID, kNew, kDefault };
 
 inline int HexDigit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -30,7 +30,7 @@ inline bool IsWord(std::string_view arg, std::string_view word) {
     return true;
 }
 
-// Writes the UUID to out for kHex; leaves out unchanged otherwise.
+// Writes the UUID to out for kUUID; leaves out unchanged otherwise.
 inline Parsed Parse(std::string_view arg, uint8_t out[kNumBytes]) {
     if (IsWord(arg, "NEW")) return kNew;
     if (IsWord(arg, "DEFAULT")) return kDefault;
@@ -43,13 +43,13 @@ inline Parsed Parse(std::string_view arg, uint8_t out[kNumBytes]) {
         bytes[num_digits / 2] = num_digits % 2 ? (bytes[num_digits / 2] | digit) : static_cast<uint8_t>(digit << 4);
         num_digits++;
     }
-    if (num_digits == 2 * UUID::kLegacyNumBytes) {
-        UUID::FromLegacyID(bytes, out);
-        return kHex;
+    if (num_digits == 2 * UUID::kReceiverIDNumBytes) {
+        UUID::FromReceiverID(bytes, out);
+        return kUUID;
     }
     if (num_digits != 2 * kNumBytes) return kInvalid;
     for (uint16_t i = 0; i < kNumBytes; i++) out[i] = bytes[i];
-    return kHex;
+    return kUUID;
 }
 
 }  // namespace FeedReceiverID

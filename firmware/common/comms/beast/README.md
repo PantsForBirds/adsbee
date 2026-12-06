@@ -35,7 +35,7 @@ Every frame starts with `0x1a` and a type byte. A `0x1a` after those is sent twi
 
 | Type | Frame | After the type byte | Sent |
 |---|---|---|---|
-| `0xe4` | Feed UUID, sent once on connect | 36 ASCII characters (the feed's receiver ID) | TCP Beast feeds |
+| `0xe4` | Feed UUID, sent once on connect | 36 ASCII characters (the feed's UUID, `AT+FEED_RECEIVER_ID`) | TCP Beast feeds |
 | `0xe5` | Capabilities | `Q` / `A` (`C` reserved), version (1), 2 bytes of feature bits | TCP Beast feeds |
 | `0x32` / `0x33` | Mode S short / long | timestamp (6), signal (1), 7 / 14 bytes | all Beast |
 | `0xec` | UAT | `s` / `l` / `u`, timestamp (6), signal (1), 30 / 48 / 552 bytes | not on `BEAST_NO_UAT` (`u` not on `BEAST_NO_UAT_UPLINK`) |

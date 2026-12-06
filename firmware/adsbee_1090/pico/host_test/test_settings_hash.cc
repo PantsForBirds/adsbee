@@ -197,7 +197,7 @@ TEST(SettingsHash, PerUnitSettingsChangeOnlyTheFullHash) {
     EXPECT_CHANGES_FULL_ONLY(strcpy(s.core_network_settings.hostname, "ADSBee1090-0240907986541"));
     EXPECT_CHANGES_FULL_ONLY(strcpy(s.core_network_settings.wifi_ap_ssid, "ADSBee1090-0240907986541"));
     EXPECT_CHANGES_FULL_ONLY(s.core_network_settings.wifi_ap_channel = 11);
-    EXPECT_CHANGES_FULL_ONLY(s.feed_receiver_ids[9][7] = 0x42);
+    EXPECT_CHANGES_FULL_ONLY(s.feed_uuids[9][7] = 0x42);
     EXPECT_CHANGES_FULL_ONLY(strcpy(s.remote_id_tx_uas_id, "SERIAL123"));
     EXPECT_CHANGES_FULL_ONLY(s.asterix_sic = 7);
 }

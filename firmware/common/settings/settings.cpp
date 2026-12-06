@@ -466,8 +466,8 @@ void SettingsManager::Print() {
                                   settings.feed_is_active[i] ? "ACTIVE" : "INACTIVE",
                                   kReportingProtocolStrs[settings.feed_protocols[i]],
                                   kFeedTransportStrs[settings.feed_transports[i]]);
-        if (sizeof(print_buf) - print_buf_len > kReceiverIDStrLen) {
-            ReceiverIDToStr(settings.feed_receiver_ids[i], print_buf + print_buf_len);
+        if (sizeof(print_buf) - print_buf_len > kFeedUUIDStrLen) {
+            FeedUUIDToStr(settings.feed_uuids[i], print_buf + print_buf_len);
         }
         CONSOLE_PRINTF("%s\r\n", print_buf);
         print_buf_len = 0;

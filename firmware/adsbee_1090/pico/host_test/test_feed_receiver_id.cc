@@ -6,16 +6,16 @@ TEST(FeedReceiverID, ParsesUUIDWithOrWithoutDashes) {
                               0x9f, 0x1a, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55};
     for (const char* arg : {"019ae11a-2b3c-7d4e-9f1a-001122334455", "019AE11A2B3C7D4E9F1A001122334455"}) {
         uint8_t id[16] = {0};
-        EXPECT_EQ(FeedReceiverID::Parse(arg, id), FeedReceiverID::kHex) << arg;
+        EXPECT_EQ(FeedReceiverID::Parse(arg, id), FeedReceiverID::kUUID) << arg;
         for (int i = 0; i < 16; i++) EXPECT_EQ(id[i], want[i]) << arg << " " << i;
     }
 }
 
-TEST(FeedReceiverID, Parses16HexDigitsAsTheUUIDOldFirmwareSent) {
+TEST(FeedReceiverID, ParsesAReceiverIDAsItTwice) {
     uint8_t id[16] = {0};
-    EXPECT_EQ(FeedReceiverID::Parse("BEE00123456789aB", id), FeedReceiverID::kHex);
-    const uint8_t legacy[8] = {0xBE, 0xE0, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB};
-    for (int i = 0; i < 16; i++) EXPECT_EQ(id[i], legacy[i % 8]) << i;
+    EXPECT_EQ(FeedReceiverID::Parse("BEE00123456789aB", id), FeedReceiverID::kUUID);
+    const uint8_t receiver_id[8] = {0xBE, 0xE0, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB};
+    for (int i = 0; i < 16; i++) EXPECT_EQ(id[i], receiver_id[i % 8]) << i;
 }
 
 TEST(FeedReceiverID, ParsesNewAndDefault) {

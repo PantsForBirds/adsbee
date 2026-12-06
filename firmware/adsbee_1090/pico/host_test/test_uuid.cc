@@ -32,10 +32,10 @@ TEST(UUID, V7KeepsEveryRandomBitButTheVersionAndVariant) {
     EXPECT_EQ(Str(id), "0191c9c7-cc00-7234-9678-9abcdef00f1a");
 }
 
-TEST(UUID, LegacyIDIsTheUUIDOldFirmwareSent) {
-    const uint8_t legacy[UUID::kLegacyNumBytes] = {0x0b, 0xee, 0x00, 0x03, 0x81, 0x72, 0xd1, 0x8c};
+TEST(UUID, FromReceiverIDIsTheReceiverIDTwice) {
+    const uint8_t receiver_id[UUID::kReceiverIDNumBytes] = {0x0b, 0xee, 0x00, 0x03, 0x81, 0x72, 0xd1, 0x8c};
     uint8_t id[UUID::kNumBytes];
-    UUID::FromLegacyID(legacy, id);
+    UUID::FromReceiverID(receiver_id, id);
     EXPECT_EQ(Str(id), "0bee0003-8172-d18c-0bee-00038172d18c");
 }
 

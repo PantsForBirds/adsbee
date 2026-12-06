@@ -137,7 +137,7 @@ std::string Caps(BeastCapsLetter letter, uint16_t bits) {
 std::string FeedStart() {
     uint8_t buf[2 + kUuidNumChars];
     uint8_t id[UUID::kNumBytes];
-    UUID::FromLegacyID(kFeedId, id);  // The vectors' UUID is a legacy ADSBee one.
+    UUID::FromReceiverID(kFeedId, id);  // The vectors' UUID is an ADSBee receiver ID twice.
     return ToHex(buf, BuildFeedStartFrame(buf, id));
 }
 

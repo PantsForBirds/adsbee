@@ -118,22 +118,22 @@ TEST(BeastUtils, BuildFeedStartFrame) {
     EXPECT_EQ(std::string(reinterpret_cast<char *>(beast_frame_buf + 2), 36), "019ae11a-2b3c-7d4e-9f1a-001122334455");
 }
 
-TEST(BeastUtils, BuildFeedStartFrameLegacyIDSendsTheSameUUIDAsBefore) {
-    // An 8-byte receiver ID is sent as this UUID (the 8 bytes twice).
+TEST(BeastUtils, BuildFeedStartFrameSendsAReceiverIDTwice) {
+    // An 8-byte receiver ID is sent as this UUID (the receiver ID twice).
     uint8_t beast_frame_buf[BeastReporter::kModeSBeastFrameMaxLenBytes];
-    const uint8_t legacy_id[UUID::kLegacyNumBytes] = {0xde, 0xad, 0xbe, 0x1a, 0xef, 0x1a, 0xaa, 0xbb};
+    const uint8_t receiver_id[UUID::kReceiverIDNumBytes] = {0xde, 0xad, 0xbe, 0x1a, 0xef, 0x1a, 0xaa, 0xbb};
     uint8_t uuid[UUID::kNumBytes];
-    UUID::FromLegacyID(legacy_id, uuid);
+    UUID::FromReceiverID(receiver_id, uuid);
     ASSERT_EQ(BeastReporter::BuildFeedStartFrame(beast_frame_buf, uuid), 38);
     EXPECT_EQ(std::string(reinterpret_cast<char *>(beast_frame_buf + 2), 36), "deadbe1a-ef1a-aabb-dead-be1aef1aaabb");
 }
 
-TEST(BeastUtils, BuildFeedStartFrameDefaultIDIsByteIdenticalToOldFirmware) {
+TEST(BeastUtils, BuildFeedStartFrameDefaultUUIDIsByteIdenticalToOldFirmware) {
     // Old firmware's whole 0xE4 frame for part code 010240002F-20240907-986541 (receiver ID bee00038173c266d).
     SettingsManager::DeviceInfo device_info;
     strncpy(device_info.part_code, "010240002F-20240907-986541", SettingsManager::DeviceInfo::kPartCodeLen + 1);
     uint8_t id[UUID::kNumBytes];
-    device_info.GetDeviceFeedReceiverID(id);
+    device_info.GetDeviceFeedUUID(id);
     uint8_t beast_frame_buf[BeastReporter::kModeSBeastFrameMaxLenBytes];
     ASSERT_EQ(BeastReporter::BuildFeedStartFrame(beast_frame_buf, id), 38);
     const std::string old_frame = std::string("\x1a\xe4") + "bee00038-173c-266d-bee0-0038173c266d";

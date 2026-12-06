@@ -243,7 +243,7 @@ class SettingsManager {
         static constexpr uint16_t kRemoteIDIDMaxLen = 20;
         static constexpr uint16_t kMaxNumFeeds = 10;
         static constexpr uint16_t kFeedURIMaxNumChars = 63;
-        static constexpr uint16_t kFeedReceiverIDNumBytes = UUID::kNumBytes;
+        static constexpr uint16_t kFeedUUIDNumBytes = UUID::kNumBytes;
         static constexpr uint16_t kMQTTUsernameMaxLen = 31;
         static constexpr uint16_t kMQTTPasswordMaxLen = 63;
         static constexpr uint16_t kMQTTTopicPrefixMaxLen = 31;
@@ -407,7 +407,7 @@ class SettingsManager {
         uint16_t feed_ports[kMaxNumFeeds];
         bool feed_is_active[kMaxNumFeeds];
         ReportingProtocol feed_protocols[kMaxNumFeeds];
-        uint8_t feed_receiver_ids[kMaxNumFeeds][kFeedReceiverIDNumBytes];  // UUIDs, MSB first.
+        uint8_t feed_uuids[kMaxNumFeeds][kFeedUUIDNumBytes];  // UUIDs, MSB first.
 
         // MAVLINK settings
         uint8_t mavlink_system_id = 1;
@@ -478,11 +478,12 @@ class SettingsManager {
          * Default constructor.
          */
         /**
-         * Every feed's default receiver ID: the device-derived UUID (DeviceInfo::GetDeviceFeedReceiverID()), which
-         * whereplane.xyz accepts. A random UUID only on request (AT+FEED_RECEIVER_ID=<index>,NEW).
+         * Every feed's default UUID: the one derived from the device's receiver ID
+         * (DeviceInfo::GetDeviceFeedUUID()), which whereplane.xyz accepts. A random UUID only on request
+         * (AT+FEED_RECEIVER_ID=<index>,NEW).
          */
-        void SetDeviceFeedReceiverIDs(const DeviceInfo& device_info) {
-            for (uint16_t i = 0; i < kMaxNumFeeds; i++) device_info.GetDeviceFeedReceiverID(feed_receiver_ids[i]);
+        void SetDeviceFeedUUIDs(const DeviceInfo& device_info) {
+            for (uint16_t i = 0; i < kMaxNumFeeds; i++) device_info.GetDeviceFeedUUID(feed_uuids[i]);
         }
 
         Settings() {
@@ -523,10 +524,10 @@ class SettingsManager {
                 feed_transports[i] = kFeedTransportTCP;
             }
 #ifdef ON_PICO
-            SetDeviceFeedReceiverIDs(device_info);
+            SetDeviceFeedUUIDs(device_info);
 #else
             // The ESP32 gets the RP2040's.
-            memset(feed_receiver_ids, 0, sizeof(feed_receiver_ids));
+            memset(feed_uuids, 0, sizeof(feed_uuids));
 #endif
 
             // Set default feed URIs.
@@ -634,11 +635,11 @@ class SettingsManager {
         }
 
         /**
-         * Writes the 8-byte device ID: 0xBE 0xE0, then the Base-10
+         * Writes this device's receiver ID, 8 bytes: 0xBE 0xE0, then the Base-10
          * integer YYYMMDDVVXXXX from the part code in 6 bytes, MSB first. Unique per ADSBee 1090.
          * @param[out] buf At least 8 bytes.
          */
-        void GetLegacyFeedReceiverID(uint8_t* buf) const {
+        void GetReceiverID(uint8_t* buf) const {
             buf[0] = 0xBE;
             buf[1] = 0xE0;
             char uid_digits[14];                        // YYYMMDDVVXXXX
@@ -653,14 +654,14 @@ class SettingsManager {
         }
 
         /**
-         * Writes this device's own feed receiver ID, the default of every feed: GetLegacyFeedReceiverID()'s
-         * 8 bytes twice (bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx).
+         * Writes this device's feed UUID, the default of every feed: the receiver ID (GetReceiverID()) twice
+         * (bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx).
          * @param[out] buf At least UUID::kNumBytes bytes.
          */
-        void GetDeviceFeedReceiverID(uint8_t* buf) const {
-            uint8_t legacy_id[UUID::kLegacyNumBytes];
-            GetLegacyFeedReceiverID(legacy_id);
-            UUID::FromLegacyID(legacy_id, buf);
+        void GetDeviceFeedUUID(uint8_t* buf) const {
+            uint8_t receiver_id[UUID::kReceiverIDNumBytes];
+            GetReceiverID(receiver_id);
+            UUID::FromReceiverID(receiver_id, buf);
         }
 
         /**
@@ -681,13 +682,13 @@ class SettingsManager {
         static constexpr uint64_t kSerialNumberInvalid = UINT64_MAX;
         /**
          * Device serial number: the integer YYYMMDDVVXXXX from the part code, the same value as the last 6 Bytes of the
-         * legacy feed receiver ID (GetLegacyFeedReceiverID()).
+         * receiver ID (GetReceiverID()).
          * @retval Serial number, or kSerialNumberInvalid if the part code is not valid (unprovisioned board).
          */
         uint64_t GetSerialNumber() {
             if (!PartCodeIsValid()) return kSerialNumberInvalid;
             uint8_t uid[8];
-            GetLegacyFeedReceiverID(uid);
+            GetReceiverID(uid);
             uint64_t serial = 0;
             for (uint16_t i = 2; i < 8; i++) serial = (serial << 8) | uid[i];
             return serial;
@@ -946,9 +947,9 @@ class SettingsManager {
     /**
      * Writes a new version 7 UUID for a feed. The RP2040 has no clock when it makes settings, so the timestamp is the
      * manufacturing date plus a random time of day.
-     * @param[out] out kFeedReceiverIDNumBytes bytes.
+     * @param[out] out kFeedUUIDNumBytes bytes.
      */
-    static void NewFeedReceiverID(const DeviceInfo& device_info, uint8_t* out) {
+    static void NewFeedUUID(const DeviceInfo& device_info, uint8_t* out) {
         uint8_t random[UUID::kNumRandomBytes];
         const uint64_t r0 = get_rand_64(), r1 = get_rand_64();
         memcpy(random, &r0, sizeof(r0));
@@ -1007,14 +1008,14 @@ class SettingsManager {
      */
     bool Save();
 
-    // Length of ReceiverIDToStr's output, not counting the null terminator.
-    static constexpr uint16_t kReceiverIDStrLen = UUID::kStrLen;
+    // Length of FeedUUIDToStr's output, not counting the null terminator.
+    static constexpr uint16_t kFeedUUIDStrLen = UUID::kStrLen;
 
     /**
-     * Prints a feed receiver ID as a lower case UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).
-     * @param[out] buf At least kReceiverIDStrLen + 1 chars.
+     * Prints a feed UUID in lower case (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).
+     * @param[out] buf At least kFeedUUIDStrLen + 1 chars.
      */
-    static inline void ReceiverIDToStr(const uint8_t* receiver_id, char* buf) { UUID::ToStr(receiver_id, buf); }
+    static inline void FeedUUIDToStr(const uint8_t* uuid, char* buf) { UUID::ToStr(uuid, buf); }
 
     /**
      * Restores settings to factory default values.
@@ -1078,7 +1079,7 @@ static_assert(offsetof(SettingsManager::Settings, subg_mode) == 291, "Settings l
 static_assert(offsetof(SettingsManager::Settings, remote_id_tx_enabled) == 294, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, feed_uris) == 340, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, feed_protocols) == 1010, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, feed_receiver_ids) == 1030, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, feed_uuids) == 1030, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, mavlink_system_id) == 1190, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, rx_position) == 1192, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, ip_mode) == 1221, "Settings layout changed. See above.");

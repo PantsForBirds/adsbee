@@ -121,7 +121,7 @@ test('field shows hex and UUID, copies both, and marks a custom ID', async () =>
     assert.strictEqual(find(el, (e) => e.className === 'rid-custom'), undefined);
 });
 
-test('inline edit validates 16 hex digits and sets the lower-case ID', async () => {
+test('a receiver ID: inline edit validates 16 hex digits and sets it in lower case', async () => {
     const { ctx, dom } = load();
     const el = dom.document.getElementById('feed-receiver-id');
     const calls = [];
@@ -163,7 +163,7 @@ test('a UUID shows on one row, ↻ asks for a new one; no ↺ without a device d
     await button(el, '↻').onclick();
     assert.deepStrictEqual(calls, ['NEW']);
     assert.strictEqual(find(el, (e) => e.className === 'rid-hex').textContent, NEXT);
-    // Edit takes a UUID, or 16 hex digits.
+    // Edit takes a UUID, or a receiver ID.
     button(el, '✎').onclick();
     const input = find(el, (e) => e.tag === 'input');
     for (const [value, ok] of [[V7.toUpperCase(), true], [ID, true], [V7.slice(2), false]]) {
@@ -179,7 +179,7 @@ test('a UUID shows on one row, ↻ asks for a new one; no ↺ without a device d
     assert.strictEqual(field.editing, false);
 });
 
-test('UUID firmware: ↺ goes back to the device-derived default', async () => {
+test('a UUID: ↺ goes back to the default, the device receiver ID twice', async () => {
     const { ctx, dom } = load();
     const el = dom.document.getElementById('feed-receiver-id');
     const calls = [];

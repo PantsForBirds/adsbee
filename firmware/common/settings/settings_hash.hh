@@ -13,7 +13,7 @@ enum Scope : uint8_t {
 };
 
 // Left out of kScopeFleet: hostname, WiFi access point SSID and channel (defaults come from the part code and a random
-// number), feed receiver IDs, the Remote ID UAS ID, the receiver position values, the ASTERIX SIC, the swarm token and
+// number), feed UUIDs, the Remote ID UAS ID, the receiver position values, the ASTERIX SIC, the swarm token and
 // static IPv4 and IPv6 addresses.
 inline uint32_t Compute(const SettingsManager::Settings& settings, Scope scope) {
     static_assert(kSettingsVersion == 22 && sizeof(SettingsManager::Settings) == 2044,
@@ -73,7 +73,7 @@ inline uint32_t Compute(const SettingsManager::Settings& settings, Scope scope) 
         hasher.AddU16(settings.feed_ports[i]);
         hasher.AddBool(settings.feed_is_active[i]);
         hasher.AddU16(settings.feed_protocols[i]);
-        if (full) hasher.AddBytes(settings.feed_receiver_ids[i], Settings::kFeedReceiverIDNumBytes);
+        if (full) hasher.AddBytes(settings.feed_uuids[i], Settings::kFeedUUIDNumBytes);
     }
 
     hasher.AddU8(settings.mavlink_system_id);

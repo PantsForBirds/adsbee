@@ -9,7 +9,7 @@ namespace UUID {
 static constexpr uint16_t kNumBytes = 16;
 static constexpr uint16_t kStrLen = 36;  // xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 static constexpr uint16_t kNumRandomBytes = 10;
-static constexpr uint16_t kLegacyNumBytes = 8;
+static constexpr uint16_t kReceiverIDNumBytes = 8;  // A receiver ID (readsb's 0xe3 frame); see FromReceiverID().
 static constexpr uint64_t kMsPerDay = 86400000;
 
 /**
@@ -33,10 +33,10 @@ inline void MakeV7(uint64_t unix_ms, const uint8_t random[kNumRandomBytes], uint
 }
 
 /**
- * The UUID for an 8-byte receiver ID: the 8 bytes twice. Migration uses it so a feed keeps its identity.
+ * The UUID for an 8-byte receiver ID: the receiver ID twice. Migration uses it so a feed keeps its identity.
  */
-inline void FromLegacyID(const uint8_t legacy_id[kLegacyNumBytes], uint8_t out[kNumBytes]) {
-    for (uint16_t i = 0; i < kNumBytes; i++) out[i] = legacy_id[i % kLegacyNumBytes];
+inline void FromReceiverID(const uint8_t receiver_id[kReceiverIDNumBytes], uint8_t out[kNumBytes]) {
+    for (uint16_t i = 0; i < kNumBytes; i++) out[i] = receiver_id[i % kReceiverIDNumBytes];
 }
 
 // Days since 1970-01-01 of a proleptic Gregorian date (month 1-12).
