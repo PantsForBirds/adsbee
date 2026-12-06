@@ -1028,8 +1028,8 @@ static esp_err_t feed_api_get_handler(httpd_req_t* req) {
     }
     char escaped_uri[SettingsManager::Settings::kFeedURIMaxNumChars * 2 + 1];
     json_escape(escaped_uri, sizeof(escaped_uri), settings_manager.settings.feed_uris[index]);
-    char receiver_id[SettingsManager::Settings::kFeedReceiverIDNumBytes * 2 + 1];
-    SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[index], receiver_id);
+    char uuid[SettingsManager::kFeedUUIDStrLen + 1];  // Sent as "receiver_id", the AT command's name.
+    SettingsManager::FeedUUIDToStr(settings_manager.settings.feed_uuids[index], uuid);
     // The shared MQTT broker, without its password.
     const SettingsManager::Settings::MQTTBroker& mqtt = settings_manager.settings.mqtt_broker;
     char escaped_host[sizeof(mqtt.host) * 2];
@@ -1047,7 +1047,7 @@ static esp_err_t feed_api_get_handler(httpd_req_t* req) {
              "\"tls\":%s,\"qos\":%u,\"topic_prefix\":\"%s\",\"transport\":\"%s\",\"path\":\"%s\"}}",
              index, escaped_uri, settings_manager.settings.feed_ports[index],
              (int)settings_manager.settings.feed_is_active[index],
-             SettingsManager::kReportingProtocolStrs[settings_manager.settings.feed_protocols[index]], receiver_id,
+             SettingsManager::kReportingProtocolStrs[settings_manager.settings.feed_protocols[index]], uuid,
              SettingsManager::kFeedTransportStrs[settings_manager.settings.feed_transports[index]], escaped_host,
              mqtt.port, escaped_username, mqtt.password[0] ? "true" : "false", mqtt.tls ? "true" : "false", mqtt.qos,
              escaped_prefix, SettingsManager::kMQTTTransportStrs[mqtt.transport], escaped_path);
@@ -1240,16 +1240,16 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
              ", \"sntp\": { \"enabled\": %s, \"server\": \"%s\", \"synced\": %s, \"last_sync_age_s\": %lu }",
              sntp.enabled ? "true" : "false", sntp.server, sntp.synced ? "true" : "false",
              static_cast<unsigned long>(sntp.last_sync_age_s));
-    // Receiver ID of each feed, for the feed cards.
+    // UUID of each feed, for the feed cards.
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              " }, \"feed_receiver_id\": [");
     for (uint16_t i = 0; i < SettingsManager::Settings::kMaxNumFeeds; i++) {
-        char receiver_id[SettingsManager::Settings::kFeedReceiverIDNumBytes * 2 + 1];
-        SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[i], receiver_id);
+        char uuid[SettingsManager::kFeedUUIDStrLen + 1];
+        SettingsManager::FeedUUIDToStr(settings_manager.settings.feed_uuids[i], uuid);
         snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
                  kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen), "%s\"%s\"",
-                 i ? "," : "", receiver_id);
+                 i ? "," : "", uuid);
     }
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen), "]}\n");

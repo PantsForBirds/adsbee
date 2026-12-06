@@ -1010,11 +1010,11 @@ static bool FeedRAMFits(uint32_t old_used_bytes, uint32_t& used_bytes, uint32_t&
 
 static void PrintFeed(const CppAT::ATCommandDef_t& def, uint16_t index) {
     const SettingsManager::Settings& s = settings_manager.settings;
-    char receiver_id_str[SettingsManager::Settings::kFeedReceiverIDNumBytes * 2 + 1];
-    SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[index], receiver_id_str);
+    char uuid_str[SettingsManager::kFeedUUIDStrLen + 1];
+    SettingsManager::FeedUUIDToStr(settings_manager.settings.feed_uuids[index], uuid_str);
     CPP_AT_CMD_PRINTF("=%d(INDEX),%s(URI),%d(PORT),%d(ACTIVE),%s(PROTOCOL),%s(RECEIVER_ID),%s(TRANSPORT)", index,
                       s.feed_uris[index], s.feed_ports[index], s.feed_is_active[index],
-                      SettingsManager::kReportingProtocolStrs[s.feed_protocols[index]], receiver_id_str,
+                      SettingsManager::kReportingProtocolStrs[s.feed_protocols[index]], uuid_str,
                       SettingsManager::kFeedTransportStrs[s.feed_transports[index]]);
 }
 
@@ -1118,21 +1118,22 @@ CPP_AT_CALLBACK(CommsManager::ATFeedCallback) {
 }
 
 static void PrintFeedReceiverID(const CppAT::ATCommandDef_t& def, uint16_t index, const char* default_str) {
-    char receiver_id_str[SettingsManager::Settings::kFeedReceiverIDNumBytes * 2 + 1];
-    SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[index], receiver_id_str);
-    CPP_AT_CMD_PRINTF("=%d(INDEX),%s(RECEIVER_ID),%s(DEFAULT)", index, receiver_id_str, default_str);
+    char uuid_str[SettingsManager::kFeedUUIDStrLen + 1];
+    SettingsManager::FeedUUIDToStr(settings_manager.settings.feed_uuids[index], uuid_str);
+    // The web consoles parse the RECEIVER_ID label.
+    CPP_AT_CMD_PRINTF("=%d(INDEX),%s(RECEIVER_ID),%s(DEFAULT)", index, uuid_str, default_str);
 }
 
 CPP_AT_CALLBACK(CommsManager::ATFeedReceiverIDCallback) {
-    static_assert(FeedReceiverID::kNumBytes == SettingsManager::Settings::kFeedReceiverIDNumBytes);
-    // Device default ID, from the part code in EEPROM. Empty if the EEPROM can't be read.
-    uint8_t default_id[SettingsManager::Settings::kFeedReceiverIDNumBytes];
-    char default_str[SettingsManager::Settings::kFeedReceiverIDNumBytes * 2 + 1] = "";
+    static_assert(FeedReceiverID::kNumBytes == SettingsManager::Settings::kFeedUUIDNumBytes);
+    // This device's feed UUID (its receiver ID twice), every feed's default. Empty if the EEPROM can't be read.
     SettingsManager::DeviceInfo device_info;
-    bool have_default = settings_manager.GetDeviceInfo(device_info);
+    const bool have_default = settings_manager.GetDeviceInfo(device_info);
+    uint8_t default_id[SettingsManager::Settings::kFeedUUIDNumBytes];
+    char default_str[SettingsManager::kFeedUUIDStrLen + 1] = "";
     if (have_default) {
-        device_info.GetDefaultFeedReceiverID(default_id);
-        SettingsManager::ReceiverIDToStr(default_id, default_str);
+        device_info.GetDeviceFeedUUID(default_id);
+        SettingsManager::FeedUUIDToStr(default_id, default_str);
     }
     uint16_t index = UINT16_MAX;
     if (CPP_AT_HAS_ARG(0)) {
@@ -1154,22 +1155,25 @@ CPP_AT_CALLBACK(CommsManager::ATFeedReceiverIDCallback) {
             break;
         case '=': {
             if (index == UINT16_MAX || !CPP_AT_HAS_ARG(1)) {
-                CPP_AT_ERROR("Usage: AT+FEED_RECEIVER_ID=<index>,<16 hex digits|DEFAULT>");
+                CPP_AT_ERROR("Usage: AT+FEED_RECEIVER_ID=<index>,<UUID|receiver ID|NEW|DEFAULT>");
             }
-            uint8_t id[SettingsManager::Settings::kFeedReceiverIDNumBytes];
+            uint8_t id[SettingsManager::Settings::kFeedUUIDNumBytes];
             switch (FeedReceiverID::Parse(args[1], id)) {
-                case FeedReceiverID::kHex:
+                case FeedReceiverID::kUUID:
+                    break;
+                case FeedReceiverID::kNew:
+                    SettingsManager::NewFeedUUID(device_info, id);
                     break;
                 case FeedReceiverID::kDefault:
                     if (!have_default) {
-                        CPP_AT_ERROR("Can't read the device default ID from EEPROM.");
+                        CPP_AT_ERROR("Can't read this device's receiver ID from EEPROM.");
                     }
                     memcpy(id, default_id, sizeof(id));
                     break;
                 default:
-                    CPP_AT_ERROR("Receiver ID must be 16 hex digits or DEFAULT.");
+                    CPP_AT_ERROR("Value must be a UUID, a receiver ID (16 hex digits), NEW or DEFAULT.");
             }
-            memcpy(settings_manager.settings.feed_receiver_ids[index], id, sizeof(id));
+            memcpy(settings_manager.settings.feed_uuids[index], id, sizeof(id));
             settings_manager.SyncToCoprocessors();
             CPP_AT_SUCCESS();
             break;
@@ -2696,7 +2700,7 @@ const CppAT::ATCommandDef_t at_command_list[] = {
          "AT+CONFIG_HASH?\r\n\tPrint hashes of the settings, the CC1312 CCFG and the firmware on each processor, to "
          "check that a unit matches another one.\r\n\tCONFIG_HASH=<hash of SETTINGS_FLEET, CCFG_CC1312 and "
          "FIRMWARE>\r\n\tSETTINGS_FLEET leaves out per-unit settings (hostname, WiFi AP SSID and channel, feed "
-         "receiver IDs, Remote ID UAS ID, receiver position); SETTINGS_FULL covers all settings. FIRMWARE is the "
+         "UUIDs, Remote ID UAS ID, receiver position); SETTINGS_FULL covers all settings. FIRMWARE is the "
          "hash of the FIRMWARE_<processor> lines. Settings are hashed as running, saved or not. Expected firmware "
          "values: the .hashes.txt file of a release, or firmware/scripts/firmware_hashes.py.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATConfigHashCallback, comms_manager)},
@@ -2765,10 +2769,11 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "FEED_RECEIVER_ID",
      .min_args = 0,
      .max_args = 2,
-     .help_string = "AT+FEED_RECEIVER_ID=<index>,<receiver_id>\r\n\tSet the receiver ID a feed sends to its "
-                    "aggregator (Beast feeds; feed 0's also names MQTT topics). index = [0-9], receiver_id = 16 hex "
-                    "digits, or DEFAULT for this device's own ID. AT+SETTINGS=SAVE keeps it.\r\n\t"
-                    "AT+FEED_RECEIVER_ID?\r\n\tPrint every feed's receiver ID and the device default.\r\n\t"
+     .help_string = "AT+FEED_RECEIVER_ID=<index>,<uuid>\r\n\tSet the UUID a feed sends to its aggregator (Beast "
+                    "feeds; the first 16 hex digits of feed 0's name MQTT topics). index = [0-9], "
+                    "uuid = a UUID, a receiver ID (16 hex digits, sent twice as the UUID), NEW (random UUID v7) or "
+                    "DEFAULT (default: this device's receiver ID twice). AT+SETTINGS=SAVE keeps it.\r\n\t"
+                    "AT+FEED_RECEIVER_ID?\r\n\tPrint every feed's UUID and the default.\r\n\t"
                     "AT+FEED_RECEIVER_ID?<index>\r\n\tPrint one feed's.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATFeedReceiverIDCallback, comms_manager)},
     {.command = "FILTER_ALTITUDE_FT",

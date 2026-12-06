@@ -12,6 +12,7 @@
 #include "ipv4_config.hh"
 #include "ipv6_config.hh"
 #include "unit_conversions.hh"  // DeciNmToMeters
+#include "uuid.hh"
 #include "stdio.h"
 #include "stdlib.h"  // for strtoull
 #include "string.h"  // for memset
@@ -20,7 +21,7 @@
 #include "pico/rand.h"
 #endif
 
-static constexpr uint32_t kSettingsVersion = 21;  // Change this when settings format changes!
+static constexpr uint32_t kSettingsVersion = 22;  // Change this when settings format changes!
 static constexpr uint32_t kDeviceInfoVersion = 2;
 
 class SettingsManager : public GNSSSettingsOptions {
@@ -202,6 +203,8 @@ class SettingsManager : public GNSSSettingsOptions {
         }
     };
 
+    struct DeviceInfo;  // Below.
+
     // This struct contains nonvolatile settings that should persist across reboots but may be overwritten during a
     // firmware upgrade if the format of the settings struct changes.
     struct alignas(4) Settings {
@@ -235,7 +238,7 @@ class SettingsManager : public GNSSSettingsOptions {
         static constexpr uint16_t kRemoteIDIDMaxLen = 20;
         static constexpr uint16_t kMaxNumFeeds = 10;
         static constexpr uint16_t kFeedURIMaxNumChars = 63;
-        static constexpr uint16_t kFeedReceiverIDNumBytes = 8;
+        static constexpr uint16_t kFeedUUIDNumBytes = UUID::kNumBytes;
         static constexpr uint16_t kMQTTUsernameMaxLen = 31;
         static constexpr uint16_t kMQTTPasswordMaxLen = 63;
         static constexpr uint16_t kMQTTTopicPrefixMaxLen = 31;
@@ -399,7 +402,7 @@ class SettingsManager : public GNSSSettingsOptions {
         uint16_t feed_ports[kMaxNumFeeds];
         bool feed_is_active[kMaxNumFeeds];
         ReportingProtocol feed_protocols[kMaxNumFeeds];
-        uint8_t feed_receiver_ids[kMaxNumFeeds][kFeedReceiverIDNumBytes];
+        uint8_t feed_uuids[kMaxNumFeeds][kFeedUUIDNumBytes];  // UUIDs, MSB first.
 
         // MAVLINK settings
         uint8_t mavlink_system_id = 1;
@@ -469,6 +472,15 @@ class SettingsManager : public GNSSSettingsOptions {
         /**
          * Default constructor.
          */
+        /**
+         * Every feed's default UUID: the one derived from the device's receiver ID
+         * (DeviceInfo::GetDeviceFeedUUID()), which whereplane.xyz accepts. A random UUID only on request
+         * (AT+FEED_RECEIVER_ID=<index>,NEW).
+         */
+        void SetDeviceFeedUUIDs(const DeviceInfo& device_info) {
+            for (uint16_t i = 0; i < kMaxNumFeeds; i++) device_info.GetDeviceFeedUUID(feed_uuids[i]);
+        }
+
         Settings() {
             // Remote ID transmit identity strings default to empty: an empty UAS ID means "derive from this device's
             // serial number at runtime" (see the Remote ID transmitter), and an empty operator ID suppresses the
@@ -505,14 +517,13 @@ class SettingsManager : public GNSSSettingsOptions {
                 feed_is_active[i] = false;
                 feed_protocols[i] = kNoReports;
                 feed_transports[i] = kFeedTransportTCP;
-#ifdef ON_PICO
-                // Pico has access to EEPROM for receiver ID in device info.
-                device_info.GetDefaultFeedReceiverID(feed_receiver_ids[i]);
-#else
-                // ESP32 will have to query for receiver ID later.
-                memset(feed_receiver_ids[i], 0, kFeedReceiverIDNumBytes);
-#endif
             }
+#ifdef ON_PICO
+            SetDeviceFeedUUIDs(device_info);
+#else
+            // The ESP32 gets the RP2040's.
+            memset(feed_uuids, 0, sizeof(feed_uuids));
+#endif
 
             // Set default feed URIs.
             // adsb.fi: feed.adsb.fi:30004, Beast
@@ -619,18 +630,13 @@ class SettingsManager : public GNSSSettingsOptions {
         }
 
         /**
-         * Writes a default 8 Byte Unique ID to a buffer. The buffer must be at least 8 Bytes long. UID is in binary
-         * (not human readable), and is of the form 0xBE 0xE0 NN NN NN NN, where the NN's represent bytes in a unique
-         * value formed from the Base-10 integer YYYMMDDVVXXXX extracted from the ADSBee 1090's manufacturing code, sent
-         * MSB first. The Unique ID is intended not to conflict between any two ADSBee 1090 devices. New devices in the
-         * ADSBee lineup may be prefixed with 0xBE EN, where N is a value greater than 0.
-         * @param[out] buf Buffer to write the 8 Byte unique ID to.
+         * Writes this device's receiver ID, 8 bytes: 0xBE 0xE0, then the Base-10
+         * integer YYYMMDDVVXXXX from the part code in 6 bytes, MSB first. Unique per ADSBee 1090.
+         * @param[out] buf At least 8 bytes.
          */
-        void GetDefaultFeedReceiverID(uint8_t* buf) {
-            // 0xBE 0xE0 <6 Byte Binary UID, MSB first.>
+        void GetReceiverID(uint8_t* buf) const {
             buf[0] = 0xBE;
             buf[1] = 0xE0;
-            // Base the rest of the UID off of a 13-digit Base 10 number.
             char uid_digits[14];                        // YYYMMDDVVXXXX
             memcpy(uid_digits, part_code + 12, 7);      // YYYMMDD
             memcpy(uid_digits + 7, part_code + 20, 6);  // VVXXXX
@@ -642,16 +648,42 @@ class SettingsManager : public GNSSSettingsOptions {
             }
         }
 
+        /**
+         * Writes this device's feed UUID, the default of every feed: the receiver ID (GetReceiverID()) twice
+         * (bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx).
+         * @param[out] buf At least UUID::kNumBytes bytes.
+         */
+        void GetDeviceFeedUUID(uint8_t* buf) const {
+            uint8_t receiver_id[UUID::kReceiverIDNumBytes];
+            GetReceiverID(receiver_id);
+            UUID::FromReceiverID(receiver_id, buf);
+        }
+
+        /**
+         * Unix time in ms of the manufacturing date in the part code (00:00 UTC).
+         * @retval Time, or 0 if the part code is not valid.
+         */
+        uint64_t GetManufactureDateUnixMs() const {
+            if (!PartCodeIsValid()) return 0;
+            char digits[9];
+            memcpy(digits, part_code + 11, 8);  // YYYYMMDD
+            digits[8] = '\0';
+            uint32_t ymd = strtoul(digits, nullptr, 10);
+            uint32_t year = ymd / 10000, month = ymd / 100 % 100, day = ymd % 100;
+            if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31) return 0;
+            return static_cast<uint64_t>(UUID::DaysFromCivil(year, month, day)) * UUID::kMsPerDay;
+        }
+
         static constexpr uint64_t kSerialNumberInvalid = UINT64_MAX;
         /**
          * Device serial number: the integer YYYMMDDVVXXXX from the part code, the same value as the last 6 Bytes of the
-         * default feed receiver ID (GetDefaultFeedReceiverID()).
+         * receiver ID (GetReceiverID()).
          * @retval Serial number, or kSerialNumberInvalid if the part code is not valid (unprovisioned board).
          */
         uint64_t GetSerialNumber() {
             if (!PartCodeIsValid()) return kSerialNumberInvalid;
             uint8_t uid[8];
-            GetDefaultFeedReceiverID(uid);
+            GetReceiverID(uid);
             uint64_t serial = 0;
             for (uint16_t i = 2; i < 8; i++) serial = (serial << 8) | uid[i];
             return serial;
@@ -888,6 +920,21 @@ class SettingsManager : public GNSSSettingsOptions {
      */
     static bool GetDeviceInfo(DeviceInfo& device_info);
 
+#ifdef ON_PICO
+    /**
+     * Writes a new version 7 UUID for a feed. The RP2040 has no clock when it makes settings, so the timestamp is the
+     * manufacturing date plus a random time of day.
+     * @param[out] out kFeedUUIDNumBytes bytes.
+     */
+    static void NewFeedUUID(const DeviceInfo& device_info, uint8_t* out) {
+        uint8_t random[UUID::kNumRandomBytes];
+        const uint64_t r0 = get_rand_64(), r1 = get_rand_64();
+        memcpy(random, &r0, sizeof(r0));
+        memcpy(random + sizeof(r0), &r1, UUID::kNumRandomBytes - sizeof(r0));
+        UUID::MakeV7(device_info.GetManufactureDateUnixMs() + (r1 >> 16) % UUID::kMsPerDay, random, out);
+    }
+#endif
+
     /**
      * Loads settings from EEPROM. Assumes settings are stored at address 0x0 and doesn't do any integrity check.
      * @retval True if succeeded, false otherwise.
@@ -938,16 +985,14 @@ class SettingsManager : public GNSSSettingsOptions {
      */
     bool Save();
 
+    // Length of FeedUUIDToStr's output, not counting the null terminator.
+    static constexpr uint16_t kFeedUUIDStrLen = UUID::kStrLen;
+
     /**
-     * Prints an 8-Byte receiver ID to a string buffer.
-     * @param[in] receiver_id Pointer to first byte of an 8-Byte receiver ID.
-     * @param[in] buf Buffer to write receiver ID string to. Must be at least 17 chars (including null terminator).
+     * Prints a feed UUID in lower case (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).
+     * @param[out] buf At least kFeedUUIDStrLen + 1 chars.
      */
-    static inline void ReceiverIDToStr(uint8_t* receiver_id, char* buf) {
-        snprintf(buf, 2 * SettingsManager::Settings::kFeedReceiverIDNumBytes + 1, "%02x%02x%02x%02x%02x%02x%02x%02x",
-                 receiver_id[0], receiver_id[1], receiver_id[2], receiver_id[3], receiver_id[4], receiver_id[5],
-                 receiver_id[6], receiver_id[7]);
-    }
+    static inline void FeedUUIDToStr(const uint8_t* uuid, char* buf) { UUID::ToStr(uuid, buf); }
 
     /**
      * Restores settings to factory default values.
@@ -993,9 +1038,9 @@ extern SettingsManager settings_manager;
 //      settings_migration.cpp (see the recipe at the top of settings_versions.hh).
 //   3. Update the version and the numbers below to the new layout.
 // Do not just edit the numbers. They hold on every target (host tests, RP2040, ESP32-S3, CC1312).
-static_assert(kSettingsVersion == 21,
+static_assert(kSettingsVersion == 22,
               "kSettingsVersion changed: update the Settings layout lock below to the new version's layout.");
-static_assert(sizeof(SettingsManager::Settings) == 1964,
+static_assert(sizeof(SettingsManager::Settings) == 2044,
               "Settings layout changed without a kSettingsVersion bump and a migration. See the comment above.");
 static_assert(alignof(SettingsManager::Settings) == 4, "Settings alignment changed. See the comment above.");
 static_assert(sizeof(SettingsManager::Settings::CoreNetworkSettings) == 240,
@@ -1011,32 +1056,32 @@ static_assert(offsetof(SettingsManager::Settings, subg_mode) == 291, "Settings l
 static_assert(offsetof(SettingsManager::Settings, remote_id_tx_enabled) == 294, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, feed_uris) == 340, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, feed_protocols) == 1010, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, feed_receiver_ids) == 1030, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, mavlink_system_id) == 1110, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, rx_position) == 1112, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, ip_mode) == 1141, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, wifi_sta_extra_networks) == 1142, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, auto_update_enabled) == 1338, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, filter_distance_enabled) == 1339, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, filter_distance_deci_nm) == 1340, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, feed_uuids) == 1030, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, mavlink_system_id) == 1190, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, rx_position) == 1192, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, ip_mode) == 1221, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, wifi_sta_extra_networks) == 1222, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, auto_update_enabled) == 1418, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, filter_distance_enabled) == 1419, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, filter_distance_deci_nm) == 1420, "Settings layout changed. See above.");
 static_assert(sizeof(SettingsManager::Settings::MQTTBroker) == 230, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, feed_transports) == 1344, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, mqtt_broker) == 1354, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, asterix_sac) == 1584, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, asterix_sic) == 1585, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, ntp_server) == 1586, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, filter_altitude_mode) == 1650, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, filter_altitude_a_ft) == 1652, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, filter_altitude_b_ft) == 1656, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, swarm_enabled) == 1660, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, swarm_server) == 1661, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, swarm_token) == 1725, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, feed_transports) == 1424, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, mqtt_broker) == 1434, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, asterix_sac) == 1664, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, asterix_sic) == 1665, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, ntp_server) == 1666, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, filter_altitude_mode) == 1730, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, filter_altitude_a_ft) == 1732, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, filter_altitude_b_ft) == 1736, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, swarm_enabled) == 1740, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, swarm_server) == 1741, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, swarm_token) == 1805, "Settings layout changed. See above.");
 static_assert(sizeof(IPv4Config) == 21, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, ethernet_ipv4) == 1789, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, wifi_sta_ipv4) == 1810, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, ethernet_ipv4) == 1869, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, wifi_sta_ipv4) == 1890, "Settings layout changed. See above.");
 static_assert(sizeof(IPv6Config) == 66, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, ethernet_ipv6) == 1831, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, wifi_sta_ipv6) == 1897, "Settings layout changed. See above.");
-static_assert(offsetof(SettingsManager::Settings, ble_output_mode) == 1963, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, ethernet_ipv6) == 1911, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, wifi_sta_ipv6) == 1977, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, ble_output_mode) == 2043, "Settings layout changed. See above.");
 
 #endif /* SETTINGS_HH_ */

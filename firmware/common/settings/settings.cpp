@@ -461,15 +461,13 @@ void SettingsManager::Print() {
     CONSOLE_PRINTF("\tFeed URIs:\r\n");
     for (uint16_t i = 0; i < Settings::kMaxNumFeeds; i++) {
         print_buf_len += snprintf(print_buf + print_buf_len, sizeof(print_buf) - print_buf_len,
-                                  "\t\t%d URI:%s Port:%d %s Protocol:%s Transport:%s ID:0x", i,
+                                  "\t\t%d URI:%s Port:%d %s Protocol:%s Transport:%s ID:", i,
                                   settings.feed_uris[i], settings.feed_ports[i],
                                   settings.feed_is_active[i] ? "ACTIVE" : "INACTIVE",
                                   kReportingProtocolStrs[settings.feed_protocols[i]],
                                   kFeedTransportStrs[settings.feed_transports[i]]);
-        for (int16_t feeder_id_byte_index = 0; feeder_id_byte_index < Settings::kFeedReceiverIDNumBytes;
-             feeder_id_byte_index++) {
-            print_buf_len += snprintf(print_buf + print_buf_len, sizeof(print_buf) - print_buf_len, "%02x",
-                                      settings.feed_receiver_ids[i][feeder_id_byte_index]);
+        if (sizeof(print_buf) - print_buf_len > kFeedUUIDStrLen) {
+            FeedUUIDToStr(settings.feed_uuids[i], print_buf + print_buf_len);
         }
         CONSOLE_PRINTF("%s\r\n", print_buf);
         print_buf_len = 0;

@@ -1,4 +1,8 @@
+#include <string>
+
+#include "uuid.hh"
 #include "beast_utils.hh"
+#include "settings.hh"
 #include "gtest/gtest.h"
 #include "mode_s_packet.hh"
 
@@ -105,49 +109,35 @@ TEST(BeastUtils, BuildModeSIngestBeastFrame) {
 
 TEST(BeastUtils, BuildFeedStartFrame) {
     uint8_t beast_frame_buf[BeastReporter::kModeSBeastFrameMaxLenBytes];
+    // 0x1a bytes need no escape: the UUID goes out as text.
+    const uint8_t uuid[UUID::kNumBytes] = {0x01, 0x9a, 0xe1, 0x1a, 0x2b, 0x3c, 0x7d, 0x4e,
+                                           0x9f, 0x1a, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55};
+    ASSERT_EQ(BeastReporter::BuildFeedStartFrame(beast_frame_buf, uuid), 38);
+    EXPECT_EQ(beast_frame_buf[0], BeastReporter::kBeastEscapeChar);
+    EXPECT_EQ(beast_frame_buf[1], BeastReporter::kBeastFrameTypeFeedId);
+    EXPECT_EQ(std::string(reinterpret_cast<char *>(beast_frame_buf + 2), 36), "019ae11a-2b3c-7d4e-9f1a-001122334455");
+}
 
-    uint8_t uid[BeastReporter::kReceiverIDLenBytes] = {0xde, 0xad, 0xbe, 0x1a, 0xef, 0x1a, 0xaa, 0xbb};
-    EXPECT_EQ(BeastReporter::BuildFeedStartFrame(beast_frame_buf, uid), 38);
-    uint16_t bytes_compared = 0;
+TEST(BeastUtils, BuildFeedStartFrameSendsAReceiverIDTwice) {
+    // An 8-byte receiver ID is sent as this UUID (the receiver ID twice).
+    uint8_t beast_frame_buf[BeastReporter::kModeSBeastFrameMaxLenBytes];
+    const uint8_t receiver_id[UUID::kReceiverIDNumBytes] = {0xde, 0xad, 0xbe, 0x1a, 0xef, 0x1a, 0xaa, 0xbb};
+    uint8_t uuid[UUID::kNumBytes];
+    UUID::FromReceiverID(receiver_id, uuid);
+    ASSERT_EQ(BeastReporter::BuildFeedStartFrame(beast_frame_buf, uuid), 38);
+    EXPECT_EQ(std::string(reinterpret_cast<char *>(beast_frame_buf + 2), 36), "deadbe1a-ef1a-aabb-dead-be1aef1aaabb");
+}
 
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], BeastReporter::kBeastEscapeChar);
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], BeastReporter::kBeastFrameTypeFeedId);
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'd');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'e');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'd');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'b');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'e');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], '1');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], '-');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'e');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'f');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], '1');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], '-');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'b');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'b');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], '-');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'd');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'e');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'd');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], '-');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'b');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'e');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], '1');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'e');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'f');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], '1');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'a');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'b');
-    EXPECT_EQ(beast_frame_buf[bytes_compared++], 'b');
+TEST(BeastUtils, BuildFeedStartFrameDefaultUUIDIsByteIdenticalToOldFirmware) {
+    // Old firmware's whole 0xE4 frame for part code 010240002F-20240907-986541 (receiver ID bee00038173c266d).
+    SettingsManager::DeviceInfo device_info;
+    strncpy(device_info.part_code, "010240002F-20240907-986541", SettingsManager::DeviceInfo::kPartCodeLen + 1);
+    uint8_t id[UUID::kNumBytes];
+    device_info.GetDeviceFeedUUID(id);
+    uint8_t beast_frame_buf[BeastReporter::kModeSBeastFrameMaxLenBytes];
+    ASSERT_EQ(BeastReporter::BuildFeedStartFrame(beast_frame_buf, id), 38);
+    const std::string old_frame = std::string("\x1a\xe4") + "bee00038-173c-266d-bee0-0038173c266d";
+    EXPECT_EQ(std::string(reinterpret_cast<char *>(beast_frame_buf), 38), old_frame);
 }
 
 struct UATADSBPacketBeastTest {

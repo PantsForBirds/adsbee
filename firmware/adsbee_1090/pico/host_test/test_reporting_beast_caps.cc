@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "uuid.hh"
 #include "beast_utils.hh"
 #include "composite_array.hh"
 #include "gtest/gtest.h"
@@ -135,8 +136,8 @@ std::string Caps(BeastCapsLetter letter, uint16_t bits) {
 
 std::string FeedStart() {
     uint8_t buf[2 + kUuidNumChars];
-    uint8_t id[8];
-    memcpy(id, kFeedId, 8);
+    uint8_t id[UUID::kNumBytes];
+    UUID::FromReceiverID(kFeedId, id);  // The vectors' UUID is an ADSBee receiver ID twice.
     return ToHex(buf, BuildFeedStartFrame(buf, id));
 }
 

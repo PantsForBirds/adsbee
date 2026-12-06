@@ -14,10 +14,10 @@ const ID = '0bee00038172d18c';
 const MAP = 'https://globe.whereplane.xyz/?feed=0bee0003-8172-d18c-0bee-00038172d18c';
 
 test('whereplaneMapUrl builds the uuid the feed sends', () => {
-    // Example uuid documented next to BeastReporter::BuildFeedStartFrame.
-    const beast = fs.readFileSync(path.join(REPO, 'firmware/common/comms/beast/beast_utils.cpp'), 'utf8');
-    assert.match(beast, /Example ADSBee UUID: 0bee0003-8172-d18c-0bee-00038172d18c/);
+    // A receiver ID (16 hex digits) is sent twice as the UUID (test_reporting_beast.cc); a UUID as is.
     assert.strictEqual(whereplaneMapUrl('feed.whereplane.xyz', 'BEAST', ID), MAP);
+    assert.strictEqual(whereplaneMapUrl('feed.whereplane.xyz', 'BEAST', '019AE11A-2b3c-7d4e-9f1a-001122334455'),
+        'https://globe.whereplane.xyz/?feed=019ae11a-2b3c-7d4e-9f1a-001122334455');
     assert.strictEqual(whereplaneMapUrl(' Feed.WherePlane.xyz ', 'BEAST_NO_UAT', ID.toUpperCase()), MAP);
     assert.strictEqual(whereplaneMapUrl('feed.whereplane.xyz', 'BEAST_NO_UAT_UPLINK', ID), MAP);
 });

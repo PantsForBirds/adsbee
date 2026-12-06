@@ -154,14 +154,16 @@ Here are a few apps that can be used with ADSBee 1090. If you have one that you 
    - The ADSBee refuses a feed when the active feeds would need more ESP32 RAM than it has for them. The bar next to the feed count in the web interface shows how much is in use.
 5. Check that your values were set correctly with `AT+FEED?`. You should see a sparkline graph below the terminal indicating a non-zero number of packets per second being forwarded to your feed (assuming your ADSBee is receiving packets).
 
-### Receiver ID { #feed-receiver-id }
+### Receiver ID and UUID { #feed-receiver-id }
 
-Each feed sends a receiver ID: 16 hex digits, by default this device's own (`bee0…`). Aggregators use it to tell receivers apart; whereplane.xyz and readsb show it as a UUID (`bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx`). Feed 0's ID also names the MQTT topics.
+Each feed sends a UUID. Aggregators use it to tell receivers apart; whereplane.xyz and readsb show it. Its first 16 hex digits are the receiver ID, which readsb also shows; feed 0's names the MQTT topics.
 
-- Web interface: the ID shows on each feed card and in the feed editor, with copy buttons for both forms, edit, and ↺ to go back to the default.
-- `AT+FEED_RECEIVER_ID?` prints each feed's ID and the device default.
-- `AT+FEED_RECEIVER_ID=<feed_index>,<16 hex digits>` sets one, e.g. to keep an ID an aggregator already knows after replacing a unit. `AT+FEED_RECEIVER_ID=<feed_index>,DEFAULT` restores the default. Save with `AT+SETTINGS=SAVE`.
-- A settings dump (`AT+SETTINGS?DUMP`) leaves IDs out, so a restored dump keeps the target unit's own.
+- Default: this device's receiver ID (`bee0xxxxxxxxxxxx`) twice, `bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx`, also after `AT+SETTINGS=RESET`.
+- `NEW` / ↻: a random UUID v7 (e.g. `019ae11a-2b3c-7d4e-9f1a-001122334455`); aggregators then see a new receiver.
+- Web interface: the UUID shows on each feed card and in the feed editor, with copy, edit, ↻ (`NEW`) and ↺ (`DEFAULT`).
+- `AT+FEED_RECEIVER_ID?` prints each feed's UUID and the default.
+- `AT+FEED_RECEIVER_ID=<feed_index>,<UUID|receiver ID|NEW|DEFAULT>` sets one, e.g. to keep a UUID an aggregator already knows after replacing a unit; a receiver ID (16 hex digits) is sent twice as the UUID. Save with `AT+SETTINGS=SAVE`.
+- A settings dump (`AT+SETTINGS?DUMP`) leaves UUIDs out, so a restored dump keeps the target unit's own.
 
 ### MQTT feeds { #mqtt-feeds }
 
@@ -171,7 +173,7 @@ MQTT feeds publish to one broker, such as Mosquitto for Home Assistant or Node-R
 2. Add a feed with the `MQTT` transport, e.g. `AT+FEED=4,,,1,AIRCRAFT_JSON,MQTT`. MQTT feeds ignore the URI and port.
 3. Save with `AT+SETTINGS=SAVE`.
 
-Topics, with `<topic_prefix>` defaulting to `adsbee` and `<receiver_id>` shown by `AT+FEED?`:
+Topics, with `<topic_prefix>` defaulting to `adsbee` and `<receiver_id>` feed 0's receiver ID: the first 16 hex digits of its UUID (`AT+FEED?0`) without dashes:
 
 - `<topic_prefix>/<receiver_id>/<protocol>`: the feed's data in lower case protocol name, e.g. `aircraft_json` (one JSON object per aircraft per message) or `beast` (binary frames).
 - `<topic_prefix>/<receiver_id>/status`: `online` or `offline`, retained.

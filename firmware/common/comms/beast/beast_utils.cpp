@@ -7,6 +7,7 @@
 #include "stdio.h"
 #include "stdint.h"
 #include "string.h"
+#include "uuid.hh"
 
 // Mode S Beast Protocol Spec: https://github.com/firestuff/adsb-tools/blob/master/protocols/beast.md
 
@@ -46,25 +47,14 @@ uint16_t BeastReporter::WriteBufferWithBeastEscapes(uint8_t to_buf[], const uint
     return to_buf_num_bytes;
 }
 
-uint16_t BeastReporter::BuildFeedStartFrame(uint8_t *beast_frame_buf, uint8_t *receiver_id) {
+uint16_t BeastReporter::BuildFeedStartFrame(uint8_t *beast_frame_buf, const uint8_t *receiver_id) {
     uint16_t bytes_written = 0;
     beast_frame_buf[bytes_written++] = kBeastEscapeChar;
     beast_frame_buf[bytes_written++] = BeastFrameType::kBeastFrameTypeFeedId;
-
-    // Send UUID as ASCII (will not contain 0x1A, since it's just hex characters and dashes).
-    // UUID must imitate the form that's output by `cat /proc/sys/kernel/random/uuid` on Linux (e.g.
-    // 38366a5c-c54f-4256-bd0a-1557961f5ad0).
-    // ADSBee UUID Format: MMMMMMMM-MMMM-MMMM-NNNN-NNNNNNNNNNNN, where M's and N's represent printed hex digits of the
-    // internally stored 64-bit UUID (e.g. 0bee00038172d18c) Example ADSBee UUID: 0bee0003-8172-d18c-0bee-00038172d18c
-    char uuid[kUuidNumChars + 1] = "eeeeeeee-eeee-eeee-ffff-ffffffffffff";  // Leave space for null terminator.
-    sprintf(uuid, "%02x%02x%02x%02x-%02x%02x-%02x%02x-", receiver_id[0], receiver_id[1], receiver_id[2], receiver_id[3],
-            receiver_id[4], receiver_id[5], receiver_id[6], receiver_id[7]);
-    sprintf(uuid + (kUuidNumChars - 2 * kReceiverIDLenBytes - 1), "%02x%02x-%02x%02x%02x%02x%02x%02x", receiver_id[0],
-            receiver_id[1], receiver_id[2], receiver_id[3], receiver_id[4], receiver_id[5], receiver_id[6],
-            receiver_id[7]);
-
-    // Write receiver ID string to buffer.
-    strncpy((char *)(beast_frame_buf + bytes_written), uuid, kUuidNumChars);
+    // Canonical UUID text, like `cat /proc/sys/kernel/random/uuid`. Hex digits and dashes need no escapes.
+    char uuid[UUID::kStrLen + 1];
+    UUID::ToStr(receiver_id, uuid);
+    memcpy(beast_frame_buf + bytes_written, uuid, kUuidNumChars);
     bytes_written += kUuidNumChars;
     return bytes_written;
 }
