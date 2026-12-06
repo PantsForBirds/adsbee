@@ -91,11 +91,12 @@ test('barometer settings readout shows live valid data and unavailable state', (
     vm.runInContext(`${ADSBEE_SRC}\nthis.MetricsWebSocket = MetricsWebSocket;`, ctx);
     const ws = Object.create(ctx.MetricsWebSocket.prototype);
     ws.updateBarometerReadout({
-        enabled: true, valid: true, pressure_hpa: 1000.12, temperature_deg_c: 22.5, pressure_altitude_ft: 350,
+        enabled: true, valid: true, sensor_type: 'BMP581', pressure_hpa: 1000.12,
+        temperature_deg_c: 22.5, pressure_altitude_ft: 350,
     });
-    assert.strictEqual(readout.textContent, '1000.12 hPa, 22.50 °C, 350 ft');
-    ws.updateBarometerReadout({ enabled: true, valid: false });
-    assert.strictEqual(readout.textContent, 'Waiting for a valid sample');
+    assert.strictEqual(readout.textContent, 'BMP581: 1000.12 hPa, 22.50 °C, 350 ft');
+    ws.updateBarometerReadout({ enabled: true, valid: false, sensor_type: 'BME280' });
+    assert.strictEqual(readout.textContent, 'BME280: Waiting for a valid sample');
 });
 
 test('barometer device status card uses the generic sensor title', () => {
@@ -107,6 +108,7 @@ test('barometer device status card uses the generic sensor title', () => {
     });
     vm.runInContext(`${ADSBEE_SRC}\nthis.MetricsWebSocket = MetricsWebSocket;`, ctx);
     const ws = Object.create(ctx.MetricsWebSocket.prototype);
-    ws.updateDeviceStatus({ bmp280: { enabled: true, valid: true } });
+    ws.updateDeviceStatus({ bmp280: { enabled: true, valid: true, sensor_type: 'BMP581' } });
     assert.match(cards[0].innerHTML, /<div class="device-status-title">BARO SENSOR<\/div>/);
+    assert.match(cards[0].innerHTML, /<span class="status-key">Sensor Type:<\/span>\s*<span class="status-value">BMP581<\/span>/);
 });

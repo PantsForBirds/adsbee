@@ -13,6 +13,7 @@ class BMP280Sensor {
     struct Readout {
         bool enabled = false;
         bool valid = false;
+        const char* sensor_type = "Not detected";
         float pressure_hpa = 0.0f;
         float temperature_deg_c = 0.0f;
         int32_t pressure_altitude_ft = 0;

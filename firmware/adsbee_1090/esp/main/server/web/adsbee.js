@@ -376,9 +376,10 @@ class MetricsWebSocket {
         if (!status || !status.enabled) {
             readout.textContent = 'Disabled';
         } else if (!status.valid) {
-            readout.textContent = 'Waiting for a valid sample';
+            readout.textContent = `${status.sensor_type || 'Barometer'}: Waiting for a valid sample`;
         } else {
-            readout.textContent = `${Number(status.pressure_hpa).toFixed(2)} hPa, `
+            readout.textContent = `${status.sensor_type || 'Barometer'}: `
+                + `${Number(status.pressure_hpa).toFixed(2)} hPa, `
                 + `${Number(status.temperature_deg_c).toFixed(2)} °C, `
                 + `${Math.round(status.pressure_altitude_ft).toLocaleString()} ft`;
         }

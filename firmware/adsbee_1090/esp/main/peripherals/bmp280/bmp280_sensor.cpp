@@ -62,6 +62,21 @@ BMP280Sensor::Readout BMP280Sensor::GetReadout() const {
     if (!readout.enabled) return readout;
 
     portENTER_CRITICAL(&readout_lock_);
+    switch (sensor_type_) {
+        case SensorType::kBmp280:
+            readout.sensor_type = "BMP280";
+            break;
+        case SensorType::kBme280:
+            readout.sensor_type = "BME280";
+            break;
+        case SensorType::kBmp581:
+            readout.sensor_type = "BMP581";
+            break;
+        case SensorType::kUnknown:
+        default:
+            readout.sensor_type = "Not detected";
+            break;
+    }
     readout.pressure_hpa = pressure_hpa_;
     readout.temperature_deg_c = temperature_deg_c_;
     readout.pressure_altitude_ft = pressure_altitude_ft_;
@@ -160,7 +175,9 @@ bool BMP280Sensor::InitializeSensor() {
 
     uint8_t chip_id = 0;
     if (ReadRegisterAt(kBMP280Address, 0xD0, &chip_id, 1) && (chip_id == kBMP280ID || chip_id == kBME280ID)) {
+        portENTER_CRITICAL(&readout_lock_);
         sensor_type_ = chip_id == kBME280ID ? SensorType::kBme280 : SensorType::kBmp280;
+        portEXIT_CRITICAL(&readout_lock_);
         sensor_address_ = kBMP280Address;
         return InitializeBmp280();
     }
@@ -169,7 +186,9 @@ bool BMP280Sensor::InitializeSensor() {
     for (uint8_t address : bmp581_addresses) {
         if (ReadRegisterAt(address, kBMP581ChipIdRegister, &chip_id, 1) &&
             (chip_id == kBMP581ID || chip_id == kBMP581SecondaryID)) {
+            portENTER_CRITICAL(&readout_lock_);
             sensor_type_ = SensorType::kBmp581;
+            portEXIT_CRITICAL(&readout_lock_);
             sensor_address_ = address;
             return InitializeBmp581();
         }
@@ -317,7 +336,9 @@ void BMP280Sensor::DeinitializeBus() {
         CONSOLE_ERROR("BMP280Sensor::DeinitializeBus", "I2C driver removal failed: %s.", esp_err_to_name(result));
     }
     bus_initialized_ = false;
+    portENTER_CRITICAL(&readout_lock_);
     sensor_type_ = SensorType::kUnknown;
+    portEXIT_CRITICAL(&readout_lock_);
     sensor_address_ = 0;
 }
 

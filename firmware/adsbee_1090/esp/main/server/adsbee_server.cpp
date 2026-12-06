@@ -1220,11 +1220,12 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
              object_dictionary.device_status.heap_largest_free_block_bytes);
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
-             ", \"bmp280\": { \"enabled\": %s, \"valid\": %s, \"reference_hpa\": %.2f, "
+             ", \"bmp280\": { \"enabled\": %s, \"valid\": %s, \"sensor_type\": \"%s\", \"reference_hpa\": %.2f, "
              "\"pressure_hpa\": %.2f, \"temperature_deg_c\": %.2f, "
              "\"pressure_altitude_ft\": %ld, \"sample_age_ms\": %lu }",
              barometer.enabled ? "true" : "false", barometer.valid ? "true" : "false",
-             settings_manager.settings.pressure_reference_hpa, barometer.pressure_hpa, barometer.temperature_deg_c,
+             barometer.sensor_type, settings_manager.settings.pressure_reference_hpa,
+             barometer.pressure_hpa, barometer.temperature_deg_c,
              static_cast<long>(barometer.pressure_altitude_ft),
              static_cast<unsigned long>(barometer.sample_age_ms));
     AutoUpdateManager::Status auto_update;
