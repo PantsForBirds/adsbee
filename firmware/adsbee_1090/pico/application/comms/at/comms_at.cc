@@ -8,6 +8,7 @@
 #include "adsbee.hh"
 #include "comms.hh"
 #include "geo_utils.hh"
+#include "gnss/gnss_at.hh"
 #include "hard_fault.hh"
 #include "core1.hh"  // For turning multiprocessor on / off during firmware flashing.
 #include "cpu_utils.hh"
@@ -397,47 +398,13 @@ CPP_AT_CALLBACK(CommsManager::ATGNSSCallback) {
             CPP_AT_SILENT_SUCCESS();
             break;
         case '=': {
-            if (!CPP_AT_HAS_ARG(0)) {
-                CPP_AT_ERROR("Requires AT+GNSS=<0|1>[,<NONE|GENERIC|UBX_MIA>[,<0|1>]].");
+            bool enabled, notify;
+            SettingsManager::GNSSReceiverType settings_type;
+            if (const char* error = ParseATGNSSArgs(args, num_args, settings_manager.settings.gnss_receiver_type,
+                                                    enabled, settings_type, notify)) {
+                CPP_AT_ERROR("%s", error);
             }
-
-            bool enabled;
-            if (args[0].compare("0") == 0) {
-                enabled = false;
-            } else if (args[0].compare("1") == 0) {
-                enabled = true;
-            } else {
-                CPP_AT_ERROR("GNSS enable must be 0 or 1.");
-            }
-
-            // With no explicit type, preserve the configured receiver selection. Enabling is not
-            // allowed when the saved type is NONE because there is no receiver implementation to use.
-            BSP::GNSSModuleType type =
-                SettingsToGNSSModuleType(settings_manager.settings.gnss_receiver_type);
-            if (CPP_AT_HAS_ARG(1)) {
-                if (args[1].compare("NONE") == 0) {
-                    type = BSP::kGNSSModuleNone;
-                } else if (args[1].compare("GENERIC") == 0) {
-                    type = BSP::kGNSSModuleGeneric;
-                } else if (args[1].compare("UBX_MIA") == 0) {
-                    type = BSP::kGNSSModuleUbloxMAXM10;
-                } else {
-                    CPP_AT_ERROR("GNSS type must be NONE, GENERIC, or UBX_MIA.");
-                }
-            } else if (enabled && type == BSP::kGNSSModuleNone) {
-                CPP_AT_ERROR("Cannot enable GNSS while the saved type is NONE; specify GENERIC or UBX_MIA.");
-            }
-
-            bool notify = false;
-            if (CPP_AT_HAS_ARG(2)) {
-                if (args[2].compare("0") == 0) {
-                    notify = false;
-                } else if (args[2].compare("1") == 0) {
-                    notify = true;
-                } else {
-                    CPP_AT_ERROR("GNSS notify must be 0 or 1.");
-                }
-            }
+            BSP::GNSSModuleType type = SettingsToGNSSModuleType(settings_type);
 
             if (!ConfigureGNSSReceiver(enabled, type)) {
                 settings_manager.settings.gnss_enabled = enabled;
@@ -460,21 +427,12 @@ CPP_AT_CALLBACK(CommsManager::ATGNSSFixCallback) {
         CPP_AT_ERROR("Only AT+GNSS_FIX? is supported.");
     }
 
-    const NMEAParser::GNSSFix& fix = gnss->fix();
-    char utc_time[9] = "--:--:--";
-    if (fix.utc_time_valid) {
-        snprintf(utc_time, sizeof(utc_time), "%02u:%02u:%02u", fix.utc_hour, fix.utc_minute, fix.utc_second);
-    }
+    char fields[kGNSSFixFieldsMaxLen];
+    FormatGNSSFixFields(fields, sizeof(fields), gnss->HasValidFix(), gnss->fix(), gnss->pps_count());
     // GNSS time on the MLAT counter: fresh PPS fit, MLAT counter rate vs GNSS time (ppm), last PPS residual and its RMS
     // (ns).
     const PPSClock& pps = gnss->pps_clock();
-    char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
-    FormatAWBDeg(lat_str, sizeof(lat_str), fix.latitude_awb, 6);
-    FormatAWBDeg(lon_str, sizeof(lon_str), fix.longitude_awb, 6);
-    CPP_AT_CMD_PRINTF("=%d,%s,%s,%ld,%.1f,%ld,%u,%s,%lu,%d,%.3f,%ld,%lu", gnss->HasValidFix(), lat_str, lon_str,
-                      static_cast<long>(fix.altitude_ft), fix.heading_deg, static_cast<long>(fix.speed_kts),
-                      static_cast<unsigned int>(fix.num_satellites), utc_time,
-                      static_cast<unsigned long>(gnss->pps_count()), pps.IsFresh(time_us_32()),
+    CPP_AT_CMD_PRINTF("=%s,%d,%.3f,%ld,%lu", fields, pps.IsFresh(time_us_32()),
                       static_cast<double>(pps.GetRateErrorPPB()) / 1000.0, static_cast<long>(pps.GetLastResidualNs()),
                       static_cast<unsigned long>(sqrtf(static_cast<float>(pps.GetMeanSquareResidualNs2()))));
     CPP_AT_SILENT_SUCCESS();

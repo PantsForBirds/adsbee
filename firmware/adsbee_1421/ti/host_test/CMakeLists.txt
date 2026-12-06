@@ -43,11 +43,14 @@ target_sources(host_test PRIVATE
     ${ADSBEE_COMMON_DIR}/adsb/mode_s_packet.cpp
     ${ADSBEE_COMMON_DIR}/utils/buffer_utils.cpp
     ${ADSBEE_COMMON_DIR}/utils/crc/crc.cpp  # crc32_ieee_802_3 for Settings::IsValid(), and the Mode S CRC.
+    ${ADSBEE_COMMON_DIR}/gnss/m10_receiver.cc
+    ${ADSBEE_COMMON_DIR}/gnss/ubx.cc
     test_led_blink_args.cc
     test_lr2021_drain_state.cc
     test_lr2021_ook_adsb.cc
     test_lr2021_status_tracker.cc
     test_lr2021_sync_bus.cc
+    test_m10_receiver.cc
     test_mlat_pairing.cc
     test_packet_decoder.cc
     test_settings.cc
@@ -65,6 +68,7 @@ target_include_directories(host_test PRIVATE
     ${ADSBEE_1421_TI_DIR}
     ${ADSBEE_1421_TI_DIR}/lr2021
     ${ADSBEE_1421_TI_DIR}/settings
+    ${ADSBEE_COMMON_DIR}
     ${ADSBEE_COMMON_DIR}/adsb
     ${ADSBEE_COMMON_DIR}/comms/uat_uplink
     ${ADSBEE_COMMON_DIR}/utils

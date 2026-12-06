@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "gtest/gtest.h"
-#include "nmea_parser.hh"
+#include "gnss/nmea_parser.hh"
 #include "pps_clock.hh"
 #include "settings.hh"
 

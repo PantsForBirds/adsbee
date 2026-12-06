@@ -13,6 +13,8 @@
 #include "buffer_utils.hh"
 #include "comms.hh"
 #include "cycle_counter.hh"
+#include "gnss/gnss_rx_position.hh"
+#include "gnss_receiver.hh"
 #include "led.hh"
 #include "sync_policy.hh"
 #include "mlat/mlat_capture.hh"
@@ -571,8 +573,8 @@ void ADSBee::UpdateRxPosition() {
             break;
         }
         case SettingsManager::RxPosition::PositionSource::kPositionSourceGNSS:
-            // No GNSS receiver on this board; position must come from another source.
-            rx_position_available = false;
+            // Unavailable without a fresh fix (incl. receiver off or absent).
+            rx_position_available = RxPositionFromGNSSFix(gnss_receiver.Snapshot(get_time_since_boot_ms()), rx_position);
             break;
         case SettingsManager::RxPosition::PositionSource::kPositionSourceFixed:
             // Fixed position is always available.

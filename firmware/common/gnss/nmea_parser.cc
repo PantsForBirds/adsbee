@@ -1,4 +1,4 @@
-#include "nmea_parser.hh"
+#include "gnss/nmea_parser.hh"
 
 #include <cstdlib>  // For strtol, strtof, atoi.
 #include <cstring>  // For strlen, strncmp.

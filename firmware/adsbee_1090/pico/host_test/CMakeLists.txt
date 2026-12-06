@@ -89,7 +89,8 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_mode_s_bit_error_correction.cc
         test_mode_s_single_bit_filter.cc
         test_nmea_parser.cc
-        ${CMAKE_SOURCE_DIR}/application/peripherals/gnss/nmea_parser.cc
+        test_gnss_at.cc
+        ${ADSBEE_COMMON_DIR}/gnss/nmea_parser.cc
         test_platform.cc
         test_reporting_aircraftjson.cc
         test_reporting_asterix.cc
