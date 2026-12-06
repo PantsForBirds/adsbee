@@ -4,6 +4,7 @@
 
 #include "driver/gpio.h"
 #include "driver/i2c.h"
+#include "bmp581_utils.hh"
 #include "comms.hh"
 #include "hal.hh"
 #include "pressure_altitude.hh"
@@ -15,6 +16,21 @@ constexpr i2c_port_t kI2CPort = I2C_NUM_0;
 constexpr uint8_t kBMP280Address = 0x76;
 constexpr uint8_t kBMP280ID = 0x58;
 constexpr uint8_t kBME280ID = 0x60;
+constexpr uint8_t kBMP581AddressPrimary = 0x46;
+constexpr uint8_t kBMP581AddressSecondary = 0x47;
+constexpr uint8_t kBMP581ID = 0x50;
+constexpr uint8_t kBMP581SecondaryID = 0x51;
+constexpr uint8_t kBMP581ChipIdRegister = 0x01;
+constexpr uint8_t kBMP581StatusRegister = 0x28;
+constexpr uint8_t kBMP581NvmReadyMask = 0x02;
+constexpr uint8_t kBMP581NvmErrorMask = 0x04;
+constexpr uint8_t kBMP581OsrConfigRegister = 0x36;
+constexpr uint8_t kBMP581OdrConfigRegister = 0x37;
+constexpr uint8_t kBMP581PressureAndTempOsr = 0x51;
+constexpr uint8_t kBMP581Odr2Hz = 0x1B;
+constexpr uint8_t kBMP581PowerModeNormal = 0x01;
+constexpr uint8_t kBMP581DeepStandbyDisable = 0x80;
+constexpr uint32_t kBMP581NvmReadyTimeoutMs = 100;
 constexpr gpio_num_t kSDAPin = GPIO_NUM_48;
 constexpr gpio_num_t kSCLPin = GPIO_NUM_47;
 constexpr uint32_t kI2CClockHz = 100000;
@@ -31,9 +47,9 @@ BMP280Sensor bmp280_sensor;
 bool BMP280Sensor::Init() {
     if (task_started_) return true;
 
-    BaseType_t result = xTaskCreate(Task, "BMP280", 4096, this, 4, nullptr);
+    BaseType_t result = xTaskCreate(Task, "Barometer", 4096, this, 4, nullptr);
     if (result != pdPASS) {
-        CONSOLE_ERROR("BMP280Sensor::Init", "Failed to create BMP280 task.");
+        CONSOLE_ERROR("BMP280Sensor::Init", "Failed to create barometer task.");
         return false;
     }
     task_started_ = true;
@@ -82,14 +98,17 @@ void BMP280Sensor::Task(void* context) {
                 if (!sensor->InitializeSensor()) {
                     if (!sensor->init_error_logged_) {
                         CONSOLE_WARNING("BMP280Sensor::Task",
-                                        "BMP280/BME280 at 0x76 did not initialize; retrying.");
+                                        "No supported BMP280, BME280, or BMP581 initialized; retrying.");
                         sensor->init_error_logged_ = true;
                     }
                     sensor->DeinitializeBus();
                 } else {
                     sensor->init_error_logged_ = false;
-                    CONSOLE_INFO("BMP280Sensor::Task",
-                                 "BMP280/BME280 initialized on GPIO 48/47 at I2C address 0x76.");
+                    const char* sensor_name = sensor->sensor_type_ == SensorType::kBmp581
+                                                  ? "BMP581"
+                                                  : sensor->sensor_type_ == SensorType::kBme280 ? "BME280" : "BMP280";
+                    CONSOLE_INFO("BMP280Sensor::Task", "%s initialized on GPIO 48/47 at I2C address 0x%02X.",
+                                 sensor_name, sensor->sensor_address_);
                 }
             }
             vTaskDelay(pdMS_TO_TICKS(kSampleIntervalMs));
@@ -111,7 +130,7 @@ void BMP280Sensor::Task(void* context) {
                 sensor->read_error_logged_ = false;
             }
         } else if (!sensor->read_error_logged_) {
-            CONSOLE_WARNING("BMP280Sensor::Task", "BMP280 sample read failed; waiting for the next sample.");
+            CONSOLE_WARNING("BMP280Sensor::Task", "Barometer sample read failed; waiting for the next sample.");
             sensor->read_error_logged_ = true;
         }
         vTaskDelay(pdMS_TO_TICKS(kSampleIntervalMs));
@@ -140,10 +159,27 @@ bool BMP280Sensor::InitializeSensor() {
     bus_initialized_ = true;
 
     uint8_t chip_id = 0;
-    if (!ReadRegister(0xD0, &chip_id, 1) || (chip_id != kBMP280ID && chip_id != kBME280ID) ||
-        !WriteRegister(0xE0, 0xB6)) {
-        return false;
+    if (ReadRegisterAt(kBMP280Address, 0xD0, &chip_id, 1) && (chip_id == kBMP280ID || chip_id == kBME280ID)) {
+        sensor_type_ = chip_id == kBME280ID ? SensorType::kBme280 : SensorType::kBmp280;
+        sensor_address_ = kBMP280Address;
+        return InitializeBmp280();
     }
+
+    const uint8_t bmp581_addresses[] = {kBMP581AddressPrimary, kBMP581AddressSecondary};
+    for (uint8_t address : bmp581_addresses) {
+        if (ReadRegisterAt(address, kBMP581ChipIdRegister, &chip_id, 1) &&
+            (chip_id == kBMP581ID || chip_id == kBMP581SecondaryID)) {
+            sensor_type_ = SensorType::kBmp581;
+            sensor_address_ = address;
+            return InitializeBmp581();
+        }
+    }
+
+    return false;
+}
+
+bool BMP280Sensor::InitializeBmp280() {
+    if (!WriteRegister(0xE0, 0xB6)) return false;
     vTaskDelay(pdMS_TO_TICKS(10));
 
     uint8_t calibration_data[24] = {};
@@ -166,6 +202,19 @@ bool BMP280Sensor::InitializeSensor() {
 }
 
 bool BMP280Sensor::ReadSample(float& pressure_hpa, float& temperature_deg_c) {
+    switch (sensor_type_) {
+        case SensorType::kBmp280:
+        case SensorType::kBme280:
+            return ReadBmp280Sample(pressure_hpa, temperature_deg_c);
+        case SensorType::kBmp581:
+            return ReadBmp581Sample(pressure_hpa, temperature_deg_c);
+        case SensorType::kUnknown:
+        default:
+            return false;
+    }
+}
+
+bool BMP280Sensor::ReadBmp280Sample(float& pressure_hpa, float& temperature_deg_c) {
     uint8_t sample[6] = {};
     if (!ReadRegister(0xF7, sample, sizeof(sample))) return false;
     const int32_t adc_pressure = (static_cast<int32_t>(sample[0]) << 12) |
@@ -204,13 +253,61 @@ bool BMP280Sensor::ReadSample(float& pressure_hpa, float& temperature_deg_c) {
            temperature_deg_c >= -40.0f && temperature_deg_c <= 85.0f;
 }
 
+bool BMP280Sensor::InitializeBmp581() {
+    uint8_t status = 0;
+    bool nvm_ready = false;
+    for (uint32_t elapsed_ms = 0; elapsed_ms < kBMP581NvmReadyTimeoutMs; ++elapsed_ms) {
+        if (!ReadRegister(kBMP581StatusRegister, &status, 1)) return false;
+        if ((status & kBMP581NvmReadyMask) != 0) {
+            nvm_ready = (status & kBMP581NvmErrorMask) == 0;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    if (!nvm_ready) return false;
+
+    uint8_t odr_config = 0;
+    if (!ReadRegister(kBMP581OdrConfigRegister, &odr_config, 1)) return false;
+    odr_config = static_cast<uint8_t>((odr_config & 0x7C) | kBMP581DeepStandbyDisable);
+    if (!WriteRegister(kBMP581OdrConfigRegister, odr_config)) return false;
+    vTaskDelay(pdMS_TO_TICKS(3));
+
+    uint8_t osr_config = 0;
+    if (!ReadRegister(kBMP581OsrConfigRegister, &osr_config, 1)) return false;
+    osr_config = static_cast<uint8_t>((osr_config & 0x80) | kBMP581PressureAndTempOsr);
+    if (!WriteRegister(kBMP581OsrConfigRegister, osr_config)) return false;
+
+    if (!ReadRegister(kBMP581OdrConfigRegister, &odr_config, 1)) return false;
+    odr_config = static_cast<uint8_t>((odr_config & 0x83) | (kBMP581Odr2Hz << 2));
+    if (!WriteRegister(kBMP581OdrConfigRegister, odr_config)) return false;
+    odr_config = static_cast<uint8_t>((odr_config & 0xFC) | kBMP581PowerModeNormal);
+    if (!WriteRegister(kBMP581OdrConfigRegister, odr_config)) return false;
+
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return true;
+}
+
+bool BMP280Sensor::ReadBmp581Sample(float& pressure_hpa, float& temperature_deg_c) {
+    uint8_t sample[6] = {};
+    if (!ReadRegister(0x1D, sample, sizeof(sample))) return false;
+    return BMP581::DecodeSample(sample, pressure_hpa, temperature_deg_c);
+}
+
 bool BMP280Sensor::ReadRegister(uint8_t reg, uint8_t* data, size_t len) {
-    return i2c_master_write_read_device(kI2CPort, kBMP280Address, &reg, 1, data, len, pdMS_TO_TICKS(100)) == ESP_OK;
+    return ReadRegisterAt(sensor_address_, reg, data, len);
 }
 
 bool BMP280Sensor::WriteRegister(uint8_t reg, uint8_t value) {
+    return WriteRegisterAt(sensor_address_, reg, value);
+}
+
+bool BMP280Sensor::ReadRegisterAt(uint8_t address, uint8_t reg, uint8_t* data, size_t len) {
+    return i2c_master_write_read_device(kI2CPort, address, &reg, 1, data, len, pdMS_TO_TICKS(100)) == ESP_OK;
+}
+
+bool BMP280Sensor::WriteRegisterAt(uint8_t address, uint8_t reg, uint8_t value) {
     const uint8_t data[] = {reg, value};
-    return i2c_master_write_to_device(kI2CPort, kBMP280Address, data, sizeof(data), pdMS_TO_TICKS(100)) == ESP_OK;
+    return i2c_master_write_to_device(kI2CPort, address, data, sizeof(data), pdMS_TO_TICKS(100)) == ESP_OK;
 }
 
 void BMP280Sensor::DeinitializeBus() {
@@ -220,6 +317,8 @@ void BMP280Sensor::DeinitializeBus() {
         CONSOLE_ERROR("BMP280Sensor::DeinitializeBus", "I2C driver removal failed: %s.", esp_err_to_name(result));
     }
     bus_initialized_ = false;
+    sensor_type_ = SensorType::kUnknown;
+    sensor_address_ = 0;
 }
 
 void BMP280Sensor::ClearReadout() {

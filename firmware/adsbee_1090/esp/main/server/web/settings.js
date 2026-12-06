@@ -1336,7 +1336,8 @@ const SETTINGS_SCHEMA_1090 = [
     },
     {
         cmd: 'BAROMETER', label: 'Baro sensor', group: 'Barometer',
-        help: 'Optional BMP280 or BME280 pressure and temperature sensor on GPIO 48 (SDA) and GPIO 47 (SCL), address 0x76. '
+        help: 'Optional BMP280/BME280 (0x76) or BMP581 (0x46/0x47) pressure and temperature sensor on GPIO 48 (SDA) '
+            + 'and GPIO 47 (SCL). '
             + 'Enabling it reserves those pins and prevents W5500 Ethernet from starting; changing the enable state '
             + 'reboots the ESP32 when Ethernet is configured.',
         query: { expect: /^BAROMETER=/ },

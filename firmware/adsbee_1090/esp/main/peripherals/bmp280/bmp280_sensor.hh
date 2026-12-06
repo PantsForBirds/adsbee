@@ -23,6 +23,8 @@ class BMP280Sensor {
     Readout GetReadout() const;
 
    private:
+    enum class SensorType : uint8_t { kUnknown, kBmp280, kBme280, kBmp581 };
+
     struct Calibration {
         uint16_t t1 = 0;
         int16_t t2 = 0;
@@ -40,13 +42,21 @@ class BMP280Sensor {
 
     static void Task(void* context);
     bool InitializeSensor();
+    bool InitializeBmp280();
+    bool InitializeBmp581();
     bool ReadSample(float& pressure_hpa, float& temperature_deg_c);
+    bool ReadBmp280Sample(float& pressure_hpa, float& temperature_deg_c);
+    bool ReadBmp581Sample(float& pressure_hpa, float& temperature_deg_c);
+    bool ReadRegisterAt(uint8_t address, uint8_t reg, uint8_t* data, size_t len);
+    bool WriteRegisterAt(uint8_t address, uint8_t reg, uint8_t value);
     bool ReadRegister(uint8_t reg, uint8_t* data, size_t len);
     bool WriteRegister(uint8_t reg, uint8_t value);
     void DeinitializeBus();
     void ClearReadout();
 
     Calibration calibration_;
+    SensorType sensor_type_ = SensorType::kUnknown;
+    uint8_t sensor_address_ = 0;
     bool task_started_ = false;
     bool bus_initialized_ = false;
     bool init_error_logged_ = false;

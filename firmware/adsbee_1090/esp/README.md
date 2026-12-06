@@ -61,12 +61,16 @@ The ESP32 firmware in `combined.uf2` runs on both modules used on ADSBee 1090 ha
   internal RAM only.
 * `sdkconfig.debug` layers on top (coredump partition at 0x3C0000).
 
-## Optional BMP280 barometer
+## Optional barometer sensors
 
-The ESP32-S3 can use a 3.3 V BMP280 or BME280 with SDA on GPIO 48 (IOB), SCL on GPIO 47 (IOC), CSB tied high, and SDO
-tied low (I2C address `0x76`). Pressure and temperature are used; humidity is not. Enable the sensor with
-`AT+BAROMETER=1,1013.25`; the second value is the pressure-altitude reference in hPa (800-1100, default 1013.25).
-The web Settings tab has the same controls and shows live pressure, temperature, and pressure altitude.
+The ESP32-S3 supports these 3.3 V sensors on GPIO 48 (IOB, SDA) and GPIO 47 (IOC, SCL):
+
+- BMP280 or BME280: CSB high, SDO low, I2C address `0x76`.
+- BMP581: CSB high, SDO low for `0x46`, or SDO high for `0x47`.
+
+Pressure and temperature are used; BME280 humidity is not. Enable the sensor with `AT+BAROMETER=1,1013.25`; the
+second value is the pressure-altitude reference in hPa (800-1100, default 1013.25). The web Settings tab has the same
+controls and shows live pressure, temperature, and pressure altitude.
 
 The barometer and W5500 Ethernet share GPIO 47/48. Ethernet is skipped while the barometer is enabled. Changing the
 sensor enable state reboots the ESP32 if Ethernet is configured, so the pins are released before either peripheral
