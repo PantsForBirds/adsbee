@@ -576,7 +576,7 @@
   <a href="#feed-receiver-id" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Receiver ID
+        Receiver ID and UUID
       
     </span>
   </a>
@@ -1374,7 +1374,7 @@
   <a href="#feed-receiver-id" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Receiver ID
+        Receiver ID and UUID
       
     </span>
   </a>
@@ -1662,13 +1662,15 @@
 <li>The ADSBee refuses a feed when the active feeds would need more ESP32 RAM than it has for them. The bar next to the feed count in the web interface shows how much is in use.</li>
 <li>Check that your values were set correctly with <code>AT+FEED?</code>. You should see a sparkline graph below the terminal indicating a non-zero number of packets per second being forwarded to your feed (assuming your ADSBee is receiving packets).</li>
 </ol>
-<h3 id="feed-receiver-id">Receiver ID<a class="headerlink" href="#feed-receiver-id" title="Permanent link">&para;</a></h3>
-<p>Each feed sends a receiver ID: 16 hex digits, by default this device's own (<code>bee0…</code>). Aggregators use it to tell receivers apart; whereplane.xyz and readsb show it as a UUID (<code>bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx</code>). Feed 0's ID also names the MQTT topics.</p>
+<h3 id="feed-receiver-id">Receiver ID and UUID<a class="headerlink" href="#feed-receiver-id" title="Permanent link">&para;</a></h3>
+<p>Each feed sends a UUID. Aggregators use it to tell receivers apart; whereplane.xyz and readsb show it. Its first 16 hex digits are the receiver ID, which readsb also shows; feed 0's names the MQTT topics.</p>
 <ul>
-<li>Web interface: the ID shows on each feed card and in the feed editor, with copy buttons for both forms, edit, and ↺ to go back to the default.</li>
-<li><code>AT+FEED_RECEIVER_ID?</code> prints each feed's ID and the device default.</li>
-<li><code>AT+FEED_RECEIVER_ID=&lt;feed_index&gt;,&lt;16 hex digits&gt;</code> sets one, e.g. to keep an ID an aggregator already knows after replacing a unit. <code>AT+FEED_RECEIVER_ID=&lt;feed_index&gt;,DEFAULT</code> restores the default. Save with <code>AT+SETTINGS=SAVE</code>.</li>
-<li>A settings dump (<code>AT+SETTINGS?DUMP</code>) leaves IDs out, so a restored dump keeps the target unit's own.</li>
+<li>Default: this device's receiver ID (<code>bee0xxxxxxxxxxxx</code>) twice, <code>bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx</code>, also after <code>AT+SETTINGS=RESET</code>.</li>
+<li><code>NEW</code> / ↻: a random UUID v7 (e.g. <code>019ae11a-2b3c-7d4e-9f1a-001122334455</code>); aggregators then see a new receiver.</li>
+<li>Web interface: the UUID shows on each feed card and in the feed editor, with copy, edit, ↻ (<code>NEW</code>) and ↺ (<code>DEFAULT</code>).</li>
+<li><code>AT+FEED_RECEIVER_ID?</code> prints each feed's UUID and the default.</li>
+<li><code>AT+FEED_RECEIVER_ID=&lt;feed_index&gt;,&lt;UUID|receiver ID|NEW|DEFAULT&gt;</code> sets one, e.g. to keep a UUID an aggregator already knows after replacing a unit; a receiver ID (16 hex digits) is sent twice as the UUID. Save with <code>AT+SETTINGS=SAVE</code>.</li>
+<li>A settings dump (<code>AT+SETTINGS?DUMP</code>) leaves UUIDs out, so a restored dump keeps the target unit's own.</li>
 </ul>
 <h3 id="mqtt-feeds">MQTT feeds<a class="headerlink" href="#mqtt-feeds" title="Permanent link">&para;</a></h3>
 <p>MQTT feeds publish to one broker, such as Mosquitto for Home Assistant or Node-RED, over a single connection.</p>
@@ -1677,7 +1679,7 @@
 <li>Add a feed with the <code>MQTT</code> transport, e.g. <code>AT+FEED=4,,,1,AIRCRAFT_JSON,MQTT</code>. MQTT feeds ignore the URI and port.</li>
 <li>Save with <code>AT+SETTINGS=SAVE</code>.</li>
 </ol>
-<p>Topics, with <code>&lt;topic_prefix&gt;</code> defaulting to <code>adsbee</code> and <code>&lt;receiver_id&gt;</code> shown by <code>AT+FEED?</code>:</p>
+<p>Topics, with <code>&lt;topic_prefix&gt;</code> defaulting to <code>adsbee</code> and <code>&lt;receiver_id&gt;</code> feed 0's receiver ID: the first 16 hex digits of its UUID (<code>AT+FEED?0</code>) without dashes:</p>
 <ul>
 <li><code>&lt;topic_prefix&gt;/&lt;receiver_id&gt;/&lt;protocol&gt;</code>: the feed's data in lower case protocol name, e.g. <code>aircraft_json</code> (one JSON object per aircraft per message) or <code>beast</code> (binary frames).</li>
 <li><code>&lt;topic_prefix&gt;/&lt;receiver_id&gt;/status</code>: <code>online</code> or <code>offline</code>, retained.</li>

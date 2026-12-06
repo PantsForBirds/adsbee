@@ -1108,7 +1108,7 @@
 <h2 id="what-the-settings-hashes-leave-out">What the settings hashes leave out<a class="headerlink" href="#what-the-settings-hashes-leave-out" title="Permanent link">&para;</a></h2>
 <p><code>SETTINGS_FLEET</code> leaves out the settings that normally differ between units:</p>
 <ul>
-<li>ADSBee 1090: hostname, WiFi access point SSID and channel, feed receiver IDs, Remote ID UAS ID, and the receiver position values. The receiver position source (<code>AT+RX_POSITION</code>) still counts.</li>
+<li>ADSBee 1090: hostname, WiFi access point SSID and channel, feed UUIDs, Remote ID UAS ID, and the receiver position values. The receiver position source (<code>AT+RX_POSITION</code>) still counts.</li>
 <li>ADSBee m1421: the receiver position values.</li>
 </ul>
 <p><code>SETTINGS_FULL</code> covers those too. The receiver position values count only for a <code>FIXED</code> position, and the ICAO address only for the <code>ICAO</code> source, because the other sources update the position while the unit runs.</p>
