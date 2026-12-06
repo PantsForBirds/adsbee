@@ -22,9 +22,11 @@
 AircraftDictionary& aircraft_dictionary = adsbee_server.aircraft_dictionary;
 #else
 #include "adsbee.hh"  // For access to the aircraft dictionary.
-#ifndef ON_TI
+#ifdef ON_TI
+#include "gnss_receiver.hh"  // The m1421's GNSS receiver.
+#else
 #include "esp32.hh"           // For UTC from SNTP on the ESP32.
-#include "gnss_interface.hh"  // The GNSS receiver (none on the 1421).
+#include "gnss_interface.hh"  // The GNSS receiver.
 #endif
 AircraftDictionary& aircraft_dictionary = adsbee.aircraft_dictionary;
 #endif
@@ -37,7 +39,7 @@ static GNSSFix CurrentGNSSFix() {
 #if defined(ON_ESP32)
     return object_dictionary.composite_device_status.rp2040.gnss;
 #elif defined(ON_TI)
-    return GNSSFix();
+    return gnss_receiver.Snapshot(get_time_since_boot_ms());
 #else
     return gnss != nullptr ? gnss->Snapshot(get_time_since_boot_ms()) : GNSSFix();
 #endif

@@ -27,6 +27,7 @@
 #include "comms.hh"           // For debug prints.
 #include "hardware/sync.h"    // save_and_disable_interrupts().
 #include "cpu_utils.hh"
+#include "gnss/gnss_rx_position.hh"
 #include "gnss_interface.hh"  // For the gnss receiver instance.
 
 // Uncomment to measure the demodulation time in DemodulateCaptures() and print avg/max once per second.
@@ -392,20 +393,8 @@ void ADSBee::UpdateRxPosition() {
             }
             break;
         case SettingsManager::RxPosition::PositionSource::kPositionSourceGNSS:
-            // Use the position reported by the GNSS receiver, if it has a valid, fresh fix.
-            if (gnss->HasValidFix()) {
-                const NMEAParser::GNSSFix& gnss_fix = gnss->fix();
-                rx_position.latitude_awb = gnss_fix.latitude_awb;
-                rx_position.longitude_awb = gnss_fix.longitude_awb;
-                rx_position.gnss_altitude_ft = gnss_fix.altitude_ft;
-                rx_position.heading_deg = gnss_fix.heading_deg;
-                rx_position.speed_kts = gnss_fix.speed_kts;
-                rx_position_available = true;
-            } else {
-                // No valid GNSS fix (incl. module absent / comms not working): mark unavailable,
-                // mirroring the kPositionSourceLowestAircraft "no valid position" branch.
-                rx_position_available = false;
-            }
+            // Unavailable without a fresh fix (incl. module absent / comms not working).
+            rx_position_available = RxPositionFromGNSSFix(gnss->Snapshot(get_time_since_boot_ms()), rx_position);
             break;
         case SettingsManager::RxPosition::PositionSource::kPositionSourceFixed:
             // Fixed position is always available.

@@ -16,6 +16,7 @@ extern "C" {
 #include "bsp.hh"
 #include "comms.hh"
 #include "cycle_counter.hh"
+#include "gnss_receiver.hh"
 #include "hal.hh"  // For get_time_since_boot_us.
 #include "led.hh"
 #include "object_dictionary.hh"
@@ -49,6 +50,7 @@ LEDs leds = LEDs({
 ADSBee adsbee = ADSBee({});
 PacketDecoder packet_decoder;
 SubGHzRadio subg_radio({});
+GNSSReceiver gnss_receiver;
 SubGHzPacketDecoder sub_ghz_packet_decoder;
 
 /**
@@ -105,6 +107,7 @@ int main(void) {
 
     /* Call driver init functions */
     Board_init();
+    gnss_receiver.Stop();  // Pads 12-14 stay unpowered inputs until GNSS is enabled.
     leds.Init();
     comms_manager.Init();
 
@@ -159,6 +162,7 @@ int main(void) {
         // and puts the MCU into STANDBY (SRAM retained) until SYNC drops, re-initializing the LR2021 on
         // wake. Resume() restarts UAT reception. Restart the loop cleanly afterward.
         if (adsbee.SyncSleepRequested()) {
+            if (!gnss_receiver.Stop()) continue;  // Let a UBX frame finish; the GNSS module stays powered.
             leds.Suspend();           // stop the periodic LED clock, which would otherwise block STANDBY
             subg_radio.Suspend();     // release the RF core's STANDBY power constraint
             comms_manager.Suspend();  // release the UART RX STANDBY power constraint
@@ -167,6 +171,7 @@ int main(void) {
             subg_radio.Resume();      // restart UAT reception
             CycleCounter::Enable();   // SysTick doesn't keep its state through STANDBY.
             leds.Resume();
+            gnss_receiver.ApplySettings();
             continue;
         }
 
@@ -182,6 +187,7 @@ int main(void) {
         adsbee.rx1090_total_cycles += CycleCounter::Since(rx1090_start_cycles);
         subg_radio.Update();
         sub_ghz_packet_decoder.Update();
+        gnss_receiver.Update();
         comms_manager.Update();
         // Track the longest loop iteration (AT+RX_STATS max_loop_us) as the receiver's stall gauge.
         uint32_t loop_us = static_cast<uint32_t>(get_time_since_boot_us() - loop_start_us);

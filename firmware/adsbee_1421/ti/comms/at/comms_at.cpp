@@ -8,6 +8,8 @@
 #include "ccfg_bootloader_flash.hh"
 #include "comms.hh"
 #include "geo_utils.hh"
+#include "gnss/gnss_at.hh"
+#include "gnss_receiver.hh"
 #include "mlat/mlat_clear_dma.hh"
 #include "object_dictionary.hh"
 #include "packet_decoder.hh"
@@ -59,19 +61,35 @@ int CppAT::cpp_at_printf(const char* format, ...) {
 CPP_AT_CALLBACK(CommsManager::ATBaudRateCallback) {
     switch (op) {
         case '?':
-            // Prints "BAUD_RATE=CONSOLE,<baud>".
+            // Prints "BAUD_RATE=CONSOLE,<baud>" and "BAUD_RATE=GNSS_UART,<baud>".
             CPP_AT_CMD_PRINTF("=%s,%lu",
                               SettingsManager::kSerialInterfaceStrs[SettingsManager::SerialInterface::kConsole],
                               (unsigned long)GetBaudRate());
+            CPP_AT_CMD_PRINTF("=GNSS_UART,%lu", (unsigned long)settings_manager.settings.gnss_uart_baud_rate);
             CPP_AT_SILENT_SUCCESS();
             break;
         case '=': {
             if (!(CPP_AT_HAS_ARG(0) && CPP_AT_HAS_ARG(1))) {
-                CPP_AT_ERROR("Requires two arguments: AT+BAUD_RATE=CONSOLE,<baud>.");
+                CPP_AT_ERROR("Requires two arguments: AT+BAUD_RATE=<CONSOLE|GNSS_UART>,<baud>.");
+            }
+            if (args[0].compare("GNSS_UART") == 0) {
+                uint32_t gnss_baud;
+                CPP_AT_TRY_ARG2NUM(1, gnss_baud);
+                if (gnss_baud < SettingsManager::Settings::kMinGNSSUARTBaudrate ||
+                    gnss_baud > SettingsManager::Settings::kMaxGNSSUARTBaudrate) {
+                    CPP_AT_ERROR("GNSS_UART baud rate must be %lu-%lu.",
+                                 (unsigned long)SettingsManager::Settings::kMinGNSSUARTBaudrate,
+                                 (unsigned long)SettingsManager::Settings::kMaxGNSSUARTBaudrate);
+                }
+                settings_manager.settings.gnss_uart_baud_rate = gnss_baud;
+                if (!gnss_receiver.ApplySettings()) {
+                    CPP_AT_ERROR("Unable to set baud rate %lu on GNSS_UART.", (unsigned long)gnss_baud);
+                }
+                CPP_AT_SUCCESS();
             }
             if (args[0].compare(
                     SettingsManager::kSerialInterfaceStrs[SettingsManager::SerialInterface::kConsole]) != 0) {
-                CPP_AT_ERROR("Invalid interface %s; only CONSOLE is supported.", args[0].data());
+                CPP_AT_ERROR("Invalid interface %s; must be CONSOLE or GNSS_UART.", args[0].data());
             }
             uint32_t baud;
             CPP_AT_TRY_ARG2NUM(1, baud);
@@ -92,6 +110,45 @@ CPP_AT_CALLBACK(CommsManager::ATBaudRateCallback) {
         }
     }
     CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
+CPP_AT_CALLBACK(CommsManager::ATGNSSCallback) {
+    auto& settings = settings_manager.settings;
+    switch (op) {
+        case '?':
+            CPP_AT_CMD_PRINTF("=%d,%s,%d", settings.gnss_enabled,
+                              SettingsManager::GNSSReceiverTypeToStr(settings.gnss_receiver_type), settings.gnss_notify);
+            CPP_AT_SILENT_SUCCESS();
+            break;
+        case '=': {
+            bool enabled, notify;
+            SettingsManager::GNSSReceiverType type;
+            if (const char* error =
+                    ParseATGNSSArgs(args, num_args, settings.gnss_receiver_type, enabled, type, notify)) {
+                CPP_AT_ERROR("%s", error);
+            }
+            const bool ok = gnss_receiver.Configure(enabled, type, settings.gnss_uart_baud_rate);
+            settings.gnss_enabled = enabled && type != SettingsManager::kGNSSReceiverNone;
+            settings.gnss_receiver_type = type;
+            settings.gnss_notify = notify;
+            if (!ok) CPP_AT_ERROR("GNSS receiver did not initialize successfully.");
+            CPP_AT_SUCCESS();
+            break;
+        }
+    }
+    CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
+CPP_AT_CALLBACK(CommsManager::ATGNSSFixCallback) {
+    if (op != '?') {
+        CPP_AT_ERROR("Only AT+GNSS_FIX? is supported.");
+    }
+    char fields[kGNSSFixFieldsMaxLen];
+    FormatGNSSFixFields(fields, sizeof(fields), gnss_receiver.HasValidFix(), gnss_receiver.fix(),
+                        gnss_receiver.pps_count());
+    // The last four fields are the 1090's GNSS time on the MLAT counter: no PPS fit on the m1421 yet.
+    CPP_AT_CMD_PRINTF("=%s,0,0.000,0,0", fields);
+    CPP_AT_SILENT_SUCCESS();
 }
 
 CPP_AT_CALLBACK(CommsManager::ATDeviceInfoCallback) {
@@ -1536,12 +1593,15 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "BAUD_RATE",
      .min_args = 0,
      .max_args = 2,
-     .help_string = "AT+BAUD_RATE=CONSOLE,<baud [9600-3000000]>\r\n\tChange the console baud rate (within 2%, "
+     .help_string = "AT+BAUD_RATE=GNSS_UART,<baud [4800-115200]>\r\n\tSet the GNSS UART baud rate, default 115200. A "
+                    "u-blox MAX-M10 is switched to it; set a GENERIC module's own rate (most power up at 9600). "
+                    "Persists after AT+SETTINGS=SAVE.\r\n\t"
+                    "AT+BAUD_RATE=CONSOLE,<baud [9600-3000000]>\r\n\tChange the console baud rate (within 2%, "
                     "e.g. 57600, 115200). Prints OK at the old rate, then switches and sends \"UU\". Through the "
                     "ADSBee 1421 Programmer, keep the port open and wait for OK before the next command. Persists only "
                     "after AT+SETTINGS=SAVE. Boot default is 1000000; AT+SETTINGS=RESET restores it. A break on the "
                     "console RX line gets \"UU\" at the current rate.\r\n\t"
-                    "AT+BAUD_RATE?\r\n\tQuery the current console baud rate.",
+                    "AT+BAUD_RATE?\r\n\tQuery the current console and GNSS UART baud rates.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATBaudRateCallback, comms_manager)},
     {.command = "BOOTLOADER_PIN",
      .min_args = 0,
@@ -1594,6 +1654,26 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "no receiver position, see AT+RX_POSITION) are always kept. Default: 0,100.0 (off).\r\n\t"
                     "AT+FILTER_DISTANCE_NM?\r\n\tQuery whether the filter is enabled and its distance.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATFilterDistanceNMCallback, comms_manager)},
+    {.command = "GNSS",
+     .min_args = 0,
+     .max_args = 3,
+     .help_string = "AT+GNSS=enable: <0|1>[, type: <NONE|GENERIC|UBX_MIA>[,notify: <0|1>]]\r\n\tEnable or disable the "
+                    "GNSS receiver on pads 12 (TX), 13 (RX) and 14 (PPS), optionally select the GNSS type, and enable "
+                    "GNSS_FIX log messages for when the GNSS fix becomes valid or invalid. Notify defaults to off. "
+                    "Notifications are INFO-level log messages: they only appear on the console with AT+LOG_LEVEL=INFO. "
+                    "Poll AT+GNSS_FIX? to read the fix programmatically. Type is optional, when not present the last "
+                    "configured type is reused, default is NONE; GNSS cannot be enabled while the saved type is NONE. "
+                    "Persists after AT+SETTINGS=SAVE.\r\n\tAT+GNSS?\r\n\tQuery the GNSS system state, type, and "
+                    "notification setting",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGNSSCallback, comms_manager)},
+    {.command = "GNSS_FIX",
+     .min_args = 0,
+     .max_args = 0,
+     .help_string = "AT+GNSS_FIX?\r\n\tReturn fix validity, latitude and longitude in degrees, altitude in feet, "
+                    "heading in degrees true, groundspeed in knots, active satellites, UTC time, PPS count "
+                    "since the last GNSS enable or disable operation, then four fields of GNSS time on the MLAT counter "
+                    "as on the ADSBee 1090 (always 0,0.000,0,0 on the m1421).",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGNSSFixCallback, comms_manager)},
     {.command = "LED_BLINK",
      .min_args = 2,
      .max_args = 4,

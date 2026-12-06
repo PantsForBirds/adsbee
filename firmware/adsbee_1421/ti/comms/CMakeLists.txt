@@ -1,6 +1,10 @@
 target_sources(${PROJECT_NAME} PRIVATE
     "comms.cpp"
+    "gnss_receiver.cpp"
     "at/comms_at.cpp"
+    ${ADSBEE_COMMON_DIR}/gnss/m10_receiver.cc
+    ${ADSBEE_COMMON_DIR}/gnss/nmea_parser.cc
+    ${ADSBEE_COMMON_DIR}/gnss/ubx.cc
     ${ADSBEE_COMMON_DIR}/comms/comms_reporting.cpp
     ${ADSBEE_COMMON_DIR}/comms/asterix/asterix_utils.cpp
     ${ADSBEE_COMMON_DIR}/comms/beast/beast_utils.cpp

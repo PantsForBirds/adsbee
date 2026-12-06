@@ -6,6 +6,7 @@
 #include "comms.hh"             // For comms_manager (UART I/O + baud) and CONSOLE_* logging.
 #include "cpu_utils.hh"
 #include "geo_utils.hh"
+#include "gnss/gnss_at.hh"
 #include "hal.hh"               // For get_time_since_boot_ms().
 
 void GNSSReceiver::ClaimUart() {
@@ -226,17 +227,9 @@ bool GNSSReceiver::Update() {
     // silenced. Programmatic consumers should poll AT+GNSS_FIX? or read the "gnss" block of the ESP32 metrics JSON.
     if (settings_manager.settings.gnss_notify && notify_pending_ &&
         (!notify_has_emitted_ || now_ms - notify_last_timestamp_ms_ >= kFixNotifyMinIntervalMs)) {
-        const NMEAParser::GNSSFix& f = parser_.fix();
-        char utc_time[9] = "--:--:--";
-        if (f.utc_time_valid) {
-            snprintf(utc_time, sizeof(utc_time), "%02u:%02u:%02u", f.utc_hour, f.utc_minute, f.utc_second);
-        }
-        char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
-        FormatAWBDeg(lat_str, sizeof(lat_str), f.latitude_awb, 6);
-        FormatAWBDeg(lon_str, sizeof(lon_str), f.longitude_awb, 6);
-        CONSOLE_INFO("GNSSReceiver::Update", "GNSS_FIX=%d,%s,%s,%ld,%.1f,%ld,%u,%s,%lu", current_fix_valid, lat_str,
-                     lon_str, static_cast<long>(f.altitude_ft), f.heading_deg, static_cast<long>(f.speed_kts),
-                     static_cast<unsigned int>(f.num_satellites), utc_time, static_cast<unsigned long>(pps_count()));
+        char fields[kGNSSFixFieldsMaxLen];
+        FormatGNSSFixFields(fields, sizeof(fields), current_fix_valid, parser_.fix(), pps_count());
+        CONSOLE_INFO("GNSSReceiver::Update", "GNSS_FIX=%s", fields);
         notify_last_emitted_valid_ = current_fix_valid;
         notify_has_emitted_ = true;
         notify_pending_ = false;
