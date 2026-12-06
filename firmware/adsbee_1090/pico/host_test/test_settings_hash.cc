@@ -70,8 +70,8 @@ TEST(SettingsHash, SameSettingsSameHashWhateverThePadding) {
 TEST(SettingsHash, DefaultSettingsHashIsPinned) {
     // Host defaults (no device info, access point channel 1). Changes only with the Settings struct or its defaults.
     Settings settings;
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0xC08FFFCAu);
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xBA29784Eu);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0x1D8D26E7u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x21400E99u);
 }
 
 TEST(SettingsHash, FixedPositionHashIsPinned) {
@@ -80,7 +80,7 @@ TEST(SettingsHash, FixedPositionHashIsPinned) {
     settings.rx_position.source = SettingsManager::RxPosition::kPositionSourceFixed;
     settings.rx_position.latitude_awb = 0x1A987654u;   // 37.4 deg.
     settings.rx_position.longitude_awb = 0xA92C5F93u;  // -122.1 deg.
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xA1EB7652u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x5F928A9Du);
 }
 
 TEST(SettingsHash, StoredCRCDoesNotCount) {
@@ -176,6 +176,8 @@ TEST(SettingsHash, EverySharedSettingChangesBothHashes) {
     EXPECT_CHANGES_BOTH(s.ethernet_ipv6.is_static = true);
     EXPECT_CHANGES_BOTH(s.wifi_sta_ipv6.is_static = true);
     EXPECT_CHANGES_BOTH(s.ble_output_mode = SettingsManager::kBLEOutputGDL90);
+    EXPECT_CHANGES_BOTH(s.bmp280_enabled = true);
+    EXPECT_CHANGES_BOTH(s.pressure_reference_hpa = 1000.0f);
 }
 
 TEST(SettingsHash, FeedSlotsAreNotInterchangeable) {

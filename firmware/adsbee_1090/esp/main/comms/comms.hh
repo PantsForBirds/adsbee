@@ -144,6 +144,8 @@ class CommsManager {
      */
     bool EthernetDeInit();
 
+    inline bool EthernetIsInitialized() const { return ethernet_was_initialized_; }
+
     /**
      * Handle Ethernet hardware level events.
      */
@@ -261,6 +263,7 @@ class CommsManager {
 
     // Ethernet public variables.
     bool ethernet_enabled = false;
+    bool ethernet_blocked_by_bmp280_ = false;
     char ethernet_ip[SettingsManager::Settings::kIPAddrStrLen + 1] = {
         0};  // IP address of the ESP32 Ethernet interface.
     char ethernet_netmask[SettingsManager::Settings::kIPAddrStrLen + 1] = {

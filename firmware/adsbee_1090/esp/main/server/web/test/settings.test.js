@@ -44,7 +44,7 @@ const { SettingsEngine, SETTINGS_SCHEMA_1090, parseIPv6 } = require('../settings
 
 // The AT+SETTINGS?JSON line from an ADSBee 1090 running 0.9.1-rc9, plus ETHERNET_IP and WIFI_STA_IP (0.9.1-rc12):
 // IPv4 mode and five addresses, then IPv6 mode, addr/prefix and three addresses; and BLE_OUTPUT (0.10.0-rc2).
-const DUMP = 'SETTINGS={"ASTERIX_SAC_SIC":[0,0],"AUTO_UPDATE":[0],"BAUD_RATE":[115207,9600],"BIAS_TEE_ENABLE":[0,0],"BLE_OUTPUT":["OFF","OFF"],"ETHERNET":[1],"ETHERNET_IP":["STATIC","192.168.1.50","255.255.255.0","192.168.1.1","1.1.1.1","",' +
+const DUMP = 'SETTINGS={"ASTERIX_SAC_SIC":[0,0],"AUTO_UPDATE":[0],"BAUD_RATE":[115207,9600],"BAROMETER":[0,1013.25],"BIAS_TEE_ENABLE":[0,0],"BLE_OUTPUT":["OFF","OFF"],"ETHERNET":[1],"ETHERNET_IP":["STATIC","192.168.1.50","255.255.255.0","192.168.1.1","1.1.1.1","",' +
     '"STATIC","2001:db8:1::50/64","fe80::1","2001:4860:4860::8888",""],"ESP32_ENABLE":[1],' +
     '"FEED_ENABLE":[1],"FILTER_ALTITUDE_FT":["OFF",0,10000],"FILTER_DISTANCE_NM":[0,100.0],"SWARM":[0,"https://adsbee.aero",""],"GNSS":[0,"NONE",0],"HOSTNAME":["test-bee"],"IP_MODE":["DUAL"],"LED_ENABLE":[1],"LOG_LEVEL":["WARNINGS"],' +
     '"MAVLINK_ID":[1,156],"NTP_SERVER":["pool.ntp.org"],"PROTOCOL_OUT":["NONE","NONE","NONE"],"REMOTE_ID":[0,7,"0x00"],' +
@@ -89,6 +89,7 @@ test('every GUI setting is in the dump and loads from one command', async () => 
         if (cmd === 'AT+SETTINGS?JSON') return [DUMP];
         throw new Error(`unexpected ${cmd}`);
     });
+
     const engine = makeEngine(t);
     await engine.refresh();
     assert.deepStrictEqual(t.sent, ['AT+SETTINGS?JSON']);
@@ -111,6 +112,18 @@ test('every GUI setting is in the dump and loads from one command', async () => 
     assert.strictEqual(input('TL_OFFSET', 'dbm').textContent, '-104 dBm');
     assert.strictEqual(input('RX_ENABLE', 'subg').checked, true);
     assert.strictEqual(engine.dirtyEntries().length, 0);
+});
+
+test('BMP280/BME280 settings are grouped with a live readout and preserve empty fields', () => {
+    const entry = SETTINGS_SCHEMA_1090.find(e => e.cmd === 'BAROMETER');
+    assert.ok(entry);
+    assert.strictEqual(entry.label, 'Baro sensor');
+    assert.strictEqual(entry.group, 'Barometer');
+    assert.deepStrictEqual(entry.parse(['BAROMETER=1,1013.25']), {
+        enabled: true, reference_hpa: 1013.25, live: 'Waiting for live sensor data',
+    });
+    assert.deepStrictEqual(entry.build({ enabled: true, reference_hpa: 1013.25 }), ['AT+BAROMETER=1,1013.25']);
+    assert.deepStrictEqual(entry.fields.map(f => f.type), ['bool', 'float', 'display']);
 });
 
 test('a dump cut short is retried instead of falling back to per-setting queries', async () => {

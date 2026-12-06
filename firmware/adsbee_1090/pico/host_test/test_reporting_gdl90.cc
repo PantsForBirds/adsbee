@@ -436,6 +436,32 @@ TEST(GDL90Utils, OwnshipReportFromGNSS) {
     EXPECT_EQ(buf[31], 0x7E);
 }
 
+TEST(GDL90Utils, GNSSOwnshipUsesOnlyValidBarometricAltitude) {
+    SettingsManager::RxPosition rx_position;
+    rx_position.source = SettingsManager::RxPosition::kPositionSourceGNSS;
+    rx_position.latitude_awb = DegToAWB(37.5f);
+    rx_position.longitude_awb = DegToAWB(-122.0f);
+    rx_position.baro_altitude_ft = 9000;  // RP2040's tracked-aircraft value is not a barometer reading.
+
+    GDL90Reporter::GDL90TargetReportData data;
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipReportData(data, rx_position, true, 1250, true));
+    EXPECT_EQ(data.altitude_ft, 1250);
+
+    uint8_t buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    ASSERT_EQ(gdl90.WriteGDL90TargetReportMessage(buf, sizeof(buf), data, true), 32);
+    EXPECT_EQ(buf[12], 0x05);  // (1250 ft + 1000 ft) / 25 ft = 0x05A.
+    EXPECT_EQ(buf[13] & 0xF0, 0xA0);
+
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipReportData(data, rx_position, true, 1250, false));
+    EXPECT_EQ(data.altitude_ft, INT32_MIN);
+    ASSERT_EQ(gdl90.WriteGDL90TargetReportMessage(buf, sizeof(buf), data, true), 32);
+    EXPECT_EQ(buf[12], 0xFF);
+    EXPECT_EQ(buf[13] & 0xF0, 0xF0);
+
+    EXPECT_TRUE(GDL90Reporter::BuildOwnshipReportData(data, rx_position, true));
+    EXPECT_EQ(data.altitude_ft, INT32_MIN);
+}
+
 TEST(GDL90Utils, OwnshipReportFromTrackedAircraft) {
     SettingsManager::RxPosition rx_position;
     rx_position.source = SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO;
@@ -448,7 +474,7 @@ TEST(GDL90Utils, OwnshipReportFromTrackedAircraft) {
     rx_position.icao_address = 0xABCDEF;
 
     GDL90Reporter::GDL90TargetReportData data;
-    ASSERT_TRUE(GDL90Reporter::BuildOwnshipReportData(data, rx_position, /*rx_position_available=*/true));
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipReportData(data, rx_position, /*rx_position_available=*/true, 7000, true));
     EXPECT_EQ(data.participant_address, 0xABCDEFu);  // Bootstrapping off a real aircraft: carry its ICAO.
     EXPECT_EQ(data.altitude_ft, 3000);              // Aircraft supplies a pressure altitude.
     EXPECT_EQ(data.misc_indicators, 0b0001);        // On the ground (5 kt), true track angle.

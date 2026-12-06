@@ -248,7 +248,8 @@ bool GDL90Reporter::IsValidOwnshipSource(SettingsManager::RxPosition::PositionSo
 
 bool GDL90Reporter::BuildOwnshipReportData(GDL90TargetReportData& data,
                                            const SettingsManager::RxPosition& rx_position,
-                                           bool rx_position_available) {
+                                           bool rx_position_available, int32_t baro_altitude_ft,
+                                           bool baro_altitude_valid) {
     data = {};
     memcpy(data.callsign, "ADSBEE  ", sizeof(data.callsign) - 1);
     data.address_type = GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
@@ -261,9 +262,9 @@ bool GDL90Reporter::BuildOwnshipReportData(GDL90TargetReportData& data,
     bool from_tracked_aircraft = rx_position.source == SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO;
     data.latitude_awb = rx_position.latitude_awb;
     data.longitude_awb = rx_position.longitude_awb;
-    // The ownship report altitude is pressure altitude. A GNSS fix carries no baro data, so report it invalid
-    // (INT32_MIN encodes as 0xFFF) rather than substituting geometric altitude or a stale value.
-    data.altitude_ft = from_tracked_aircraft ? rx_position.baro_altitude_ft : INT32_MIN;
+    // A GNSS ownship can use only a fresh barometer sample; never substitute GNSS geometric altitude.
+    data.altitude_ft = from_tracked_aircraft ? rx_position.baro_altitude_ft
+                                             : (baro_altitude_valid ? baro_altitude_ft : INT32_MIN);
     data.speed_kts = rx_position.speed_kts;
     data.direction_deg = rx_position.heading_deg;
     // Only carry a real ICAO address when bootstrapping off a tracked aircraft; a GNSS ownship is self-assigned.

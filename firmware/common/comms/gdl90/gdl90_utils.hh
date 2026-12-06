@@ -214,7 +214,8 @@ class GDL90Reporter {
      * flag), false otherwise.
      */
     static bool BuildOwnshipReportData(GDL90TargetReportData& data, const SettingsManager::RxPosition& rx_position,
-                                       bool rx_position_available);
+                                       bool rx_position_available, int32_t baro_altitude_ft = INT32_MIN,
+                                       bool baro_altitude_valid = false);
 
     /**
      * Write a GDL90 Ownship Geometric Altitude message (ID 11).

@@ -23,6 +23,7 @@
 #include "json_utils.hh"
 #include "pico.hh"
 #include "ble/ble_output.hh"
+#include "peripherals/bmp280/bmp280_sensor.hh"
 #include "flarm_nmea/flarm_nmea.hh"
 #include "remote_id/remote_id_manager.hh"
 #include "settings.hh"
@@ -270,6 +271,9 @@ bool ADSBeeServer::Init() {
     vSemaphoreDelete(settings_read_semaphore);
     PrintSettingsWithoutSecrets();
     settings_manager.Apply();
+    if (!bmp280_sensor.Init()) {
+        CONSOLE_ERROR("ADSBeeServer::Init", "Failed to start BMP280 task; barometer readings will be unavailable.");
+    }
     HeapDiagnostics::Mark("settings");
 
     return TCPServerInit();
@@ -530,9 +534,11 @@ bool ADSBeeServer::ReportGDL90() {
     // Build the ownship report up front from the receiver position pushed up by the RP2040. Its validity also
     // drives the heartbeat's GPS Position Valid flag, which some EFBs require before they will show ownship.
     const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
+    const BMP280Sensor::Readout barometer = bmp280_sensor.GetReadout();
     GDL90Reporter::GDL90TargetReportData ownship_data;
     bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rp2040_status.rx_position,
-                                                               rp2040_status.rx_position_available);
+                                                               rp2040_status.rx_position_available,
+                                                               barometer.pressure_altitude_ft, barometer.valid);
 
     // Heartbeat status flags are sticky members of the shared GDL90Reporter, so set them on every report.
     gdl90.gnss_position_valid = have_position;
@@ -1170,6 +1176,7 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
     snprintf(metrics_message, kNetworkMetricsMessageMaxLen, "{ \"device_status\": { ");
     // Device Status
     const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
+    const BMP280Sensor::Readout barometer = bmp280_sensor.GetReadout();
     char gnss_utc_time[9] = "--:--:--";
     if (rp2040_status.gnss.utc_valid) {
         const unsigned utc_s = rp2040_status.gnss.utc_ms_of_day / 1000;
@@ -1211,6 +1218,15 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
              object_dictionary.device_status.core_1_usage_percent, object_dictionary.device_status.temperature_deg_c,
              object_dictionary.device_status.heap_free_bytes,
              object_dictionary.device_status.heap_largest_free_block_bytes);
+    snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
+             kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
+             ", \"bmp280\": { \"enabled\": %s, \"valid\": %s, \"reference_hpa\": %.2f, "
+             "\"pressure_hpa\": %.2f, \"temperature_deg_c\": %.2f, "
+             "\"pressure_altitude_ft\": %ld, \"sample_age_ms\": %lu }",
+             barometer.enabled ? "true" : "false", barometer.valid ? "true" : "false",
+             settings_manager.settings.pressure_reference_hpa, barometer.pressure_hpa, barometer.temperature_deg_c,
+             static_cast<long>(barometer.pressure_altitude_ft),
+             static_cast<unsigned long>(barometer.sample_age_ms));
     AutoUpdateManager::Status auto_update;
     auto_update_manager.GetStatus(auto_update);
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),

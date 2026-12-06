@@ -1334,6 +1334,23 @@ const SETTINGS_SCHEMA_1090 = [
             { id: 'notify', label: 'Print fix notifications', type: 'bool' },
         ],
     },
+    {
+        cmd: 'BAROMETER', label: 'Baro sensor', group: 'Barometer',
+        help: 'Optional BMP280 or BME280 pressure and temperature sensor on GPIO 48 (SDA) and GPIO 47 (SCL), address 0x76. '
+            + 'Enabling it reserves those pins and prevents W5500 Ethernet from starting; changing the enable state '
+            + 'reboots the ESP32 when Ethernet is configured.',
+        query: { expect: /^BAROMETER=/ },
+        fields: [
+            { id: 'enabled', label: 'Sensor enabled', type: 'bool' },
+            { id: 'reference_hpa', label: 'Standard-pressure reference (hPa)', type: 'float', min: 800, max: 1100, step: 0.01 },
+            { id: 'live', label: 'Live readout', type: 'display' },
+        ],
+        parse(lines) {
+            const m = lines[0] && lines[0].match(/^BAROMETER=(\d+),(\d+(?:\.\d+)?)/);
+            return m ? { enabled: m[1] === '1', reference_hpa: parseFloat(m[2]), live: 'Waiting for live sensor data' } : null;
+        },
+        build(v) { return [`AT+BAROMETER=${v.enabled ? 1 : 0},${v.reference_hpa}`]; },
+    },
     // ── Remote ID ──
     {
         cmd: 'REMOTE_ID', label: 'Remote ID Receive', group: 'Remote ID', experimental: true,

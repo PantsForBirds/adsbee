@@ -21,6 +21,7 @@ inline void connect_to_ethernet(void* arg = nullptr) { comms_manager.ConnectToEt
 /** End "Pass-Through" functions. **/
 
 bool CommsManager::ConnectToEthernet() {
+    if (ethernet_blocked_by_bmp280_) return false;
     if (esp_eth_start(ethernet_handle_) != ESP_OK) {
         CONSOLE_ERROR("connect_to_ethernet", "Failed to connect to Ethernet.");
         return false;
@@ -83,6 +84,15 @@ void CommsManager::EthernetEventHandler(void* arg, esp_event_base_t event_base, 
 }
 
 bool CommsManager::EthernetInit() {
+    if (settings_manager.settings.bmp280_enabled) {
+        ethernet_blocked_by_bmp280_ = true;
+        CONSOLE_WARNING("CommsManager::EthernetInit",
+                        "Ethernet not initialized: BMP280 uses GPIO 47/48 (W5500 INT/RESET).");
+        return true;
+    }
+    ethernet_blocked_by_bmp280_ = false;
+    ethernet_was_initialized_ = true;
+
     //  Create instance(s) of esp-netif for SPI Ethernet(s)
     esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_ETH();
     ApplyIPModeToNetifConfig(base, ethernet_ipv6);
@@ -122,8 +132,6 @@ bool CommsManager::EthernetInit() {
     eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
     eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
     phy_config.reset_gpio_num = -1;  // PHY reset is controlled by MAC.
-
-    ethernet_was_initialized_ = true;
 
     esp_err_t ret = gpio_install_isr_service(0);
     if (ret == ESP_ERR_INVALID_STATE) {

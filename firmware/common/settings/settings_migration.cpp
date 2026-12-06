@@ -348,9 +348,9 @@ void SettingsMigrator::MigrateV19ToV20(const settings_v19::Settings& in, setting
 }
 
 void SettingsMigrator::MigrateV20ToV21(const settings_v20::Settings& in, SettingsManager::Settings& out) {
-    // v21 added ble_output_mode in v20's tail padding (Bluetooth output off), holds the receiver latitude and longitude
-    // as AWB instead of float degrees, in the same bytes, and raised the GNSS UART default baud rate.
-    static_assert(sizeof(in) == sizeof(out), "v21 must keep v20's size: ble_output_mode sits in its tail padding.");
+    // v21 added BLE output (off), BMP280 settings (off, 1013.25 hPa), AWB receiver coordinates, and a higher GNSS UART
+    // default. The BMP280 fields extend the live layout beyond the frozen v20 blob.
+    static_assert(sizeof(out) == sizeof(in) + 8, "Unexpected v20-to-v21 Settings size.");
     static_assert(offsetof(settings_v20::Settings, rx_position) == offsetof(SettingsManager::Settings, rx_position) &&
                       sizeof(settings_v20::RxPosition) == sizeof(SettingsManager::RxPosition),
                   "v21 must keep v20's RxPosition layout.");

@@ -455,6 +455,44 @@ CPP_AT_CALLBACK(CommsManager::ATGNSSCallback) {
     CPP_AT_ERROR("Operator '%c' not supported.", op);
 }
 
+CPP_AT_CALLBACK(CommsManager::ATBarometerCallback) {
+    SettingsManager::Settings& s = settings_manager.settings;
+    switch (op) {
+        case '?':
+            CPP_AT_CMD_PRINTF("=%d,%.2f", s.bmp280_enabled, s.pressure_reference_hpa);
+            CPP_AT_SILENT_SUCCESS();
+            break;
+        case '=': {
+            if (!CPP_AT_HAS_ARG(0) && !CPP_AT_HAS_ARG(1)) {
+                CPP_AT_ERROR("Requires AT+BAROMETER=<0|1>[,<reference_hpa>].");
+            }
+            if (CPP_AT_HAS_ARG(0) && !args[0].empty()) {
+                if (args[0] == "0") {
+                    s.bmp280_enabled = false;
+                } else if (args[0] == "1") {
+                    s.bmp280_enabled = true;
+                } else {
+                    CPP_AT_ERROR("Barometer enable must be 0 or 1.");
+                }
+            }
+            if (CPP_AT_HAS_ARG(1) && !args[1].empty()) {
+                float reference_hpa;
+                CPP_AT_TRY_ARG2NUM(1, reference_hpa);
+                if (!(reference_hpa >= 800.0f && reference_hpa <= 1100.0f)) {
+                    CPP_AT_ERROR("Reference pressure must be from 800 to 1100 hPa.");
+                }
+                s.pressure_reference_hpa = reference_hpa;
+            }
+            if (!settings_manager.SyncToCoprocessors()) {
+                CPP_AT_ERROR("Failed to sync barometer settings to coprocessors.");
+            }
+            CPP_AT_SUCCESS();
+            break;
+        }
+    }
+    CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
 CPP_AT_CALLBACK(CommsManager::ATGNSSFixCallback) {
     if (op != '?') {
         CPP_AT_ERROR("Only AT+GNSS_FIX? is supported.");
@@ -2242,6 +2280,7 @@ static void PrintSettingsJSON() {
     CPP_AT_PRINTF("\"BAUD_RATE\":[%lu,%lu],",
                   (unsigned long)s.baud_rates[SettingsManager::SerialInterface::kCommsUART],
                   (unsigned long)s.baud_rates[SettingsManager::SerialInterface::kGNSSUART]);
+    CPP_AT_PRINTF("\"BAROMETER\":[%d,%.2f],", s.bmp280_enabled, s.pressure_reference_hpa);
     CPP_AT_PRINTF("\"BIAS_TEE_ENABLE\":[%d,%d],", adsbee.BiasTeeIsEnabled(), s.subg_bias_tee_enabled);
     CPP_AT_PRINTF("\"BLE_OUTPUT\":[\"%s\",\"%s\"],", SettingsManager::BLEOutputModeToStr(s.ble_output_mode),
                   BLEOutputStatusStr(esp32_ll.ble_output_status));
@@ -2724,6 +2763,14 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "(PFLAU, PFLAA, GPRMC, GPGGA); traffic needs ownship (AT+RX_POSITION GNSS or ICAO). Off by default. Without PSRAM it needs the WiFi "
                     "access point, WiFi station and Remote ID over Bluetooth off.\r\n\tAT+BLE_OUTPUT?\r\n\tQuery the mode and its state.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATBLEOutputCallback, comms_manager)},
+    {.command = "BAROMETER",
+     .min_args = 0,
+     .max_args = 2,
+     .help_string = "AT+BAROMETER=<enabled [0|1]>,<reference_hpa>\r\n\tEnable the BMP280 barometer and set its "
+                   "pressure-altitude reference (800-1100 hPa, default 1013.25). The sensor uses GPIO 48/47 at "
+                   "I2C address 0x76; Ethernet cannot use its W5500 GPIO pins while enabled. Empty arguments keep "
+                   "their current settings.\r\n\tAT+BAROMETER?\r\n\tQuery the enable and reference settings.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATBarometerCallback, comms_manager)},
     {.command = "BOOT_USB_UF2",
      .min_args = 0,
      .max_args = 1,

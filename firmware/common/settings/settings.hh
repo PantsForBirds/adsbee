@@ -471,6 +471,10 @@ class SettingsManager {
         // Bluetooth LE output (AT+BLE_OUTPUT), a BLEOutputMode. Off by default. New in v21, in v20's tail padding.
         BLEOutputMode ble_output_mode = kBLEOutputOff;
 
+        // BMP280 barometer (AT+BAROMETER). The sensor shares GPIO 47/48 with W5500 Ethernet.
+        bool bmp280_enabled = false;
+        float pressure_reference_hpa = 1013.25f;
+
         /**
          * Default constructor.
          */
@@ -1018,7 +1022,7 @@ extern SettingsManager settings_manager;
 // Do not just edit the numbers. They hold on every target (host tests, RP2040, ESP32-S3, CC1312).
 static_assert(kSettingsVersion == 21,
               "kSettingsVersion changed: update the Settings layout lock below to the new version's layout.");
-static_assert(sizeof(SettingsManager::Settings) == 1964,
+static_assert(sizeof(SettingsManager::Settings) == 1972,
               "Settings layout changed without a kSettingsVersion bump and a migration. See the comment above.");
 static_assert(alignof(SettingsManager::Settings) == 4, "Settings alignment changed. See the comment above.");
 static_assert(sizeof(SettingsManager::Settings::CoreNetworkSettings) == 240,
@@ -1061,5 +1065,7 @@ static_assert(sizeof(IPv6Config) == 66, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, ethernet_ipv6) == 1831, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, wifi_sta_ipv6) == 1897, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, ble_output_mode) == 1963, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, bmp280_enabled) == 1964, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, pressure_reference_hpa) == 1968, "Settings layout changed. See above.");
 
 #endif /* SETTINGS_HH_ */

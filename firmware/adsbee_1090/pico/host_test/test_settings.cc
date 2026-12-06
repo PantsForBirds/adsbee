@@ -33,6 +33,18 @@ TEST(Settings, DeviceInfoGetDefaultSSIDAndUID) {
     EXPECT_EQ(uid_buf[7], uid_val & 0xFF);
 }
 
+TEST(SettingsManager, SanitizeBarometerSettings) {
+    SettingsManager manager;
+    manager.settings.bmp280_enabled = true;
+    manager.settings.pressure_reference_hpa = 1200.0f;
+    EXPECT_TRUE(manager.Sanitize());
+    EXPECT_TRUE(manager.settings.bmp280_enabled);
+    EXPECT_FLOAT_EQ(manager.settings.pressure_reference_hpa, 1013.25f);
+
+    manager.settings.pressure_reference_hpa = 1000.0f;
+    EXPECT_FALSE(manager.Sanitize());
+}
+
 TEST(Settings, DeviceInfoPartCodeIsValid) {
     SettingsManager::DeviceInfo device_info;
     EXPECT_FALSE(device_info.PartCodeIsValid());  // Empty.
@@ -96,7 +108,7 @@ TEST(SettingsMigration, LayoutLockedSizes) {
     EXPECT_EQ(sizeof(settings_v17::Settings), 1340u);
     EXPECT_EQ(sizeof(settings_v18::Settings), 1340u);
     EXPECT_EQ(sizeof(settings_v19::Settings), 1792u);
-    EXPECT_EQ(sizeof(SettingsManager::Settings), 1964u);
+    EXPECT_EQ(sizeof(SettingsManager::Settings), 1972u);
     EXPECT_EQ(offsetof(settings_v19::Settings, swarm_token), offsetof(SettingsManager::Settings, swarm_token));
 
     EXPECT_EQ(sizeof(settings_v14::Settings), 1140u);
@@ -770,7 +782,10 @@ TEST(Settings, AutoUpdateDefaultsOffAndDumpsAfterTheNetworkLines) {
     size_t ble_output = dump.find("AT+BLE_OUTPUT=OFF\r\n");
     ASSERT_NE(ble_output, std::string::npos);
     EXPECT_EQ(dump.find("AT+", prev + 1), ble_output);
-    EXPECT_EQ(dump.find("AT+", ble_output + 1), std::string::npos);
+    size_t barometer = dump.find("AT+BAROMETER=0,1013.25\r\n");
+    ASSERT_NE(barometer, std::string::npos);
+    EXPECT_EQ(dump.find("AT+", ble_output + 1), barometer);
+    EXPECT_EQ(dump.find("AT+", barometer + 1), std::string::npos);
 
     uint8_t raw = 0x5A;
     memcpy(&manager.settings.auto_update_enabled, &raw, 1);
@@ -1485,6 +1500,8 @@ TEST(SettingsMigration, V19ToCurrentKeepsEverythingAndUsesDHCP) {
     EXPECT_EQ(memcmp(&out.ethernet_ipv6, &slaac, sizeof(slaac)), 0);
     EXPECT_EQ(memcmp(&out.wifi_sta_ipv6, &slaac, sizeof(slaac)), 0);
     EXPECT_EQ(out.ble_output_mode, SettingsManager::kBLEOutputOff);  // New in v21.
+    EXPECT_FALSE(out.bmp280_enabled);
+    EXPECT_FLOAT_EQ(out.pressure_reference_hpa, 1013.25f);
 
     SettingsManager manager;
     manager.settings = out;
@@ -1514,7 +1531,7 @@ TEST(SettingsMigration, V20ToCurrentKeepsEverythingAndLeavesBLEOutputOff) {
     ASSERT_TRUE(ParseIPv6Addr("fd00::7", 7, ip6.ip));
     ASSERT_EQ(ValidateIPv4Config(ip4), nullptr);
     ASSERT_EQ(ValidateIPv6Config(ip6), nullptr);
-    uint8_t blob[sizeof(SettingsManager::Settings)];
+    uint8_t blob[sizeof(settings_v20::Settings)];
     memcpy(blob, &v20, sizeof(blob));
     blob[offsetof(SettingsManager::Settings, ble_output_mode)] = 0xFF;
     // v20 stored the receiver position in float degrees.
@@ -1533,6 +1550,8 @@ TEST(SettingsMigration, V20ToCurrentKeepsEverythingAndLeavesBLEOutputOff) {
     ASSERT_TRUE(SettingsMigrator::Migrate(blob, sizeof(blob), 20, out));
     EXPECT_EQ(out.settings_version, kSettingsVersion);
     EXPECT_EQ(out.ble_output_mode, SettingsManager::kBLEOutputOff);  // New in v21.
+    EXPECT_FALSE(out.bmp280_enabled);
+    EXPECT_FLOAT_EQ(out.pressure_reference_hpa, 1013.25f);
     // AWB since v21, in the same bytes.
     EXPECT_EQ(out.rx_position.latitude_awb, FloatDegToAWB(-34.603722f));
     EXPECT_EQ(out.rx_position.longitude_awb, FloatDegToAWB(151.2099f));

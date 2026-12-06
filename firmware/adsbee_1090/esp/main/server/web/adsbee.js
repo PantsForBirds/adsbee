@@ -370,6 +370,20 @@ class MetricsWebSocket {
             `${rp2040Status.noise_floor_dbm} dBm (${rp2040Status.noise_floor_mv} mV)`);
     }
 
+    updateBarometerReadout(status) {
+        const readout = document.getElementById('settings-input-BAROMETER-live');
+        if (!readout) return;
+        if (!status || !status.enabled) {
+            readout.textContent = 'Disabled';
+        } else if (!status.valid) {
+            readout.textContent = 'Waiting for a valid sample';
+        } else {
+            readout.textContent = `${Number(status.pressure_hpa).toFixed(2)} hPa, `
+                + `${Number(status.temperature_deg_c).toFixed(2)} °C, `
+                + `${Math.round(status.pressure_altitude_ft).toLocaleString()} ft`;
+        }
+    }
+
     updateFeedCards(data) {
         const parentLabel = 'feed';
         const container = document.getElementById('feed-metrics-container');
@@ -418,9 +432,10 @@ class MetricsWebSocket {
         Object.entries(deviceStatus).forEach(([deviceName, status]) => {
             const card = document.createElement('div');
             card.className = 'device-status-card';
+            const displayName = deviceName === 'bmp280' ? 'BARO SENSOR' : deviceName.toUpperCase();
 
             let statusHtml = `<div class="device-card">
-                                <div class="device-status-title">${deviceName.toUpperCase()}</div>`;
+                                <div class="device-status-title">${displayName}</div>`;
 
             // Add status information
             Object.entries(status).forEach(([key, value]) => {
@@ -449,7 +464,7 @@ class MetricsWebSocket {
                 } else if (key.includes('heap_largest_free_block_bytes')) {
                     displayKey = 'Largest Free Block';
                     displayValue = `${value} B`;
-                } else if (key === 'enabled' || key === 'fix_valid') {
+                } else if (key === 'enabled' || key === 'fix_valid' || key === 'valid') {
                     displayValue = value ? 'Yes' : 'No';
                 } else if (key === 'latitude_deg' || key === 'longitude_deg') {
                     displayValue = Number(value).toFixed(6);
@@ -462,6 +477,18 @@ class MetricsWebSocket {
                 } else if (key === 'speed_kts') {
                     displayKey = 'Speed';
                     displayValue = `${value} kts`;
+                } else if (key === 'pressure_hpa') {
+                    displayKey = 'Pressure';
+                    displayValue = `${Number(value).toFixed(2)} hPa`;
+                } else if (key === 'reference_hpa') {
+                    displayKey = 'Reference Pressure';
+                    displayValue = `${Number(value).toFixed(2)} hPa`;
+                } else if (key === 'pressure_altitude_ft') {
+                    displayKey = 'Pressure Altitude';
+                    displayValue = `${Math.round(value).toLocaleString()} ft`;
+                } else if (key === 'sample_age_ms') {
+                    displayKey = 'Sample Age';
+                    displayValue = value === 4294967295 ? 'Unavailable' : `${value} ms`;
                 } else if (key === 'num_satellites') {
                     displayKey = 'Satellites';
                     displayValue = `${value}`;
@@ -535,6 +562,7 @@ class MetricsWebSocket {
                     // console.log('Device Status:', deviceStatus);
                     this.updateDeviceStatus(deviceStatus);
                     this.updateNoiseFloorCard(deviceStatus.rp2040);
+                    this.updateBarometerReadout(deviceStatus.bmp280);
                     if (deviceStatus.gnss && this.onGNSSStatus) {
                         this.onGNSSStatus(deviceStatus.gnss);
                     }

@@ -91,6 +91,7 @@ bool SettingsManager::Sanitize() {
     changed |= SanitizeBool(settings.remote_id_tx_enabled, "remote_id_tx_enabled");
     changed |= SanitizeBool(settings.auto_update_enabled, "auto_update_enabled");
     changed |= SanitizeBool(settings.filter_distance_enabled, "filter_distance_enabled");
+    changed |= SanitizeBool(settings.bmp280_enabled, "bmp280_enabled");
     changed |= SanitizeString(settings.remote_id_tx_uas_id, sizeof(settings.remote_id_tx_uas_id), "remote_id_tx_uas_id");
     changed |= SanitizeString(settings.remote_id_tx_operator_id, sizeof(settings.remote_id_tx_operator_id),
                               "remote_id_tx_operator_id");
@@ -134,6 +135,13 @@ bool SettingsManager::Sanitize() {
     changed |= SanitizeBool(settings.swarm_enabled, "swarm_enabled");
     changed |= SanitizeString(settings.swarm_server, sizeof(settings.swarm_server), "swarm_server");
     changed |= SanitizeString(settings.swarm_token, sizeof(settings.swarm_token), "swarm_token");
+    if (!(settings.pressure_reference_hpa >= 800.0f && settings.pressure_reference_hpa <= 1100.0f)) {
+        CONSOLE_ERROR("SettingsManager::Sanitize",
+                      "pressure_reference_hpa=%.2f out of range, resetting to 1013.25 hPa.",
+                      settings.pressure_reference_hpa);
+        settings.pressure_reference_hpa = 1013.25f;
+        changed = true;
+    }
 
     // Baud rate 0 is invalid on hardware UARTs (but normal for the USB console).
     if (settings.baud_rates[SerialInterface::kCommsUART] == 0) {
@@ -365,6 +373,8 @@ void SettingsManager::Print() {
     CONSOLE_PRINTF("\tSwarm Reports: %s, %s, token %s\r\n", settings.swarm_enabled ? "ENABLED" : "DISABLED",
                    settings.swarm_server, redacted_swarm_token);
     CONSOLE_PRINTF("\tBluetooth Output: %s\r\n", BLEOutputModeToStr(settings.ble_output_mode));
+    CONSOLE_PRINTF("\tBMP280 Barometer: %s, reference pressure %.2f hPa\r\n",
+                   settings.bmp280_enabled ? "ENABLED" : "DISABLED", settings.pressure_reference_hpa);
 
 #ifdef ON_PICO
     // Only print serial reporting protocols on master, where we aren't constrained by log message size.
@@ -602,4 +612,7 @@ void SettingsManager::PrintAT() {
 
     // AT+BLE_OUTPUT
     CONSOLE_PRINTF("AT+BLE_OUTPUT=%s\r\n", BLEOutputModeToStr(settings.ble_output_mode));
+
+    // AT+BAROMETER
+    CONSOLE_PRINTF("AT+BAROMETER=%d,%.2f\r\n", settings.bmp280_enabled, settings.pressure_reference_hpa);
 }

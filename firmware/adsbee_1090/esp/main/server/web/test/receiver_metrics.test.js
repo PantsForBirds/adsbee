@@ -81,3 +81,32 @@ test('the 1090 console carries the same block and uses it', () => {
     assert.match(CONSOLE, /this\.updateReceiverCards\(receiverMetricCards\(data\['aircraft_dictionary_metrics'\]\)\)/);
     assert.match(CONSOLE, /setTip\(tip\) \{/);
 });
+
+test('barometer settings readout shows live valid data and unavailable state', () => {
+    const readout = { textContent: '' };
+    const ctx = vm.createContext({
+        document: { getElementById: (id) => id === 'settings-input-BAROMETER-live' ? readout : null },
+        WebSocket: function () {}, setInterval() {}, setTimeout() {},
+    });
+    vm.runInContext(`${ADSBEE_SRC}\nthis.MetricsWebSocket = MetricsWebSocket;`, ctx);
+    const ws = Object.create(ctx.MetricsWebSocket.prototype);
+    ws.updateBarometerReadout({
+        enabled: true, valid: true, pressure_hpa: 1000.12, temperature_deg_c: 22.5, pressure_altitude_ft: 350,
+    });
+    assert.strictEqual(readout.textContent, '1000.12 hPa, 22.50 °C, 350 ft');
+    ws.updateBarometerReadout({ enabled: true, valid: false });
+    assert.strictEqual(readout.textContent, 'Waiting for a valid sample');
+});
+
+test('barometer device status card uses the generic sensor title', () => {
+    const cards = [];
+    const container = { innerHTML: '', appendChild: (card) => cards.push(card) };
+    const ctx = vm.createContext({
+        document: { getElementById: () => container },
+        WebSocket: function () {}, setInterval() {}, setTimeout() {},
+    });
+    vm.runInContext(`${ADSBEE_SRC}\nthis.MetricsWebSocket = MetricsWebSocket;`, ctx);
+    const ws = Object.create(ctx.MetricsWebSocket.prototype);
+    ws.updateDeviceStatus({ bmp280: { enabled: true, valid: true } });
+    assert.match(cards[0].innerHTML, /<div class="device-status-title">BARO SENSOR<\/div>/);
+});

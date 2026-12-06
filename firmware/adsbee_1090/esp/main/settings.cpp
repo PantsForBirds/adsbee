@@ -4,8 +4,28 @@
 #include "heap_diagnostics.hh"
 #include "ble/ble_output.hh"
 #include "remote_id/remote_id_manager.hh"
+#include "esp_system.h"
+#include "task_utils.hh"
+
+namespace {
+
+void RestartForBarometerPinHandoff(void*) { esp_restart(); }
+
+}  // namespace
 
 bool SettingsManager::Apply() {
+    static bool first_apply_complete = false;
+    static bool previous_bmp280_enabled = false;
+    if (first_apply_complete && previous_bmp280_enabled != settings.bmp280_enabled &&
+        settings.core_network_settings.ethernet_enabled) {
+        CONSOLE_WARNING("SettingsManager::Apply",
+                        "BMP280 enable changed while Ethernet is configured; rebooting to hand off GPIO 47/48.");
+        if (ScheduleDelayedFunctionCall(1000, RestartForBarometerPinHandoff) != ESP_OK) {
+            CONSOLE_ERROR("SettingsManager::Apply", "Failed to schedule pin handoff reboot; rebooting immediately.");
+            esp_restart();
+        }
+    }
+
     bool ethernet_restart_required = false;
     bool wifi_sta_restart_required = false;
     bool wifi_ap_restart_required = false;
@@ -120,5 +140,7 @@ bool SettingsManager::Apply() {
     remote_id_manager.Apply();
     ble_output.Apply();
 
+    previous_bmp280_enabled = settings.bmp280_enabled;
+    first_apply_complete = true;
     return true;
 }

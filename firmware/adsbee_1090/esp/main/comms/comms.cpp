@@ -26,7 +26,7 @@ ObjectDictionary::ESP32NetworkInfo CommsManager::GetNetworkInfo() {
     ObjectDictionary::ESP32NetworkInfo network_info;
 
     // Ethernet network info.
-    network_info.ethernet_enabled = ethernet_enabled;
+    network_info.ethernet_enabled = ethernet_enabled && !ethernet_blocked_by_bmp280_;
     network_info.ethernet_has_ip = ethernet_has_ip_;
     memcpy(network_info.ethernet_ip, ethernet_ip, SettingsManager::Settings::kIPAddrStrLen + 1);
     memcpy(network_info.ethernet_netmask, ethernet_netmask, SettingsManager::Settings::kIPAddrStrLen + 1);

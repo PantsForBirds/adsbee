@@ -98,6 +98,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_beast_gps_time.cc
         test_reporting_csbee.cc
         test_reporting_gdl90.cc
+        test_pressure_altitude.cc
         test_reporting_mavlink.cc
         test_reporting_raw.cc
         test_remote_id_guard.cc
