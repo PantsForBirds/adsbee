@@ -158,11 +158,11 @@ Here are a few apps that can be used with ADSBee 1090. If you have one that you 
 
 Each feed sends a receiver ID, a UUID. Aggregators use it to tell receivers apart; whereplane.xyz and readsb show it in this form. Feed 0's ID also names the MQTT topics.
 
-- By default every feed sends this unit's own ID, `bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx`, made from its part code: the same ID as firmware before 0.11.0, so aggregators such as whereplane.xyz know new units, reset units (`AT+SETTINGS=RESET`) and updated units alike.
-- A new random UUID (version 7, e.g. `019ae11a-2b3c-7d4e-9f1a-001122334455`) only when you ask for one; aggregators then see a new receiver.
-- Web interface: the ID shows on each feed card and in the feed editor, with a copy button, edit, ↻ for a new random UUID and ↺ to go back to this unit's own ID.
-- `AT+FEED_RECEIVER_ID?` prints each feed's ID and the unit's own (DEFAULT).
-- `AT+FEED_RECEIVER_ID=<feed_index>,<UUID>` sets one, e.g. to keep an ID an aggregator already knows after replacing a unit. `NEW` makes a new random UUID, `DEFAULT` goes back to this unit's own ID, and 16 hex digits set an ID from firmware before 0.11.0. Save with `AT+SETTINGS=SAVE`.
+- Default: a UUID derived from the device ID, `bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx`, also after `AT+SETTINGS=RESET`.
+- `NEW` / ↻: a random UUID v7 (e.g. `019ae11a-2b3c-7d4e-9f1a-001122334455`); aggregators then see a new receiver.
+- Web interface: the ID shows on each feed card and in the feed editor, with copy, edit, ↻ (`NEW`) and ↺ (`DEFAULT`).
+- `AT+FEED_RECEIVER_ID?` prints each feed's ID and the default.
+- `AT+FEED_RECEIVER_ID=<feed_index>,<UUID|NEW|DEFAULT>` sets one, e.g. to keep an ID an aggregator already knows after replacing a unit; 16 hex digits are sent twice as the UUID. Save with `AT+SETTINGS=SAVE`.
 - A settings dump (`AT+SETTINGS?DUMP`) leaves IDs out, so a restored dump keeps the target unit's own.
 
 ### MQTT feeds { #mqtt-feeds }

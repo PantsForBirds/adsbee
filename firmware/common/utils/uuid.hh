@@ -33,8 +33,7 @@ inline void MakeV7(uint64_t unix_ms, const uint8_t random[kNumRandomBytes], uint
 }
 
 /**
- * The UUID ADSBee firmware before 1090 0.11.0 sent for an 8-byte receiver ID: the 8 bytes twice. Keeps a migrated
- * feed's identity at the aggregators.
+ * The UUID for an 8-byte receiver ID: the 8 bytes twice. Migration uses it so a feed keeps its identity.
  */
 inline void FromLegacyID(const uint8_t legacy_id[kLegacyNumBytes], uint8_t out[kNumBytes]) {
     for (uint16_t i = 0; i < kNumBytes; i++) out[i] = legacy_id[i % kLegacyNumBytes];

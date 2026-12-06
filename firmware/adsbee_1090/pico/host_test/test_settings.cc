@@ -33,7 +33,7 @@ TEST(Settings, DeviceInfoGetDefaultSSIDAndUID) {
     EXPECT_EQ(uid_buf[7], uid_val & 0xFF);
 }
 
-// What firmware before 0.11.0 sent in the Beast 0xE4 frame for its default ID (BuildFeedStartFrame then).
+// Expected Beast 0xE4 UUID for an 8-byte ID: the 8 bytes twice.
 static std::string OldFirmwareFeedUUID(const uint8_t id[8]) {
     char uuid[37];
     snprintf(uuid, sizeof(uuid), "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", id[0], id[1],

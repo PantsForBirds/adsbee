@@ -5,8 +5,8 @@
 
 #include "uuid.hh"
 
-// Value of AT+FEED_RECEIVER_ID, case-insensitive: a UUID (32 hex digits, dashes ignored), 16 hex digits (a receiver ID
-// from firmware before 1090 0.11.0, sent as the same UUID it sent then), NEW or DEFAULT.
+// Value of AT+FEED_RECEIVER_ID, case-insensitive: a UUID (32 hex digits, dashes ignored), 16 hex digits (sent as the
+// UUID of those 8 bytes twice), NEW or DEFAULT.
 namespace FeedReceiverID {
 
 static constexpr uint16_t kNumBytes = UUID::kNumBytes;

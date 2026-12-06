@@ -15,7 +15,7 @@ const CONSOLE = fs.readFileSync(path.join(REPO, 'software/adsbee_1090_console/ad
 const ID = '0bee00038172d18c';
 const UUID = '0bee0003-8172-d18c-0bee-00038172d18c';
 const CUSTOM = 'bee0aaaabbbbcccc';
-const V7 = '019ae11a-2b3c-7d4e-9f1a-001122334455';  // Firmware 0.11.0 on.
+const V7 = '019ae11a-2b3c-7d4e-9f1a-001122334455';
 
 const block = (src) => {
     const m = /\/\/ BEGIN FEED_RECEIVER_ID[\s\S]*?\/\/ END FEED_RECEIVER_ID/.exec(src);
@@ -45,7 +45,7 @@ test('parses AT+FEED_RECEIVER_ID? lines', () => {
     // No EEPROM: no default.
     assert.deepStrictEqual(parseFeedReceiverIdLine(`FEED_RECEIVER_ID=0(INDEX),${ID}(RECEIVER_ID),(DEFAULT)`),
         { index: 0, id: ID, defaultId: '' });
-    // Firmware 0.11.0 on: UUIDs, the default being the device's own (the UUID older firmware sent).
+    // UUIDs; the default is the device-derived UUID.
     const line = `+FEED_RECEIVER_ID=9(INDEX),${V7.toUpperCase()}(RECEIVER_ID),${UUID}(DEFAULT)\r\n`;
     assert.deepStrictEqual(parseFeedReceiverIdLine(line), { index: 9, id: V7, defaultId: UUID });
     assert.deepStrictEqual(parseFeedReceiverIdLine(`+FEED_RECEIVER_ID=1(INDEX),${UUID}(RECEIVER_ID),(DEFAULT)`),
@@ -163,7 +163,7 @@ test('a UUID shows on one row, ↻ asks for a new one; no ↺ without a device d
     await button(el, '↻').onclick();
     assert.deepStrictEqual(calls, ['NEW']);
     assert.strictEqual(find(el, (e) => e.className === 'rid-hex').textContent, NEXT);
-    // Edit takes a UUID, or 16 hex digits from older firmware.
+    // Edit takes a UUID, or 16 hex digits.
     button(el, '✎').onclick();
     const input = find(el, (e) => e.tag === 'input');
     for (const [value, ok] of [[V7.toUpperCase(), true], [ID, true], [V7.slice(2), false]]) {
@@ -179,7 +179,7 @@ test('a UUID shows on one row, ↻ asks for a new one; no ↺ without a device d
     assert.strictEqual(field.editing, false);
 });
 
-test('UUID firmware: ↺ goes back to the device default, the UUID older firmware sent', async () => {
+test('UUID firmware: ↺ goes back to the device-derived default', async () => {
     const { ctx, dom } = load();
     const el = dom.document.getElementById('feed-receiver-id');
     const calls = [];

@@ -2812,9 +2812,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .max_args = 2,
      .help_string = "AT+FEED_RECEIVER_ID=<index>,<receiver_id>\r\n\tSet the receiver ID (a UUID) a feed sends to "
                     "its aggregator (Beast feeds; feed 0's also names MQTT topics). index = [0-9], receiver_id = a "
-                    "UUID, DEFAULT for this device's own ID (every feed's default, as before 0.11.0), NEW for a new "
-                    "random one, or 16 hex digits for an ID from firmware before 0.11.0. AT+SETTINGS=SAVE keeps it."
-                    "\r\n\tAT+FEED_RECEIVER_ID?\r\n\tPrint every feed's receiver ID and the device default.\r\n\t"
+                    "UUID, DEFAULT (default: a UUID derived from the device ID), NEW (random UUID v7) or 16 hex "
+                    "digits (sent twice as the UUID). AT+SETTINGS=SAVE keeps it.\r\n\tAT+FEED_RECEIVER_ID?\r\n\tPrint every feed's receiver ID and the device default.\r\n\t"
                     "AT+FEED_RECEIVER_ID?<index>\r\n\tPrint one feed's.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATFeedReceiverIDCallback, comms_manager)},
     {.command = "FILTER_ALTITUDE_FT",

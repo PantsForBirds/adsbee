@@ -478,9 +478,8 @@ class SettingsManager {
          * Default constructor.
          */
         /**
-         * Every feed's default receiver ID: this device's own (DeviceInfo::GetDeviceFeedReceiverID()), the UUID
-         * firmware before 0.11.0 sent, so aggregators such as whereplane.xyz keep knowing new and reset units. A
-         * random UUID only on request (AT+FEED_RECEIVER_ID=<index>,NEW).
+         * Every feed's default receiver ID: the device-derived UUID (DeviceInfo::GetDeviceFeedReceiverID()), which
+         * whereplane.xyz accepts. A random UUID only on request (AT+FEED_RECEIVER_ID=<index>,NEW).
          */
         void SetDeviceFeedReceiverIDs(const DeviceInfo& device_info) {
             for (uint16_t i = 0; i < kMaxNumFeeds; i++) device_info.GetDeviceFeedReceiverID(feed_receiver_ids[i]);
@@ -635,7 +634,7 @@ class SettingsManager {
         }
 
         /**
-         * Writes the 8-byte receiver ID firmware before 1090 0.11.0 gave every feed: 0xBE 0xE0, then the Base-10
+         * Writes the 8-byte device ID: 0xBE 0xE0, then the Base-10
          * integer YYYMMDDVVXXXX from the part code in 6 bytes, MSB first. Unique per ADSBee 1090.
          * @param[out] buf At least 8 bytes.
          */
@@ -654,8 +653,8 @@ class SettingsManager {
         }
 
         /**
-         * Writes this device's own feed receiver ID, the default of every feed: the UUID firmware before 1090 0.11.0
-         * sent for GetLegacyFeedReceiverID(), its 8 bytes twice (bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx).
+         * Writes this device's own feed receiver ID, the default of every feed: GetLegacyFeedReceiverID()'s
+         * 8 bytes twice (bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx).
          * @param[out] buf At least UUID::kNumBytes bytes.
          */
         void GetDeviceFeedReceiverID(uint8_t* buf) const {

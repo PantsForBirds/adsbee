@@ -119,7 +119,7 @@ TEST(BeastUtils, BuildFeedStartFrame) {
 }
 
 TEST(BeastUtils, BuildFeedStartFrameLegacyIDSendsTheSameUUIDAsBefore) {
-    // Firmware before 0.11.0 sent an 8-byte receiver ID as this UUID; a migrated feed must send the same.
+    // An 8-byte receiver ID is sent as this UUID (the 8 bytes twice).
     uint8_t beast_frame_buf[BeastReporter::kModeSBeastFrameMaxLenBytes];
     const uint8_t legacy_id[UUID::kLegacyNumBytes] = {0xde, 0xad, 0xbe, 0x1a, 0xef, 0x1a, 0xaa, 0xbb};
     uint8_t uuid[UUID::kNumBytes];

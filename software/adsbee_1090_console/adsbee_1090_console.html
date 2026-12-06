@@ -6660,7 +6660,7 @@ function whereplaneMapUrl(uri, protocol, receiverId) {
 }
 
 // BEGIN FEED_RECEIVER_ID (same copy in software/adsbee_1090_console; feed_receiver_id.test.js checks it)
-// Firmware 0.11.0 and later report a UUID; older firmware 16 hex digits, which its feeds sent as a UUID too.
+// A device reports a UUID, or 16 hex digits (sent as a UUID of the 8 bytes twice).
 const RECEIVER_ID_RE = /^(?:[0-9a-f]{16}|[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12})$/i;
 const LEGACY_RECEIVER_ID_RE = /^[0-9a-f]{16}$/i;
 const RECEIVER_ID_TIP = 'Receiver ID this feed sends. Aggregators (adsb.fi, adsb.lol, airplanes.live...) tell '
@@ -6674,13 +6674,13 @@ function receiverIdUuid(id) {
     const h = String(id || '').trim().toLowerCase();
     if (!RECEIVER_ID_RE.test(h)) return null;
     const x = h.replace(/-/g, '');
-    const u = x.length === 16 ? x + x : x;  // Before 0.11.0: the 8 bytes twice.
+    const u = x.length === 16 ? x + x : x;  // 16 hex digits: the 8 bytes twice.
     return `${u.slice(0, 8)}-${u.slice(8, 12)}-${u.slice(12, 16)}-${u.slice(16, 20)}-${u.slice(20)}`;
 }
 
 /**
- * {index, id, defaultId} from an AT+FEED_RECEIVER_ID? line, or null. defaultId: '' if the device can't tell, null if it
- * doesn't say (0.11.0 test builds).
+ * {index, id, defaultId} from an AT+FEED_RECEIVER_ID? line, or null. defaultId: '' if the device can't tell, null if the
+ * line has none.
  */
 function parseFeedReceiverIdLine(text) {
     const m = /FEED_RECEIVER_ID=(\d+)\(INDEX\),([0-9a-fA-F-]*)\(RECEIVER_ID\)(?:,([0-9a-fA-F-]*)\(DEFAULT\))?/
@@ -6751,7 +6751,7 @@ function receiverIdChip(id) {
 
 /**
  * Receiver ID in the feed editor: the UUID with a copy button, ✎ inline edit, ↻ a new random UUID, ↺ back to the
- * device's own ID (the default). Firmware before 0.11.0: the 16 hex digits too, and no ↻. onSet(value) gets a
+ * device's own ID (the default). A device reporting 16 hex digits: those too, and no ↻. onSet(value) gets a
  * UUID, 16 hex digits, 'NEW' or 'DEFAULT', and resolves to {id, defaultId} as the device now reports them.
  */
 class ReceiverIdField {
@@ -6789,7 +6789,7 @@ class ReceiverIdField {
         this.uuidCode = null;
         const rows = [];
         const isDefault = this.defaultId !== null && this.id === this.defaultId;
-        const legacy = LEGACY_RECEIVER_ID_RE.test(this.id);  // Firmware before 0.11.0.
+        const legacy = LEGACY_RECEIVER_ID_RE.test(this.id);
         const hexRow = ridEl('div', 'rid-row');
         hexRow.appendChild(ridEl('span', 'rid-label', legacy ? 'ID' : 'UUID', RECEIVER_ID_TIP));
         if (this.editing) {
@@ -6799,7 +6799,7 @@ class ReceiverIdField {
             input.spellcheck = false;
             input.value = this.draft;
             input.placeholder = this.defaultId || (legacy ? '16 hex digits' : 'UUID');
-            input.title = legacy ? '16 hex digits (0-9, a-f)' : 'A UUID, or 16 hex digits from firmware before 0.11.0';
+            input.title = legacy ? '16 hex digits (0-9, a-f)' : 'A UUID, or 16 hex digits';
             const ok = ridEl('button', 'rid-btn', '✓', 'Set this ID (saved right away)');
             ok.type = 'button';
             const cancel = ridEl('button', 'rid-btn', '✕', 'Cancel');
