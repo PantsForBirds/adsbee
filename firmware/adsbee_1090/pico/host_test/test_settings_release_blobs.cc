@@ -102,6 +102,8 @@ TEST(SettingsReleaseBlobs, EveryReleaseKeepsItsNetworkSettings) {
         EXPECT_TRUE(out.feed_is_active[1]);
         EXPECT_EQ(static_cast<int>(out.feed_protocols[1]), 5);
         EXPECT_EQ(out.feed_receiver_ids[1][7], 0xA7);
+        // 16-byte UUIDs since v22: the old 8 bytes twice, the UUID the feed already sent.
+        for (int b = 0; b < 8; b++) EXPECT_EQ(out.feed_receiver_ids[1][8 + b], out.feed_receiver_ids[1][b]) << b;
         EXPECT_EQ(out.mavlink_system_id, 9);
         EXPECT_EQ(out.mavlink_component_id, 200);
         // Float degrees before v21, AWB since.

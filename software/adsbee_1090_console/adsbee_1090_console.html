@@ -6648,37 +6648,43 @@ class MetricsWebSocket {
 }
 
 // whereplane.xyz shows one receiver's traffic at globe.whereplane.xyz/?feed=<uuid> (tar1090). The uuid is the one the
-// device sends when a Beast feed connects (BeastReporter::BuildFeedStartFrame): MMMMMMMM-MMMM-MMMM-NNNN-NNNNNNNNNNNN,
-// where M and N are both the 16 hex digit receiver ID.
+// device sends when a Beast feed connects (BeastReporter::BuildFeedStartFrame, receiverIdUuid).
 const WHEREPLANE_FEED_HOST = 'feed.whereplane.xyz';
 const BEAST_FEED_PROTOCOLS = new Set(['BEAST', 'BEAST_NO_UAT', 'BEAST_NO_UAT_UPLINK']);
 
 /** Map URL for this receiver on whereplane.xyz, or null unless the feed is a Beast feed to feed.whereplane.xyz. */
 function whereplaneMapUrl(uri, protocol, receiverId) {
     if (String(uri).trim().toLowerCase() !== WHEREPLANE_FEED_HOST || !BEAST_FEED_PROTOCOLS.has(protocol)) return null;
-    const id = String(receiverId).toLowerCase();
-    if (!/^[0-9a-f]{16}$/.test(id)) return null;
-    const uuid = `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(0, 4)}-${id.slice(4)}`;
-    return `https://globe.whereplane.xyz/?feed=${uuid}`;
+    const uuid = receiverIdUuid(receiverId);
+    return uuid ? `https://globe.whereplane.xyz/?feed=${uuid}` : null;
 }
 
 // BEGIN FEED_RECEIVER_ID (same copy in software/adsbee_1090_console; feed_receiver_id.test.js checks it)
-const RECEIVER_ID_RE = /^[0-9a-f]{16}$/i;
+// Firmware 0.11.0 and later report a UUID; older firmware 16 hex digits, which its feeds sent as a UUID too.
+const RECEIVER_ID_RE = /^(?:[0-9a-f]{16}|[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12})$/i;
+const LEGACY_RECEIVER_ID_RE = /^[0-9a-f]{16}$/i;
 const RECEIVER_ID_TIP = 'Receiver ID this feed sends. Aggregators (adsb.fi, adsb.lol, airplanes.live...) tell '
     + 'receivers apart by it. Feed 0\'s also names the MQTT topics.';
-const RECEIVER_UUID_TIP = 'The same ID as a UUID: whereplane.xyz, readsb and tar1090 show this form.';
+const RECEIVER_UUID_TIP = 'The ID as a UUID: whereplane.xyz, readsb and tar1090 show this form.';
+const RECEIVER_ID_NEW_TIP = 'New random UUID (version 7). Aggregators then see a new receiver.';
 
-/** UUID form of a 16 hex digit receiver ID (BeastReporter::BuildFeedStartFrame), or null. */
+/** The UUID a feed sends for a receiver ID (BeastReporter::BuildFeedStartFrame), or null. */
 function receiverIdUuid(id) {
-    const h = String(id || '').toLowerCase();
+    const h = String(id || '').trim().toLowerCase();
     if (!RECEIVER_ID_RE.test(h)) return null;
-    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(0, 4)}-${h.slice(4)}`;
+    const x = h.replace(/-/g, '');
+    const u = x.length === 16 ? x + x : x;  // Before 0.11.0: the 8 bytes twice.
+    return `${u.slice(0, 8)}-${u.slice(8, 12)}-${u.slice(12, 16)}-${u.slice(16, 20)}-${u.slice(20)}`;
 }
 
-/** {index, id, defaultId} from an AT+FEED_RECEIVER_ID? line, or null. defaultId is '' if the device can't tell. */
+/**
+ * {index, id, defaultId} from an AT+FEED_RECEIVER_ID? line, or null. defaultId: null from firmware 0.11.0 on (no
+ * default), '' if older firmware can't tell.
+ */
 function parseFeedReceiverIdLine(text) {
-    const m = /FEED_RECEIVER_ID=(\d+)\(INDEX\),([0-9a-fA-F]*)\(RECEIVER_ID\),([0-9a-fA-F]*)\(DEFAULT\)/.exec(text);
-    return m ? { index: Number(m[1]), id: m[2].toLowerCase(), defaultId: m[3].toLowerCase() } : null;
+    const m = /FEED_RECEIVER_ID=(\d+)\(INDEX\),([0-9a-fA-F-]*)\(RECEIVER_ID\)(?:,([0-9a-fA-F]*)\(DEFAULT\))?/.exec(text);
+    return m ? { index: Number(m[1]), id: m[2].toLowerCase(), defaultId: m[3] === undefined ? null : m[3].toLowerCase() }
+        : null;
 }
 
 /** Copies text. The device page is plain HTTP, where navigator.clipboard is missing. */
@@ -6726,9 +6732,10 @@ function ridCopyButton(text, title) {
     return b;
 }
 
-/** Receiver ID chip for a feed card: the 16 hex digits; a click copies them (and doesn't open the editor). */
+/** Receiver ID chip for a feed card (a UUID's first 8 digits); a click copies the ID (and doesn't open the editor). */
 function receiverIdChip(id) {
-    const chip = ridEl('span', 'rid-chip', String(id).toLowerCase(),
+    const lower = String(id).toLowerCase();
+    const chip = ridEl('span', 'rid-chip', LEGACY_RECEIVER_ID_RE.test(lower) ? lower : `${lower.slice(0, 8)}…`,
         `${RECEIVER_ID_TIP}\n${receiverIdUuid(id) || ''}\nClick to copy.`);
     chip.onclick = async (ev) => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -6741,8 +6748,9 @@ function receiverIdChip(id) {
 }
 
 /**
- * Receiver ID in the feed editor: hex and UUID with copy buttons, ✎ inline edit, ↺ back to the device default.
- * onSet(value) gets 16 hex digits or 'DEFAULT', and resolves to {id, defaultId} as the device now reports them.
+ * Receiver ID in the feed editor: the UUID with a copy button, ✎ inline edit, ↻ a new random UUID. Firmware before
+ * 0.11.0: the 16 hex digits too, and ↺ back to the device default. onSet(value) gets a UUID, 16 hex digits, 'NEW' or
+ * 'DEFAULT', and resolves to {id, defaultId} as the device now reports them.
  */
 class ReceiverIdField {
     constructor(el, { id, defaultId = null, onSet }) {
@@ -6779,23 +6787,24 @@ class ReceiverIdField {
         this.uuidCode = null;
         const rows = [];
         const isDefault = this.defaultId !== null && this.id === this.defaultId;
+        const legacy = LEGACY_RECEIVER_ID_RE.test(this.id);  // Firmware before 0.11.0.
         const hexRow = ridEl('div', 'rid-row');
-        hexRow.appendChild(ridEl('span', 'rid-label', 'ID', RECEIVER_ID_TIP));
+        hexRow.appendChild(ridEl('span', 'rid-label', legacy ? 'ID' : 'UUID', RECEIVER_ID_TIP));
         if (this.editing) {
             const input = ridEl('input', 'rid-input');
             input.type = 'text';
-            input.maxLength = 16;
+            input.maxLength = 36;
             input.spellcheck = false;
             input.value = this.draft;
-            input.placeholder = this.defaultId || '16 hex digits';
-            input.title = '16 hex digits (0-9, a-f)';
+            input.placeholder = this.defaultId || (legacy ? '16 hex digits' : 'UUID');
+            input.title = legacy ? '16 hex digits (0-9, a-f)' : 'A UUID, or 16 hex digits from firmware before 0.11.0';
             const ok = ridEl('button', 'rid-btn', '✓', 'Set this ID (saved right away)');
             ok.type = 'button';
             const cancel = ridEl('button', 'rid-btn', '✕', 'Cancel');
             cancel.type = 'button';
             const check = () => {
                 this.draft = input.value.trim();
-                const valid = RECEIVER_ID_RE.test(this.draft);
+                const valid = legacy ? LEGACY_RECEIVER_ID_RE.test(this.draft) : RECEIVER_ID_RE.test(this.draft);
                 ok.disabled = !valid;
                 input.className = valid || this.draft === '' ? 'rid-input' : 'rid-input bad';
                 if (this.uuidCode) this.uuidCode.textContent = receiverIdUuid(this.draft) || '—';
@@ -6813,12 +6822,20 @@ class ReceiverIdField {
             hexRow.appendChild(cancel);
             this.input = input;
         } else {
-            hexRow.appendChild(ridEl('code', 'rid-hex', this.id || '—', RECEIVER_ID_TIP));
-            hexRow.appendChild(ridCopyButton(() => this.id, 'Copy the ID'));
+            hexRow.appendChild(ridEl('code', 'rid-hex', (legacy ? this.id : receiverIdUuid(this.id)) || this.id || '—',
+                RECEIVER_ID_TIP));
+            hexRow.appendChild(ridCopyButton(() => (legacy ? this.id : receiverIdUuid(this.id)),
+                legacy ? 'Copy the ID' : 'Copy the UUID'));
             const edit = ridEl('button', 'rid-btn', '✎', 'Edit, e.g. to keep the ID an aggregator already knows');
             edit.type = 'button';
             edit.onclick = () => { this.editing = true; this.draft = this.id; this.render(); if (this.input && this.input.focus) this.input.focus(); };
             hexRow.appendChild(edit);
+            if (this.id && !legacy) {
+                const renew = ridEl('button', 'rid-btn', '↻', RECEIVER_ID_NEW_TIP);
+                renew.type = 'button';
+                renew.onclick = () => this.apply('NEW');
+                hexRow.appendChild(renew);
+            }
             if (this.defaultId !== null) {
                 const reset = ridEl('button', 'rid-btn', '↺',
                     isDefault ? 'Device default' : `Back to this device's default: ${this.defaultId}`);
@@ -6830,13 +6847,15 @@ class ReceiverIdField {
             }
         }
         rows.push(hexRow);
-        const uuid = receiverIdUuid(this.editing ? this.draft : this.id);
-        const uuidRow = ridEl('div', 'rid-row');
-        uuidRow.appendChild(ridEl('span', 'rid-label', 'UUID', RECEIVER_UUID_TIP));
-        this.uuidCode = ridEl('code', 'rid-uuid', uuid || '—', RECEIVER_UUID_TIP);
-        uuidRow.appendChild(this.uuidCode);
-        if (uuid && !this.editing) uuidRow.appendChild(ridCopyButton(() => receiverIdUuid(this.id), 'Copy the UUID'));
-        rows.push(uuidRow);
+        if (legacy || this.editing) {
+            const uuid = receiverIdUuid(this.editing ? this.draft : this.id);
+            const uuidRow = ridEl('div', 'rid-row');
+            uuidRow.appendChild(ridEl('span', 'rid-label', 'UUID', RECEIVER_UUID_TIP));
+            this.uuidCode = ridEl('code', 'rid-uuid', uuid || '—', RECEIVER_UUID_TIP);
+            uuidRow.appendChild(this.uuidCode);
+            if (uuid && !this.editing) uuidRow.appendChild(ridCopyButton(() => receiverIdUuid(this.id), 'Copy the UUID'));
+            rows.push(uuidRow);
+        }
         if (this.message) rows.push(ridEl('div', 'rid-msg', this.message));
         this.el.replaceChildren(...rows);
     }
@@ -6914,7 +6933,7 @@ class FeedEditor {
         return parseFeedReceiverIdLine(lines.join('\n'));
     }
 
-    // value: 16 hex digits or DEFAULT. Saves right away; resolves to what the device now reports.
+    // value: a UUID, 16 hex digits, NEW or DEFAULT. Saves right away; resolves to what the device now reports.
     static async setReceiverId(slot, value) {
         await atTransport.sendCommand(`AT+FEED_RECEIVER_ID=${slot},${value}`, { terminator: 'ok', timeoutMs: 5000 });
         await atTransport.sendCommand('AT+SETTINGS=SAVE', { terminator: 'ok', timeoutMs: 15000 });

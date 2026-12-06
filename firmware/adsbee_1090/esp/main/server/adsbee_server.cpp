@@ -1028,7 +1028,7 @@ static esp_err_t feed_api_get_handler(httpd_req_t* req) {
     }
     char escaped_uri[SettingsManager::Settings::kFeedURIMaxNumChars * 2 + 1];
     json_escape(escaped_uri, sizeof(escaped_uri), settings_manager.settings.feed_uris[index]);
-    char receiver_id[SettingsManager::Settings::kFeedReceiverIDNumBytes * 2 + 1];
+    char receiver_id[SettingsManager::kReceiverIDStrLen + 1];
     SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[index], receiver_id);
     // The shared MQTT broker, without its password.
     const SettingsManager::Settings::MQTTBroker& mqtt = settings_manager.settings.mqtt_broker;
@@ -1245,7 +1245,7 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              " }, \"feed_receiver_id\": [");
     for (uint16_t i = 0; i < SettingsManager::Settings::kMaxNumFeeds; i++) {
-        char receiver_id[SettingsManager::Settings::kFeedReceiverIDNumBytes * 2 + 1];
+        char receiver_id[SettingsManager::kReceiverIDStrLen + 1];
         SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[i], receiver_id);
         snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
                  kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen), "%s\"%s\"",

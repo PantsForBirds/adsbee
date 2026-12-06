@@ -156,11 +156,13 @@ Here are a few apps that can be used with ADSBee 1090. If you have one that you 
 
 ### Receiver ID { #feed-receiver-id }
 
-Each feed sends a receiver ID: 16 hex digits, by default this device's own (`bee0…`). Aggregators use it to tell receivers apart; whereplane.xyz and readsb show it as a UUID (`bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx`). Feed 0's ID also names the MQTT topics.
+Each feed sends a receiver ID, a UUID such as `019ae11a-2b3c-7d4e-9f1a-001122334455`. Aggregators use it to tell receivers apart; whereplane.xyz and readsb show it in this form. Feed 0's ID also names the MQTT topics.
 
-- Web interface: the ID shows on each feed card and in the feed editor, with copy buttons for both forms, edit, and ↺ to go back to the default.
-- `AT+FEED_RECEIVER_ID?` prints each feed's ID and the device default.
-- `AT+FEED_RECEIVER_ID=<feed_index>,<16 hex digits>` sets one, e.g. to keep an ID an aggregator already knows after replacing a unit. `AT+FEED_RECEIVER_ID=<feed_index>,DEFAULT` restores the default. Save with `AT+SETTINGS=SAVE`.
+- A new unit, or one whose settings are reset, gets a new random UUID (version 7) for each feed.
+- Updating from firmware before 0.11.0 keeps the ID every feed already sent (`bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx`), so aggregators keep your receiver's history.
+- Web interface: the ID shows on each feed card and in the feed editor, with a copy button, edit, and ↻ for a new random UUID.
+- `AT+FEED_RECEIVER_ID?` prints each feed's ID.
+- `AT+FEED_RECEIVER_ID=<feed_index>,<UUID>` sets one, e.g. to keep an ID an aggregator already knows after replacing a unit. `NEW` makes a new random UUID. 16 hex digits set an ID from firmware before 0.11.0, and `DEFAULT` the one this unit had then. Save with `AT+SETTINGS=SAVE`.
 - A settings dump (`AT+SETTINGS?DUMP`) leaves IDs out, so a restored dump keeps the target unit's own.
 
 ### MQTT feeds { #mqtt-feeds }
@@ -171,7 +173,7 @@ MQTT feeds publish to one broker, such as Mosquitto for Home Assistant or Node-R
 2. Add a feed with the `MQTT` transport, e.g. `AT+FEED=4,,,1,AIRCRAFT_JSON,MQTT`. MQTT feeds ignore the URI and port.
 3. Save with `AT+SETTINGS=SAVE`.
 
-Topics, with `<topic_prefix>` defaulting to `adsbee` and `<receiver_id>` shown by `AT+FEED?`:
+Topics, with `<topic_prefix>` defaulting to `adsbee` and `<receiver_id>` the first 16 hex digits of feed 0's receiver ID (`AT+FEED?0`) without dashes:
 
 - `<topic_prefix>/<receiver_id>/<protocol>`: the feed's data in lower case protocol name, e.g. `aircraft_json` (one JSON object per aircraft per message) or `beast` (binary frames).
 - `<topic_prefix>/<receiver_id>/status`: `online` or `offline`, retained.

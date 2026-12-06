@@ -15,6 +15,7 @@ const CONSOLE = fs.readFileSync(path.join(REPO, 'software/adsbee_1090_console/ad
 const ID = '0bee00038172d18c';
 const UUID = '0bee0003-8172-d18c-0bee-00038172d18c';
 const CUSTOM = 'bee0aaaabbbbcccc';
+const V7 = '019ae11a-2b3c-7d4e-9f1a-001122334455';  // Firmware 0.11.0 on.
 
 const block = (src) => {
     const m = /\/\/ BEGIN FEED_RECEIVER_ID[\s\S]*?\/\/ END FEED_RECEIVER_ID/.exec(src);
@@ -31,7 +32,11 @@ test('UUID form matches the one the Beast feed sends and the whereplane link', (
     assert.strictEqual(receiverIdUuid(ID), UUID);
     assert.strictEqual(receiverIdUuid(ID.toUpperCase()), UUID);
     assert.ok(whereplaneMapUrl('feed.whereplane.xyz', 'BEAST', ID).endsWith(UUID));
-    for (const bad of ['', undefined, '0bee0003', `${ID}0`, '0bee00038172d18g']) assert.strictEqual(receiverIdUuid(bad), null);
+    assert.strictEqual(receiverIdUuid(V7.toUpperCase()), V7);
+    assert.strictEqual(receiverIdUuid(V7.replace(/-/g, '')), V7);
+    for (const bad of ['', undefined, '0bee0003', `${ID}0`, '0bee00038172d18g', V7.slice(1), `${V7}0`]) {
+        assert.strictEqual(receiverIdUuid(bad), null);
+    }
 });
 
 test('parses AT+FEED_RECEIVER_ID? lines', () => {
@@ -40,6 +45,9 @@ test('parses AT+FEED_RECEIVER_ID? lines', () => {
     // No EEPROM: no default.
     assert.deepStrictEqual(parseFeedReceiverIdLine(`FEED_RECEIVER_ID=0(INDEX),${ID}(RECEIVER_ID),(DEFAULT)`),
         { index: 0, id: ID, defaultId: '' });
+    // Firmware 0.11.0 on: a UUID, no default.
+    assert.deepStrictEqual(parseFeedReceiverIdLine(`+FEED_RECEIVER_ID=9(INDEX),${V7.toUpperCase()}(RECEIVER_ID)\r\n`),
+        { index: 9, id: V7, defaultId: null });
     assert.strictEqual(parseFeedReceiverIdLine('ERROR Unknown command'), null);
 });
 
@@ -137,6 +145,36 @@ test('inline edit validates 16 hex digits and sets the lower-case ID', async () 
     assert.deepStrictEqual(calls, [CUSTOM, 'DEFAULT']);
 });
 
+test('a UUID shows on one row, ↻ asks for a new one, and there is no device default', async () => {
+    const { ctx, dom } = load();
+    const el = dom.document.getElementById('feed-receiver-id');
+    const calls = [];
+    const NEXT = '019ae11a-ffff-7000-8000-000000000001';
+    const field = new ctx.ReceiverIdField(el, { id: V7, onSet: async (v) => { calls.push(v); return { id: NEXT, defaultId: null }; } });
+    assert.strictEqual(find(el, (e) => e.className === 'rid-hex').textContent, V7);
+    assert.strictEqual(find(el, (e) => e.className === 'rid-uuid'), undefined);
+    assert.strictEqual(button(el, '↺'), undefined);
+    await find(el, (e) => e.className === 'rid-btn rid-copy').onclick({ stopPropagation() {} });
+    assert.deepStrictEqual(dom.copied, [V7]);
+    await button(el, '↻').onclick();
+    assert.deepStrictEqual(calls, ['NEW']);
+    assert.strictEqual(find(el, (e) => e.className === 'rid-hex').textContent, NEXT);
+    // Edit takes a UUID, or 16 hex digits from older firmware.
+    button(el, '✎').onclick();
+    const input = find(el, (e) => e.tag === 'input');
+    for (const [value, ok] of [[V7.toUpperCase(), true], [ID, true], [V7.slice(2), false]]) {
+        input.value = value;
+        input.oninput();
+        assert.strictEqual(button(el, '✓').disabled, !ok, value);
+    }
+    input.value = ID;
+    input.oninput();
+    assert.strictEqual(find(el, (e) => e.className === 'rid-uuid').textContent, UUID);  // Preview while editing.
+    await button(el, '✓').onclick();
+    assert.deepStrictEqual(calls, ['NEW', ID]);
+    assert.strictEqual(field.editing, false);
+});
+
 test('a refused ID keeps the editor open with the reason', async () => {
     const { ctx, dom } = load();
     const el = dom.document.getElementById('feed-receiver-id');
@@ -202,6 +240,12 @@ test('feed cards show the ID; a click copies it without opening the editor', asy
     assert.deepStrictEqual(opened, []);
     card.setReceiverId(CUSTOM);
     assert.strictEqual(all(card.card).filter((e) => e.className === 'rid-chip').length, 1);
+    card.setReceiverId(V7);
+    const uuidChip = find(card.card, (e) => e.className === 'rid-chip');
+    assert.strictEqual(uuidChip.textContent, '019ae11a…');
+    assert.ok(uuidChip.title.includes(V7));
+    await uuidChip.onclick({ stopPropagation() {} });
+    assert.deepStrictEqual(dom.copied, [ID, V7]);
 });
 
 test('console feed editor queries and sets the ID over AT', () => {

@@ -19,8 +19,8 @@ TEST(Settings, DeviceInfoGetDefaultSSIDAndUID) {
     device_info.GetDefaultSSID(ssid_buf);
     EXPECT_STREQ(ssid_buf, (const char*)"ADSBee1090-0240907986541");
 
-    uint8_t uid_buf[SettingsManager::Settings::kFeedReceiverIDNumBytes];
-    device_info.GetDefaultFeedReceiverID(uid_buf);
+    uint8_t uid_buf[UUID::kLegacyNumBytes];
+    device_info.GetLegacyFeedReceiverID(uid_buf);
     EXPECT_EQ(uid_buf[0], 0xBE);
     EXPECT_EQ(uid_buf[1], 0xE0);
 
@@ -54,9 +54,9 @@ TEST(Settings, DeviceInfoSerialNumberAndProductName) {
     EXPECT_EQ(device_info.GetSerialNumber(), SettingsManager::DeviceInfo::kSerialNumberInvalid);
     strncpy(device_info.part_code, "010240002F-20240907-986541", SettingsManager::DeviceInfo::kPartCodeLen + 1);
     EXPECT_EQ(device_info.GetSerialNumber(), 240907986541ULL);  // YYYMMDD VVXXXX = 0240907 986541.
-    // Same value as the feed receiver ID's last 6 Bytes.
-    uint8_t uid[SettingsManager::Settings::kFeedReceiverIDNumBytes];
-    device_info.GetDefaultFeedReceiverID(uid);
+    // Same value as the legacy feed receiver ID's last 6 Bytes.
+    uint8_t uid[UUID::kLegacyNumBytes];
+    device_info.GetLegacyFeedReceiverID(uid);
     uint64_t uid_value = 0;
     for (uint16_t i = 2; i < 8; i++) uid_value = (uid_value << 8) | uid[i];
     EXPECT_EQ(device_info.GetSerialNumber(), uid_value);
@@ -96,8 +96,9 @@ TEST(SettingsMigration, LayoutLockedSizes) {
     EXPECT_EQ(sizeof(settings_v17::Settings), 1340u);
     EXPECT_EQ(sizeof(settings_v18::Settings), 1340u);
     EXPECT_EQ(sizeof(settings_v19::Settings), 1792u);
-    EXPECT_EQ(sizeof(SettingsManager::Settings), 1964u);
-    EXPECT_EQ(offsetof(settings_v19::Settings, swarm_token), offsetof(SettingsManager::Settings, swarm_token));
+    EXPECT_EQ(sizeof(settings_v21::Settings), 1964u);
+    EXPECT_EQ(sizeof(SettingsManager::Settings), 2044u);
+    EXPECT_EQ(offsetof(settings_v19::Settings, swarm_token), offsetof(settings_v21::Settings, swarm_token));
 
     EXPECT_EQ(sizeof(settings_v14::Settings), 1140u);
     EXPECT_EQ(sizeof(settings_v14::CoreNetworkSettings),
@@ -109,7 +110,21 @@ TEST(SettingsMigration, LayoutLockedSizes) {
               sizeof(SettingsManager::Settings::CoreNetworkSettings));
     EXPECT_EQ(sizeof(settings_v15::RxPosition), sizeof(SettingsManager::RxPosition));
 
-    EXPECT_EQ(offsetof(settings_v17::Settings, ip_mode), offsetof(SettingsManager::Settings, ip_mode));
+    EXPECT_EQ(offsetof(settings_v17::Settings, ip_mode), offsetof(settings_v21::Settings, ip_mode));
+}
+
+// Live settings in the v21 layout (v19 and v20 share its bytes up to their own end): each feed receiver ID's first 8
+// bytes.
+static void ToV21Layout(const SettingsManager::Settings& s, uint8_t* blob) {
+    const size_t head = offsetof(settings_v21::Settings, feed_receiver_ids);
+    const size_t tail = offsetof(settings_v21::Settings, mavlink_system_id);
+    const size_t live_tail = offsetof(SettingsManager::Settings, mavlink_system_id);
+    memcpy(blob, &s, head);
+    for (uint16_t i = 0; i < settings_v21::kMaxNumFeeds; i++) {
+        memcpy(blob + head + i * settings_v21::kFeedReceiverIDNumBytes, s.feed_receiver_ids[i],
+               settings_v21::kFeedReceiverIDNumBytes);
+    }
+    memcpy(blob + tail, reinterpret_cast<const uint8_t*>(&s) + live_tail, sizeof(settings_v21::Settings) - tail);
 }
 
 // Fields new in v14 (Remote ID transmit, GNSS) and v15 (feeds_enabled) must land on their defaults when migrating from
@@ -792,9 +807,12 @@ TEST(SettingsMigration, V19ToCurrentKeepsEverythingAndLeavesBLEOutputOff) {
     v19.filter_altitude_mode = kAltitudeFilterBetween;
     v19.swarm_enabled = true;
     strcpy(v19.swarm_token, "tok-1234");
+    uint8_t v21_layout[sizeof(settings_v21::Settings)];
+    ToV21Layout(v19, v21_layout);
     uint8_t blob[sizeof(SettingsManager::Settings)];
     memset(blob, 0xFF, sizeof(blob));
-    memcpy(blob, &v19, offsetof(settings_v19::Settings, swarm_token) + sizeof(settings_v19::Settings::swarm_token));
+    memcpy(blob, v21_layout,
+           offsetof(settings_v19::Settings, swarm_token) + sizeof(settings_v19::Settings::swarm_token));
 
     static SettingsManager::Settings out;
     out.ble_output_mode = SettingsManager::kBLEOutputGDL90;
@@ -1515,8 +1533,9 @@ TEST(SettingsMigration, V20ToCurrentKeepsEverythingAndLeavesBLEOutputOff) {
     ASSERT_EQ(ValidateIPv4Config(ip4), nullptr);
     ASSERT_EQ(ValidateIPv6Config(ip6), nullptr);
     uint8_t blob[sizeof(SettingsManager::Settings)];
-    memcpy(blob, &v20, sizeof(blob));
-    blob[offsetof(SettingsManager::Settings, ble_output_mode)] = 0xFF;
+    memset(blob, 0xFF, sizeof(blob));
+    ToV21Layout(v20, blob);
+    blob[offsetof(settings_v21::Settings, ble_output_mode)] = 0xFF;
     // v20 stored the receiver position in float degrees.
     settings_v20::RxPosition rx = {};
     rx.source = SettingsManager::RxPosition::kPositionSourceFixed;
@@ -1542,7 +1561,8 @@ TEST(SettingsMigration, V20ToCurrentKeepsEverythingAndLeavesBLEOutputOff) {
     const size_t lat_lon_offset = rx_offset + offsetof(settings_v20::RxPosition, latitude_deg);
     const size_t lat_lon_end = rx_offset + offsetof(settings_v20::RxPosition, gnss_altitude_ft);
     const size_t v20_end = offsetof(settings_v20::Settings, wifi_sta_ipv6) + sizeof(settings_v20::IPv6Config);
-    const uint8_t* out_bytes = reinterpret_cast<const uint8_t*>(&out);
+    uint8_t out_bytes[sizeof(settings_v21::Settings)];
+    ToV21Layout(out, out_bytes);
     EXPECT_EQ(memcmp(out_bytes + 4, blob + 4, lat_lon_offset - 4), 0);
     EXPECT_EQ(memcmp(out_bytes + lat_lon_end, blob + lat_lon_end, v20_end - lat_lon_end), 0);
     EXPECT_EQ(out.rx_position.icao_address, 0xBEE001u);
@@ -1825,4 +1845,69 @@ TEST(SettingsMigration, StoredIPModeIsKeptOnUpgrade) {
         ASSERT_TRUE(SettingsMigrator::Migrate(blob, sizeof(blob), version, out));
         EXPECT_EQ(out.ip_mode, SettingsManager::kIPModeIPv6) << version;
     }
+}
+
+TEST(SettingsMigration, V21ToCurrentKeepsEverythingAndTheFeedsUUIDs) {
+    // A v21 blob as 0.10.0-rc2 wrote it: 8-byte feed receiver IDs.
+    static SettingsManager::Settings v21;
+    v21 = SettingsManager::Settings();
+    v21.settings_version = 21;
+    strcpy(v21.core_network_settings.hostname, "hangar-bee");
+    v21.core_network_settings.UpdateCRC32();
+    strcpy(v21.feed_uris[9], "feed.adsb.fi");
+    v21.mavlink_system_id = 9;
+    v21.rx_position.icao_address = 0xBEE001;
+    strcpy(v21.swarm_token, "tok-1234");
+    v21.ble_output_mode = SettingsManager::kBLEOutputGDL90;
+    const uint8_t legacy[8] = {0xBE, 0xE0, 0x00, 0x38, 0x15, 0x63, 0x1A, 0x2D};
+    for (uint16_t i = 0; i < SettingsManager::Settings::kMaxNumFeeds; i++) {
+        memcpy(v21.feed_receiver_ids[i], legacy, sizeof(legacy));
+        v21.feed_receiver_ids[i][7] += i;
+    }
+    uint8_t blob[sizeof(SettingsManager::Settings)];
+    memset(blob, 0xFF, sizeof(blob));
+    ToV21Layout(v21, blob);
+
+    static SettingsManager::Settings out;
+    ASSERT_TRUE(SettingsMigrator::Migrate(blob, sizeof(settings_v21::Settings), 21, out));
+    EXPECT_EQ(out.settings_version, kSettingsVersion);
+    // Every v21 byte after the version is kept (IDs: their first 8 bytes).
+    uint8_t out_v21[sizeof(settings_v21::Settings)];
+    ToV21Layout(out, out_v21);
+    EXPECT_EQ(memcmp(out_v21 + 4, blob + 4, sizeof(out_v21) - 4), 0);
+    EXPECT_STREQ(out.feed_uris[9], "feed.adsb.fi");
+    EXPECT_EQ(out.mavlink_system_id, 9);
+    EXPECT_EQ(out.rx_position.icao_address, 0xBEE001u);
+    EXPECT_STREQ(out.swarm_token, "tok-1234");
+    EXPECT_EQ(out.ble_output_mode, SettingsManager::kBLEOutputGDL90);
+    // Each feed sends the UUID it sent before.
+    char uuid[SettingsManager::kReceiverIDStrLen + 1];
+    SettingsManager::ReceiverIDToStr(out.feed_receiver_ids[0], uuid);
+    EXPECT_STREQ(uuid, "bee00038-1563-1a2d-bee0-003815631a2d");
+    SettingsManager::ReceiverIDToStr(out.feed_receiver_ids[9], uuid);
+    EXPECT_STREQ(uuid, "bee00038-1563-1a36-bee0-003815631a36");
+
+    SettingsManager manager;
+    manager.settings = out;
+    EXPECT_FALSE(manager.Sanitize());
+    EXPECT_FALSE(SettingsMigrator::Migrate(blob, sizeof(settings_v21::Settings) - 1, 21, out));
+    EXPECT_FALSE(SettingsMigrator::Migrate(blob, sizeof(blob), kSettingsVersion, out));
+}
+
+TEST(Settings, ManufactureDateIsTheFeedUUIDTimestamp) {
+    SettingsManager::DeviceInfo device_info;
+    EXPECT_EQ(device_info.GetManufactureDateUnixMs(), 0u);  // Unprovisioned.
+    strncpy(device_info.part_code, "010240002F-20240907-986541", SettingsManager::DeviceInfo::kPartCodeLen + 1);
+    EXPECT_EQ(device_info.GetManufactureDateUnixMs(), 1725667200000ULL);  // 2024-09-07T00:00:00Z.
+    strncpy(device_info.part_code, "010240002F-20241307-986541", SettingsManager::DeviceInfo::kPartCodeLen + 1);
+    EXPECT_EQ(device_info.GetManufactureDateUnixMs(), 0u);  // Month 13.
+}
+
+TEST(Settings, FeedReceiverIDsAreUUIDStrings) {
+    uint8_t id[UUID::kNumBytes];
+    for (uint16_t i = 0; i < UUID::kNumBytes; i++) id[i] = 0xF0 | i;
+    char str[SettingsManager::kReceiverIDStrLen + 1];
+    memset(str, 'x', sizeof(str));
+    SettingsManager::ReceiverIDToStr(id, str);
+    EXPECT_STREQ(str, "f0f1f2f3-f4f5-f6f7-f8f9-fafbfcfdfeff");
 }

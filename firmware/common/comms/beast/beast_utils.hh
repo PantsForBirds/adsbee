@@ -111,7 +111,7 @@ constexpr int32_t kGPSTimeRateMax = 0x7FFFFF;
 constexpr uint16_t kGPSTimeBeastFrameMaxLenBytes = 2 + 1 + 2 * 15 + 1;  // [Bytes] 34
 
 constexpr uint16_t kUuidNumChars = 36;
-constexpr uint16_t kReceiverIDLenBytes = 8;
+constexpr uint16_t kReceiverIDLenBytes = 8;  // readsb's 0xe3 receiver ID: the first 8 bytes of the feed UUID.
 
 enum BeastFrameType {
     kBeastFrameTypeInvalid = 0x0,
@@ -170,7 +170,12 @@ BeastFrameType GetBeastFrameType(RawModeSPacket packet);
  */
 uint16_t WriteBufferWithBeastEscapes(uint8_t to_buf[], const uint8_t from_buf[], uint16_t from_buf_num_bytes);
 
-uint16_t BuildFeedStartFrame(uint8_t *beast_frame_buf, uint8_t *receiver_id);
+/**
+ * Writes the 0xe4 frame that starts a feed: the feed's UUID as 36 ASCII characters.
+ * @param[in] receiver_id 16-byte UUID, MSB first.
+ * @retval Number of bytes written (2 + kUuidNumChars).
+ */
+uint16_t BuildFeedStartFrame(uint8_t *beast_frame_buf, const uint8_t *receiver_id);
 
 /**
  * Writes the Beast power byte for a level in dBm: 61-entry table over -100 to -40 dBm, INT16_MIN (no level) as 0.
@@ -187,11 +192,11 @@ uint16_t WriteRSSIdBmAsBeastPowerLevel(uint8_t *buf, int16_t rssi_dbm);
 uint16_t BuildModeSBeastFrame(uint8_t *beast_frame_buf, const DecodedModeSPacket &packet);
 
 /**
- * Sends an Ingest Beast frame (0xe3) with a 16-Byte receiver ID prepended. This type of frame is used by readsb when
+ * Sends an Ingest Beast frame (0xe3) with an 8-Byte receiver ID prepended. This type of frame is used by readsb when
  * forwarding messages internally. For feeding, see BuildModeSBeastFrame.
  * @param[out] beast_frame_buf Pointer to byte buffer to fill with payload.
  * @param[in] packet Reference to DecodedModeSPacket to convert.
- * @param[in] receiver_id Pointer to 16-Byte receiver ID.
+ * @param[in] receiver_id Pointer to the feed UUID; its first kReceiverIDLenBytes are sent.
  * @retval Number of bytes written to beast_frame_buf.
  */
 uint16_t BuildModeSIngestBeastFrame(uint8_t *beast_frame_buf, const DecodedModeSPacket &packet,

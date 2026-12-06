@@ -17,9 +17,11 @@ static const int kMQTTOutboxMaxBytesPSRAM = 32768;
 static const int kMQTTOutboxMaxBytesInternal = 8192;
 static const char kMQTTDefaultTopicPrefix[] = "adsbee";
 static const char kMQTTDefaultWebSocketPath[] = "/mqtt";
+// Topics name the receiver by the first 16 hex digits of feed 0's UUID: readsb's receiver ID, and the whole receiver ID
+// of firmware before 0.11.0, so migrated units keep their topics.
+static const uint16_t kMQTTTopicReceiverIDLen = 2 * UUID::kLegacyNumBytes;
 static const uint16_t kMQTTTopicMaxLen = SettingsManager::Settings::kMQTTTopicPrefixMaxLen + 1 +
-                                         2 * SettingsManager::Settings::kFeedReceiverIDNumBytes + 1 +
-                                         SettingsManager::kReportingProtocolStrMaxLen;
+                                         kMQTTTopicReceiverIDLen + 1 + SettingsManager::kReportingProtocolStrMaxLen;
 
 static void mqtt_event_handler(void* handler_args, esp_event_base_t base, int32_t event_id, void* event_data) {
     comms_manager.MQTTEventHandler(event_id, static_cast<esp_mqtt_event_handle_t>(event_data));
@@ -27,10 +29,11 @@ static void mqtt_event_handler(void* handler_args, esp_event_base_t base, int32_
 
 void CommsManager::MQTTTopic(const char* suffix, char* topic, size_t topic_size) {
     const char* prefix = settings_manager.settings.mqtt_broker.topic_prefix;
-    // Every feed slot carries the device's receiver ID.
-    char receiver_id[2 * SettingsManager::Settings::kFeedReceiverIDNumBytes + 1];
+    char receiver_id[SettingsManager::kReceiverIDStrLen + 1];
     SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[0], receiver_id);
-    snprintf(topic, topic_size, "%s/%s/%s", prefix[0] ? prefix : kMQTTDefaultTopicPrefix, receiver_id, suffix);
+    // xxxxxxxx-xxxx-xxxx-...: the first 16 hex digits without dashes.
+    snprintf(topic, topic_size, "%s/%.8s%.4s%.4s/%s", prefix[0] ? prefix : kMQTTDefaultTopicPrefix, receiver_id,
+             receiver_id + 9, receiver_id + 14, suffix);
 }
 
 uint32_t CommsManager::MQTTConfigCRC() {
@@ -61,12 +64,12 @@ void CommsManager::UpdateMQTTClient() {
     mqtt_config_crc_ = MQTTConfigCRC();
 
     const SettingsManager::Settings::MQTTBroker& mqtt = s.mqtt_broker;
-    char receiver_id[2 * SettingsManager::Settings::kFeedReceiverIDNumBytes + 1];
+    char receiver_id[SettingsManager::kReceiverIDStrLen + 1];
     SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[0], receiver_id);
     // MQTT 3.1.1 brokers must accept client IDs of up to 23 characters, so this takes the last 12 hex digits of the
-    // receiver ID.
+    // UUID (random in a version 7 UUID; the same as before 0.11.0 in a migrated one).
     char client_id[24];
-    snprintf(client_id, sizeof(client_id), "adsbee-%.12s", receiver_id + 4);
+    snprintf(client_id, sizeof(client_id), "adsbee-%.12s", receiver_id + SettingsManager::kReceiverIDStrLen - 12);
     char status_topic[kMQTTTopicMaxLen + 1];
     MQTTTopic("status", status_topic, sizeof(status_topic));
 
