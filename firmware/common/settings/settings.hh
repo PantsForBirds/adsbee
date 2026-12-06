@@ -208,6 +208,8 @@ class SettingsManager {
         }
     };
 
+    struct DeviceInfo;  // Below.
+
     // This struct contains nonvolatile settings that should persist across reboots but may be overwritten during a
     // firmware upgrade if the format of the settings struct changes.
     struct alignas(4) Settings {
@@ -475,6 +477,15 @@ class SettingsManager {
         /**
          * Default constructor.
          */
+        /**
+         * Every feed's default receiver ID: this device's own (DeviceInfo::GetDeviceFeedReceiverID()), the UUID
+         * firmware before 0.11.0 sent, so aggregators such as whereplane.xyz keep knowing new and reset units. A
+         * random UUID only on request (AT+FEED_RECEIVER_ID=<index>,NEW).
+         */
+        void SetDeviceFeedReceiverIDs(const DeviceInfo& device_info) {
+            for (uint16_t i = 0; i < kMaxNumFeeds; i++) device_info.GetDeviceFeedReceiverID(feed_receiver_ids[i]);
+        }
+
         Settings() {
             // Remote ID transmit identity strings default to empty: an empty UAS ID means "derive from this device's
             // serial number at runtime" (see the Remote ID transmitter), and an empty operator ID suppresses the
@@ -511,13 +522,13 @@ class SettingsManager {
                 feed_is_active[i] = false;
                 feed_protocols[i] = kNoReports;
                 feed_transports[i] = kFeedTransportTCP;
-#ifdef ON_PICO
-                NewFeedReceiverID(device_info, feed_receiver_ids[i]);
-#else
-                // The ESP32 gets the RP2040's.
-                memset(feed_receiver_ids[i], 0, kFeedReceiverIDNumBytes);
-#endif
             }
+#ifdef ON_PICO
+            SetDeviceFeedReceiverIDs(device_info);
+#else
+            // The ESP32 gets the RP2040's.
+            memset(feed_receiver_ids, 0, sizeof(feed_receiver_ids));
+#endif
 
             // Set default feed URIs.
             // adsb.fi: feed.adsb.fi:30004, Beast
@@ -640,6 +651,17 @@ class SettingsManager {
             for (uint16_t i = 0; i < 6; i++) {
                 buf[2 + i] = (uid_value >> (8 * (5 - i))) & 0xFF;
             }
+        }
+
+        /**
+         * Writes this device's own feed receiver ID, the default of every feed: the UUID firmware before 1090 0.11.0
+         * sent for GetLegacyFeedReceiverID(), its 8 bytes twice (bee0xxxx-xxxx-xxxx-bee0-xxxxxxxxxxxx).
+         * @param[out] buf At least UUID::kNumBytes bytes.
+         */
+        void GetDeviceFeedReceiverID(uint8_t* buf) const {
+            uint8_t legacy_id[UUID::kLegacyNumBytes];
+            GetLegacyFeedReceiverID(legacy_id);
+            UUID::FromLegacyID(legacy_id, buf);
         }
 
         /**

@@ -33,6 +33,47 @@ TEST(Settings, DeviceInfoGetDefaultSSIDAndUID) {
     EXPECT_EQ(uid_buf[7], uid_val & 0xFF);
 }
 
+// What firmware before 0.11.0 sent in the Beast 0xE4 frame for its default ID (BuildFeedStartFrame then).
+static std::string OldFirmwareFeedUUID(const uint8_t id[8]) {
+    char uuid[37];
+    snprintf(uuid, sizeof(uuid), "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", id[0], id[1],
+             id[2], id[3], id[4], id[5], id[6], id[7], id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7]);
+    return uuid;
+}
+
+TEST(Settings, DefaultFeedReceiverIDsAreTheDeviceIDOldFirmwareSent) {
+    // whereplane.xyz must keep knowing new and reset units: their default ID is the one older firmware sent.
+    for (const char* part_code : {"010240002F-20240907-986541", "010260008B-20261113-000001",
+                                  "010250002F-20250613-000042"}) {
+        SettingsManager::DeviceInfo device_info;
+        strncpy(device_info.part_code, part_code, SettingsManager::DeviceInfo::kPartCodeLen + 1);
+        uint8_t legacy[UUID::kLegacyNumBytes];
+        device_info.GetLegacyFeedReceiverID(legacy);
+        const std::string old_uuid = OldFirmwareFeedUUID(legacy);
+        EXPECT_EQ(old_uuid.substr(0, 4), "bee0");
+        EXPECT_EQ(old_uuid.substr(19, 4), "bee0");
+
+        SettingsManager::Settings settings;  // What a new unit and AT+SETTINGS=RESET start from.
+        settings.SetDeviceFeedReceiverIDs(device_info);
+        uint8_t device_id[UUID::kNumBytes];
+        device_info.GetDeviceFeedReceiverID(device_id);
+        for (uint16_t i = 0; i < SettingsManager::Settings::kMaxNumFeeds; i++) {
+            EXPECT_EQ(memcmp(settings.feed_receiver_ids[i], device_id, UUID::kNumBytes), 0) << part_code << " " << i;
+            char str[SettingsManager::kReceiverIDStrLen + 1];
+            SettingsManager::ReceiverIDToStr(settings.feed_receiver_ids[i], str);
+            EXPECT_EQ(std::string(str), old_uuid) << part_code;
+        }
+    }
+    // Blank part code: the bee00000-0000-0000-bee0-000000000000 such units always sent.
+    SettingsManager::DeviceInfo blank;
+    memset(blank.part_code, 0, sizeof(blank.part_code));
+    uint8_t id[UUID::kNumBytes];
+    blank.GetDeviceFeedReceiverID(id);
+    char str[SettingsManager::kReceiverIDStrLen + 1];
+    SettingsManager::ReceiverIDToStr(id, str);
+    EXPECT_STREQ(str, "bee00000-0000-0000-bee0-000000000000");
+}
+
 TEST(Settings, DeviceInfoPartCodeIsValid) {
     SettingsManager::DeviceInfo device_info;
     EXPECT_FALSE(device_info.PartCodeIsValid());  // Empty.

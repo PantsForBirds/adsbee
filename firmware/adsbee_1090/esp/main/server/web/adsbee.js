@@ -590,7 +590,8 @@ const LEGACY_RECEIVER_ID_RE = /^[0-9a-f]{16}$/i;
 const RECEIVER_ID_TIP = 'Receiver ID this feed sends. Aggregators (adsb.fi, adsb.lol, airplanes.live...) tell '
     + 'receivers apart by it. Feed 0\'s also names the MQTT topics.';
 const RECEIVER_UUID_TIP = 'The ID as a UUID: whereplane.xyz, readsb and tar1090 show this form.';
-const RECEIVER_ID_NEW_TIP = 'New random UUID (version 7). Aggregators then see a new receiver.';
+const RECEIVER_ID_NEW_TIP = 'New random UUID (version 7). Aggregators then see a new receiver; ↺ goes back to this '
+    + 'device\'s own ID, the default.';
 
 /** The UUID a feed sends for a receiver ID (BeastReporter::BuildFeedStartFrame), or null. */
 function receiverIdUuid(id) {
@@ -602,11 +603,12 @@ function receiverIdUuid(id) {
 }
 
 /**
- * {index, id, defaultId} from an AT+FEED_RECEIVER_ID? line, or null. defaultId: null from firmware 0.11.0 on (no
- * default), '' if older firmware can't tell.
+ * {index, id, defaultId} from an AT+FEED_RECEIVER_ID? line, or null. defaultId: '' if the device can't tell, null if it
+ * doesn't say (0.11.0 test builds).
  */
 function parseFeedReceiverIdLine(text) {
-    const m = /FEED_RECEIVER_ID=(\d+)\(INDEX\),([0-9a-fA-F-]*)\(RECEIVER_ID\)(?:,([0-9a-fA-F]*)\(DEFAULT\))?/.exec(text);
+    const m = /FEED_RECEIVER_ID=(\d+)\(INDEX\),([0-9a-fA-F-]*)\(RECEIVER_ID\)(?:,([0-9a-fA-F-]*)\(DEFAULT\))?/
+        .exec(text);
     return m ? { index: Number(m[1]), id: m[2].toLowerCase(), defaultId: m[3] === undefined ? null : m[3].toLowerCase() }
         : null;
 }
@@ -672,9 +674,9 @@ function receiverIdChip(id) {
 }
 
 /**
- * Receiver ID in the feed editor: the UUID with a copy button, ✎ inline edit, ↻ a new random UUID. Firmware before
- * 0.11.0: the 16 hex digits too, and ↺ back to the device default. onSet(value) gets a UUID, 16 hex digits, 'NEW' or
- * 'DEFAULT', and resolves to {id, defaultId} as the device now reports them.
+ * Receiver ID in the feed editor: the UUID with a copy button, ✎ inline edit, ↻ a new random UUID, ↺ back to the
+ * device's own ID (the default). Firmware before 0.11.0: the 16 hex digits too, and no ↻. onSet(value) gets a
+ * UUID, 16 hex digits, 'NEW' or 'DEFAULT', and resolves to {id, defaultId} as the device now reports them.
  */
 class ReceiverIdField {
     constructor(el, { id, defaultId = null, onSet }) {

@@ -18,7 +18,7 @@ static const int kMQTTOutboxMaxBytesInternal = 8192;
 static const char kMQTTDefaultTopicPrefix[] = "adsbee";
 static const char kMQTTDefaultWebSocketPath[] = "/mqtt";
 // Topics name the receiver by the first 16 hex digits of feed 0's UUID: readsb's receiver ID, and the whole receiver ID
-// of firmware before 0.11.0, so migrated units keep their topics.
+// of firmware before 0.11.0, so units on the device's own ID (the default) keep their topics.
 static const uint16_t kMQTTTopicReceiverIDLen = 2 * UUID::kLegacyNumBytes;
 static const uint16_t kMQTTTopicMaxLen = SettingsManager::Settings::kMQTTTopicPrefixMaxLen + 1 +
                                          kMQTTTopicReceiverIDLen + 1 + SettingsManager::kReportingProtocolStrMaxLen;
@@ -67,7 +67,7 @@ void CommsManager::UpdateMQTTClient() {
     char receiver_id[SettingsManager::kReceiverIDStrLen + 1];
     SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[0], receiver_id);
     // MQTT 3.1.1 brokers must accept client IDs of up to 23 characters, so this takes the last 12 hex digits of the
-    // UUID (random in a version 7 UUID; the same as before 0.11.0 in a migrated one).
+    // UUID (the same as before 0.11.0 for the device's own ID; random in a version 7 UUID).
     char client_id[24];
     snprintf(client_id, sizeof(client_id), "adsbee-%.12s", receiver_id + SettingsManager::kReceiverIDStrLen - 12);
     char status_topic[kMQTTTopicMaxLen + 1];

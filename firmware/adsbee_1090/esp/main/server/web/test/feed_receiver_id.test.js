@@ -45,8 +45,12 @@ test('parses AT+FEED_RECEIVER_ID? lines', () => {
     // No EEPROM: no default.
     assert.deepStrictEqual(parseFeedReceiverIdLine(`FEED_RECEIVER_ID=0(INDEX),${ID}(RECEIVER_ID),(DEFAULT)`),
         { index: 0, id: ID, defaultId: '' });
-    // Firmware 0.11.0 on: a UUID, no default.
-    assert.deepStrictEqual(parseFeedReceiverIdLine(`+FEED_RECEIVER_ID=9(INDEX),${V7.toUpperCase()}(RECEIVER_ID)\r\n`),
+    // Firmware 0.11.0 on: UUIDs, the default being the device's own (the UUID older firmware sent).
+    const line = `+FEED_RECEIVER_ID=9(INDEX),${V7.toUpperCase()}(RECEIVER_ID),${UUID}(DEFAULT)\r\n`;
+    assert.deepStrictEqual(parseFeedReceiverIdLine(line), { index: 9, id: V7, defaultId: UUID });
+    assert.deepStrictEqual(parseFeedReceiverIdLine(`+FEED_RECEIVER_ID=1(INDEX),${UUID}(RECEIVER_ID),(DEFAULT)`),
+        { index: 1, id: UUID, defaultId: '' });
+    assert.deepStrictEqual(parseFeedReceiverIdLine(`+FEED_RECEIVER_ID=9(INDEX),${V7}(RECEIVER_ID)`),
         { index: 9, id: V7, defaultId: null });
     assert.strictEqual(parseFeedReceiverIdLine('ERROR Unknown command'), null);
 });
@@ -145,7 +149,7 @@ test('inline edit validates 16 hex digits and sets the lower-case ID', async () 
     assert.deepStrictEqual(calls, [CUSTOM, 'DEFAULT']);
 });
 
-test('a UUID shows on one row, ↻ asks for a new one, and there is no device default', async () => {
+test('a UUID shows on one row, ↻ asks for a new one; no ↺ without a device default', async () => {
     const { ctx, dom } = load();
     const el = dom.document.getElementById('feed-receiver-id');
     const calls = [];
@@ -173,6 +177,27 @@ test('a UUID shows on one row, ↻ asks for a new one, and there is no device de
     await button(el, '✓').onclick();
     assert.deepStrictEqual(calls, ['NEW', ID]);
     assert.strictEqual(field.editing, false);
+});
+
+test('UUID firmware: ↺ goes back to the device default, the UUID older firmware sent', async () => {
+    const { ctx, dom } = load();
+    const el = dom.document.getElementById('feed-receiver-id');
+    const calls = [];
+    const field = new ctx.ReceiverIdField(el, { id: UUID, defaultId: UUID, onSet: async (v) => {
+        calls.push(v);
+        return { id: v === 'NEW' ? V7 : UUID, defaultId: UUID };
+    } });
+    assert.strictEqual(find(el, (e) => e.className === 'rid-hex').textContent, UUID);
+    assert.strictEqual(button(el, '↺').disabled, true);  // Already the default.
+    assert.strictEqual(find(el, (e) => e.className === 'rid-custom'), undefined);
+    await button(el, '↻').onclick();
+    assert.strictEqual(find(el, (e) => e.className === 'rid-hex').textContent, V7);
+    assert.strictEqual(button(el, '↺').disabled, false);
+    assert.ok(find(el, (e) => e.className === 'rid-custom'));
+    await button(el, '↺').onclick();
+    assert.deepStrictEqual(calls, ['NEW', 'DEFAULT']);
+    assert.strictEqual(field.id, UUID);
+    assert.strictEqual(button(el, '↺').disabled, true);
 });
 
 test('a refused ID keeps the editor open with the reason', async () => {
