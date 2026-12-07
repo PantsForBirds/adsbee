@@ -25,8 +25,7 @@ measured; the release notes' Testing section comes from this report.
 - **Bench ICAO addresses only: `0xBEE000`-`0xBEE0FF`**, a block ICAO Annex 10 allocates to no state.
   Check a public aggregator for the block before and after RF (command in
   [`ci/hil/README.md`](../ci/hil/README.md)). Max 0 dBm into any receiver; sweeps run from below
-  sensitivity up to 0 dBm. Never
-  transmit from a 1421.
+  sensitivity up to 0 dBm. Never transmit from a 1421.
 - **Coprocessor reflash:** the RP2040 reflashes the ESP32 and CC1312 only when the version number
   changes. When two images share a version, send `AT+ESP32_FLASH` after the UF2.
 - **Remote ID:** bench UAS IDs only (`ADSBEEBENCHA`/`B`), never with a position
