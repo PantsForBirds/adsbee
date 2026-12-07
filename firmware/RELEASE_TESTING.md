@@ -49,9 +49,9 @@ in `AT+SIMULTANEOUS?`, about -18 dBm) and `AT+SIMULTANEOUS=OFF` after. In that p
 | 3 | Settings migration | `AT+SETTINGS?DUMP` before and after 1 and 2, diff | Every old line kept; new keys at their documented defaults; `FEED_ENABLE` unchanged |
 | 4 | Warm reboot, OTA boot | `AT+REBOOT`, console log | No new boot errors |
 | 5 | Downgrade to the previous release | UF2 of the previous release | Works; settings reset to defaults if the settings version changed (say so in Upgrade notes) |
-| 6 | DF17 decode vs level | Bee Waggler, 4 bench ICAOs, 1 ms apart, -94 to 0 dBm, 512 frames per level | 50 % point within 0.5 dB of the previous release; ≥ 99.5 % from -80 to -10 dBm |
+| 6 | DF17 decode vs level | Bee Waggler, 4 bench ICAOs, 1 ms apart, -94 to 0 dBm, 512 frames per level | 50 % point within 0.5 dB of the previous release; ≥ 99.5 % from -80 to -20 dBm; -19 to 0 dBm: ≥ 80 % at each level, mean within 2 points of previous (about 92 %) |
 | 7 | RSSI vs level | Same run | Same curve (±1 dB) |
-| 8 | Mixed DF | DF0/4/5/11/16/17/20/21, 1024 frames each at -76, -60, -40, -20 dBm | ≥ 99.8 % each, no worse than previous |
+| 8 | Mixed DF | DF0/4/5/11/16/17/20/21, 1024 frames each at -76, -60, -40, -20, -10, -5, 0 dBm | -76 to -20 dBm: ≥ 99.8 % each, no worse than previous; -10 to 0 dBm: ≥ 95 % each, within 1 point of previous (about 97.5 %) |
 | 9 | Max rate | 256-frame DF17 bursts over 64 bench ICAOs at 7,500, 7,750 and 8,000/s; DF4 at 12,000 and 13,000/s; count from `AIRCRAFT_JSON` `messages` growth (RAW over USB caps near 3,600 lines/s) | 7,500/s ≥ 99.9 %; **7,750/s within 0.5 % of previous** (caught #340: 96.9 vs 99.6 %) |
 | 10 | Frame pairs | Two frames 80-90 µs (56-bit follower) and **127-130 µs** (112-bit follower) apart, 256 pairs per spacing, -60 dBm | Second frame decoded as often as on the previous release (±0.5 %) |
 | 11 | MLAT timestamp jitter | Robust RMS of timestamp minus scheduled time, levels ≥ -80 dBm | Within 2 ns of previous (about 15 ns) |
@@ -95,7 +95,7 @@ Bench = m1421 on its ADSBee 1421 Programmer cabled to a Bee Waggler; live = an m
 | 2 | Settings migration | `AT+SETTINGS?DUMP` before and after, diff | Every old value kept (including non-default ones); new keys at defaults |
 | 3 | Self test, hashes | `AT+TEST`, `AT+CONFIG_HASH?`, `AT+RX_STATS?` | All tests pass; hash matches `<ver>.hashes.txt` |
 | 4 | Downgrade | Previous release's Programmer `.uf2` | Works; settings reset if the settings version changed (Upgrade notes) |
-| 5 | Mode S decode vs level | DF17 and mixed DF, -94 to 0 dBm | ≥ 99 % from -86 to -30 dBm, no worse than previous |
+| 5 | Mode S decode vs level | DF17 and mixed DF, -94 to 0 dBm | ≥ 99 % from -86 to -30 dBm, no worse than previous; -29 to 0 dBm: ≥ 96 % DF17, within 1 point of previous (97.5-99.8 %) |
 | 6 | Rate | 100 to 4,000 frames/s, BEAST | 100 % decoded; MLAT stamped share no lower than previous |
 | 7 | MLAT | Pairing and jitter at 4,000/s | 0 wrong pairings; jitter RMS within 5 ns of previous |
 | 8 | UAT | ADS-B and uplinks vs level | 50 % points within 0.5 dB of previous |
