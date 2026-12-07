@@ -201,7 +201,8 @@ uint32_t OldGDL90(float deg) { return static_cast<int32_t>(deg * 46603.3777778f)
 }  // namespace
 
 TEST(AWBPositions, GDL90LatLonIsAWBRoundedTo24Bits) {
-    GDL90Reporter gdl90;
+    const BaroAltitude no_baro_altitude;
+    GDL90Reporter gdl90(no_baro_altitude);
     std::mt19937 rng(13);
     int differ = 0, total = 0;
     for (int i = 0; i < 20000; i++) {

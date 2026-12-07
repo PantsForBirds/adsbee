@@ -4,7 +4,8 @@
 #include "gtest/gtest.h"
 #include "unit_conversions.hh"
 
-GDL90Reporter gdl90;
+static const BaroAltitude kNoBaroAltitude;  // Empty: never available.
+GDL90Reporter gdl90(kNoBaroAltitude);
 
 TEST(GDL90Utils, TestWriteBufferWithEscapes) {
     uint8_t to_buf[GDL90Reporter::kGDL90MessageMaxLenBytes];

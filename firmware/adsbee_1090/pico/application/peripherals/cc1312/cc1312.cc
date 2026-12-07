@@ -224,23 +224,27 @@ bool CC1312::ApplicationIsUpToDate() {
 }
 
 bool CC1312::ProbeApplication() {
+    using SCResponsePacket = SPICoprocessorPacket::SCResponsePacket;
     static SPICoprocessorPacket::SCReadRequestPacket request_packet;
-    static SPICoprocessorPacket::SCResponsePacket response_packet;
-    const uint16_t len = sizeof(ObjectDictionary::SubGHzDeviceStatus);
+    // Only the device status is read here, so read the reply into a buffer sized for it rather than a full
+    // SCResponsePacket (~2 kB of RAM kept for this one boot-time read). On the wire: cmd | status | CRC16.
+    constexpr uint16_t kLen = sizeof(ObjectDictionary::SubGHzDeviceStatus);
+    constexpr uint16_t kResponseLenBytes = SCResponsePacket::kDataOffsetBytes + kLen + SCResponsePacket::kCRCLenBytes;
+    static_assert(kLen <= SCResponsePacket::kDataMaxLenBytes);
+    uint8_t response_buf[kResponseLenBytes];
     request_packet.cmd = ObjectDictionary::SCCommand::kCmdReadFromSlave;
     request_packet.addr = ObjectDictionary::Address::kAddrDeviceStatus;
     request_packet.offset = 0;
-    request_packet.len = len;
+    request_packet.len = kLen;
     request_packet.PopulateCRC();
     if (SPIWriteBlocking(request_packet.GetBuf(), request_packet.GetBufLenBytes()) < 0) return false;
     if (!SPIWaitForHandshake()) return false;  // Application not serving SPI yet.
-    response_packet.data_len_bytes = len;
-    if (SPIReadBlocking(response_packet.GetBuf(),
-                        SPICoprocessorPacket::SCResponsePacket::GetBufLenForPayloadLenBytes(len)) < 0) {
-        return false;
-    }
-    return response_packet.IsValid() && response_packet.cmd == ObjectDictionary::SCCommand::kCmdDataBlock &&
-           response_packet.data_len_bytes == len;
+    if (SPIReadBlocking(response_buf, kResponseLenBytes) < 0) return false;
+    // Same checks as SCResponsePacket::IsValid() and the command check on a full packet.
+    uint16_t crc;
+    memcpy(&crc, response_buf + kResponseLenBytes - SCResponsePacket::kCRCLenBytes, sizeof(crc));
+    return response_buf[0] == ObjectDictionary::SCCommand::kCmdDataBlock &&
+           CalculateCRC16(response_buf, kResponseLenBytes - SCResponsePacket::kCRCLenBytes) == crc;
 }
 
 bool CC1312::BootloaderCommandBankErase() {

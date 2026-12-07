@@ -31,7 +31,7 @@ AircraftDictionary& aircraft_dictionary = adsbee_server.aircraft_dictionary;
 AircraftDictionary& aircraft_dictionary = adsbee.aircraft_dictionary;
 #endif
 
-GDL90Reporter gdl90;
+GDL90Reporter gdl90(aircraft_dictionary.baro_altitude);
 static ASTERIXReporter::TrackNumbers asterix_track_numbers;
 
 // The GNSS fix and the selected receiver position, which the RP2040 owns and sends to the ESP32 in its status.
@@ -844,7 +844,6 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         GDL90Reporter::GDL90TargetReportData ownship_data;
         bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rx_position, rx_position_available,
                                                                    gnss_fix, aircraft_dictionary.baro_altitude);
-        gdl90.baro_altitude = aircraft_dictionary.baro_altitude;
         gdl90_ownship_icao_ = AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available);
 
         gdl90.gnss_position_valid = have_position;
