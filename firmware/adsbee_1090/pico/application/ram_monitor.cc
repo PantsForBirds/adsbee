@@ -8,12 +8,8 @@ extern "C" {
 extern char __StackLimit, __StackTop, __StackOneTop, __scratch_x_end__, __scratch_y_end__;
 }
 
-/**
- * newlib's malloc grows the heap with sbrk() in whole pages of sysconf(_SC_PAGESIZE) bytes (4096 in newlib) and aligns
- * the break to a page boundary of the absolute address. With no MMU that only parks up to 4 kB of unused heap between
- * the heap and core 0's stack, and how much depends on where the static data happens to end (0.10.0-rc2: 48 B,
- * 0.10.0-rc3: 3568 B). A small page makes the heap end where its chunks end. malloc is the only caller.
- */
+// newlib's malloc grows the heap in sysconf(_SC_PAGESIZE) steps (4 kB); without an MMU that strands up to 4 kB
+// past the last chunk. A 64 B page ends the heap where its chunks end. malloc is the only caller.
 extern "C" long sysconf(int name) {
     constexpr long kMallocPageBytes = 64;  // A power of two, at least malloc's 8 byte alignment.
     if (name == _SC_PAGESIZE) return kMallocPageBytes;
