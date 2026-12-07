@@ -46,6 +46,9 @@ contents), and the footer's `Document Version` must match the newest revision na
 - Present (released): add a new revision named today's date and list the change under it.
 - Absent (unreleased): rename the newest revision to today's date and append the change to its list.
 - Update the footer either way. Follow the wording of the existing entries.
+- The footer's `Firmware Version` names only a stable firmware version (a tag without `-rc`) or the next stable we
+  expect to release, never a release candidate: e.g. `0.4.0`, not `0.4.0-rc4`. The same goes for screenshots in a
+  datasheet: no RC version may show in them.
 
 ## Project Summary
 
