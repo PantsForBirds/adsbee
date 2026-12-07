@@ -339,8 +339,15 @@ class GDL90Reporter {
                                            const char* device_long_name = "ADSBee",
                                            bool wgs84_geo_alt_datum = true);
 
+    /**
+     * Constructor.
+     * @param[in] baro_altitude_in The AircraftDictionary's baro altitude estimate (AircraftDictionary::baro_altitude),
+     * which BaroFt() reads. Kept as a reference rather than a copy to save RAM; it must outlive the reporter.
+     */
+    explicit GDL90Reporter(const BaroAltitude& baro_altitude_in) : baro_altitude(baro_altitude_in) {}
+
     // Converts Remote ID and ADS-L geometric altitudes to baro altitude; not available: sent as geometric.
-    BaroAltitude baro_altitude;  // A copy of AircraftDictionary::baro_altitude, set on every report.
+    const BaroAltitude& baro_altitude;  // AircraftDictionary::baro_altitude, refilled by AircraftDictionary::Update().
     int32_t BaroFt(int32_t geometric_ft) const {
         baro_altitude.FromGeometric(geometric_ft, geometric_ft);
         return geometric_ft;

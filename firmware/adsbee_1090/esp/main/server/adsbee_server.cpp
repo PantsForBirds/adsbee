@@ -534,7 +534,6 @@ bool ADSBeeServer::ReportGDL90() {
     bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rp2040_status.rx_position,
                                                                rp2040_status.rx_position_available, rp2040_status.gnss,
                                                                aircraft_dictionary.baro_altitude);
-    gdl90.baro_altitude = aircraft_dictionary.baro_altitude;
 
     // Heartbeat status flags are sticky members of the shared GDL90Reporter, so set them on every report.
     gdl90.gnss_position_valid = have_position;

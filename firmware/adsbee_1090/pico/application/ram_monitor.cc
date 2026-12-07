@@ -1,10 +1,20 @@
 #include "ram_monitor.hh"
 
+#include <errno.h>
 #include <malloc.h>
 #include <unistd.h>
 
 extern "C" {
 extern char __StackLimit, __StackTop, __StackOneTop, __scratch_x_end__, __scratch_y_end__;
+}
+
+// newlib's malloc grows the heap in sysconf(_SC_PAGESIZE) steps (4 kB); without an MMU that strands up to 4 kB
+// past the last chunk. A 64 B page ends the heap where its chunks end. malloc is the only caller.
+extern "C" long sysconf(int name) {
+    constexpr long kMallocPageBytes = 64;  // A power of two, at least malloc's 8 byte alignment.
+    if (name == _SC_PAGESIZE) return kMallocPageBytes;
+    errno = EINVAL;
+    return -1;
 }
 
 namespace {

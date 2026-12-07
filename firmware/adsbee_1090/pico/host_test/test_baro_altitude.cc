@@ -87,9 +87,11 @@ TEST(BaroAltitude, GDL90AndFLARMOwnshipAndTraffic) {
     EXPECT_EQ(data.altitude_ft, INT32_MIN);
 
     // GDL90 Remote ID / ADS-L traffic: converted with an estimate, else geometric as before.
-    GDL90Reporter reporter;
+    // The reporter reads the dictionary's estimate by reference, so a refill is seen without copying.
+    BaroAltitude dictionary_baro_altitude;
+    GDL90Reporter reporter(dictionary_baro_altitude);
     EXPECT_EQ(reporter.BaroFt(2000), 2000);
-    reporter.baro_altitude = ba;
+    dictionary_baro_altitude = ba;
     EXPECT_EQ(reporter.BaroFt(2000), 1800);
     EXPECT_EQ(reporter.BaroFt(20000), 20000);  // No aircraft in that band.
 
