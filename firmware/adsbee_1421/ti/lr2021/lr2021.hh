@@ -371,6 +371,17 @@ class LR2021 {
     // in bytes.
     const uint8_t* drain_payload() const { return async_rx_buf_ + 2; }
     uint16_t drain_level() const { return drain_fifo_level_; }
+    // Per-packet signal levels that came with the drain's FIFO level (see LoadRssiPatch). drain_rssi_ring() is
+    // nullptr without the patch; otherwise it holds the levels of the last kRssiRingLen packets the chip received,
+    // oldest first, in -dBm, and drain_rssi_count() is the chip's count of received packets (mod 256).
+    static constexpr uint8_t kRssiRingLen = 18;  // One full FIFO of 14-byte packets.
+    const uint8_t* drain_rssi_ring() const { return drain_rssi_valid_ ? drain_rssi_ring_ : nullptr; }
+    uint8_t drain_rssi_count() const { return drain_rssi_count_; }
+    bool rssi_patch_loaded() const { return rssi_patch_loaded_; }
+    // Loads a patch RAM image that makes the LR2021 answer GetRxFifoLevel with the FIFO level, its count of
+    // received OOK packets and the signal level of each of the last kRssiRingLen packets. This gives a signal
+    // level per packet without a command of its own. Call in standby after Init(); a reset drops the patch.
+    bool LoadRssiPatch();
     // True if the level readback reported the FIFO completely full (poll fell behind; frames were likely
     // dropped by the radio on top of what we read).
     bool drain_fifo_was_full() const { return drain_fifo_full_; }
@@ -1338,6 +1349,7 @@ class LR2021 {
     static constexpr uint16_t kOpcodeGetRandomNumber = 0x0126;
     static constexpr uint16_t kOpcodeSetSleep = 0x0127;
     static constexpr uint16_t kOpcodeSetStandby = 0x0128;
+    static constexpr uint16_t kOpcodeApplyPatchRam = 0x012D;  // Undocumented: validates and installs the patch RAM.
     static constexpr uint16_t kOpcodeSetFs = 0x0129;
     static constexpr uint16_t kOpcodeSetAdditionalRegToRetain = 0x012A;
     static constexpr uint16_t kOpcodeGetAndClearFifoIrqFlags = 0x012E;
@@ -1577,6 +1589,10 @@ class LR2021 {
     uint32_t drain_irq_flags_ = 0;
     uint16_t drain_fifo_level_ = 0;
     bool drain_fifo_full_ = false;
+    bool rssi_patch_loaded_ = false;
+    bool drain_rssi_valid_ = false;
+    uint8_t drain_rssi_count_ = 0;
+    uint8_t drain_rssi_ring_[kRssiRingLen] = {};
     volatile bool kept_read_pending_ = false;  // Set by the chain (HWI/SWI) on a takeover, cleared by ReleaseKeptRead().
     volatile bool skipped_edge_pending_ = false;  // HandleIrqLine() skipped an edge that RetrySkippedEdge() retries.
     LR2021SyncBus sync_bus_;

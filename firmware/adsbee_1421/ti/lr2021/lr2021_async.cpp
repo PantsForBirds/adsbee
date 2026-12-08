@@ -185,6 +185,7 @@ bool LR2021::StartRxDrain() {
     drain_irq_flags_ = 0;
     drain_fifo_level_ = 0;
     drain_fifo_full_ = false;
+    drain_rssi_valid_ = false;
     drain_error_str_ = nullptr;
     mlat_sweep_ = MlatSweep();
     return true;
@@ -299,7 +300,8 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         break;
                     case DrainState::kLevelRspWait:
                         // BUSY is low, so the LR2021 has sampled the level.
-                        posted = PostAsyncFrame(nullptr, 4);  // 2 (stat) + 2 (level).
+                        // 2 (stat) + 2 (level); with the signal level patch + 1 (packet count) + ring.
+                        posted = PostAsyncFrame(nullptr, rssi_patch_loaded_ ? 5u + kRssiRingLen : 4u);
                         mlat_sweep_.level_answer_counter = mlat_nss_counter_;
                         next = DrainState::kLevelRsp;
                         break;
@@ -394,6 +396,10 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 if (drain_state_ == s) {
                     drain_fifo_full_ = full;
                     drain_fifo_level_ = read_len;
+                    // The FIFO read reuses the buffer, so keep the signal levels that came with the level.
+                    drain_rssi_valid_ = rssi_patch_loaded_;
+                    drain_rssi_count_ = async_rx_buf_[4];
+                    memcpy(drain_rssi_ring_, async_rx_buf_ + 5, kRssiRingLen);
                     if (read_len > 0) {
                         EnterBusyWait(DrainState::kFifoWait);
                     } else if (IrqLineHigh()) {

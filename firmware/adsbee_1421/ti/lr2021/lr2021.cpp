@@ -1,4 +1,5 @@
 #include "lr2021.hh"
+#include "lr2021_rssi_patch.hh"
 #include "mlat/mlat_clear_dma.hh"
 
 #include <ti/drivers/dpl/HwiP.h>
@@ -38,6 +39,8 @@ bool LR2021::Init() {
     skipped_edge_pending_ = false;
     sync_done_ = false;
     fifo_overflow_pending = false;  // Init reboots the chip below, which clears the FIFO anyway.
+    rssi_patch_loaded_ = false;     // The reset drops the patch RAM.
+    drain_rssi_valid_ = false;
     memset(async_tx_buf_, 0, sizeof(async_tx_buf_));  // [2..] must clock zeros during FIFO reads.
     // IRQ chain TX buffers: static contents, pre-packed once so the ISR-side chain never packs bytes.
     // Filled staging slots are deliberately preserved across re-inits -- the thread parses them on its
@@ -235,8 +238,41 @@ void LR2021::DelayUs(uint32_t us) {
     }
 }
 
+bool LR2021::LoadRssiPatch() {
+    constexpr uint32_t kPatchRamAddr = 0x801000;
+    constexpr uint32_t kPatchMarkerAddr = 0x800FF8;  // The patch's install routine copies its header here.
+    constexpr size_t kNumWords = sizeof(kLR2021RssiPatchWords) / sizeof(kLR2021RssiPatchWords[0]);
+    rssi_patch_loaded_ = false;
+    for (size_t i = 0; i < kNumWords; i += kMaxBlockWords) {
+        const size_t n = (kNumWords - i < kMaxBlockWords) ? kNumWords - i : kMaxBlockWords;
+        if (!WriteRegMem32(kPatchRamAddr + 4 * i, kLR2021RssiPatchWords + i, n)) {
+            return false;
+        }
+    }
+    {
+        BusLock bus(this);
+        uint8_t tx_buf[3] = {0, 0, 0};
+        uint8_t rx_buf[3];
+        PackU16(tx_buf, kOpcodeApplyPatchRam);
+        if (!BeginTransaction()) {
+            return false;
+        }
+        SPITransfer(tx_buf, rx_buf, sizeof(tx_buf));
+        EndTransaction();
+    }
+    uint32_t marker[2] = {0, 0};
+    if (!ReadRegMem32(kPatchMarkerAddr, marker, 2) || marker[0] != kLR2021RssiPatchWords[0] ||
+        marker[1] != kLR2021RssiPatchWords[1]) {
+        CONSOLE_WARNING("LR2021::LoadRssiPatch", "Patch did not install; no per-packet signal level.");
+        return false;
+    }
+    rssi_patch_loaded_ = true;
+    return true;
+}
+
 bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_t agc_gain, uint8_t rx_boost) {
     const bool df17_mode = IsOokDF17PreambleMode(preamble_mode);
+    LoadRssiPatch();  // Reception works without it: packets then carry no signal level.
     // The caller (ADSBee::ApplyReceiverConfig) guarantees the chip is in a clean kStdbyRC state via
     // a fresh Init() before this runs, so the config commands below execute from standby.
     if (!SetRfFrequency(1090e6)) {

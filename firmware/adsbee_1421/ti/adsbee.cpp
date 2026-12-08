@@ -1,5 +1,7 @@
 #include "adsbee.hh"
 
+#include <cstring>
+
 #include <ti/devices/cc13x4_cc26x4/driverlib/ccfgread.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/osc.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/sys_ctrl.h>
@@ -294,6 +296,7 @@ bool ADSBee::ApplyReceiverConfigInner() {
         if (!lr2021.Init()) {
             return false;
         }
+        lr2021_rssi_anchor_pending_ = true;  // The reset zeroed the chip's packet count.
         if (lr2021.SetOokADSB(r1090_preamble_mode_, r1090_gain_, r1090_rx_boost_)) {
             break;
         }
@@ -831,7 +834,8 @@ bool ADSBee::UpdateLR2021() {
             lr2021_fifo_full_count++;
         }
         BreakMlat(lr2021.drain_level() / LR2021::kOokFifoPacketLenBytes);
-        ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(start_us), true);
+        ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(start_us), true, nullptr,
+                          nullptr, lr2021.drain_rssi_ring(), lr2021.drain_rssi_count());
         lr2021.ReleaseKeptRead();
         chain_read_parsed = true;
     }
@@ -869,6 +873,7 @@ bool ADSBee::UpdateLR2021() {
         if (resync_ok) {
             lr2021.fifo_overflow_pending = false;
             lr2021_fifo_resync_count++;
+            lr2021_rssi_anchor_pending_ = true;  // Packets were dropped unread.
         }  // On failure the flag stays set and the resync is retried next pass.
         BreakMlat(0);
         GPIO_clearInt(bsp.kLR2021IrqPin);
@@ -907,7 +912,8 @@ bool ADSBee::UpdateLR2021() {
                 mlat_active_ ? PairMlatSweep(lr2021.drain_level() / LR2021::kOokFifoPacketLenBytes, stamps, stamped)
                              : 0;
             ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(get_time_since_boot_us()),
-                              true, num_stamped > 0 ? stamps : nullptr, num_stamped > 0 ? stamped : nullptr);
+                              true, num_stamped > 0 ? stamps : nullptr, num_stamped > 0 ? stamped : nullptr,
+                              lr2021.drain_rssi_ring(), lr2021.drain_rssi_count());
             lr2021.FinishRxDrain();
             break;
         }
@@ -999,7 +1005,8 @@ bool ADSBee::UpdateLR2021() {
 }
 
 void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uint64_t mlat_48mhz_64bit_counts,
-                               bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped) {
+                               bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped,
+                               const uint8_t* rssi_ring, uint8_t rssi_count) {
     // The FIFO packet length depends on the preamble mode: DF17 mode captures a shorter
     // remainder because the detector consumed the preamble + DF17 header bits.
     const bool df17_mode = LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_);
@@ -1012,6 +1019,21 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         busy_reads_left_--;
     }
     packet_decoder.receiver_busy = busy_reads_left_ > 0;
+    if (rssi_ring != nullptr && num_packets > 0) {
+        // The chip counts a packet when it ends, so its count is the packets read before plus the packets of this
+        // read, or one less when the last packet's end was not handled yet. Anything else means a packet was
+        // counted on one side only: line the counts up again on this read.
+        const int8_t ahead = static_cast<int8_t>(rssi_count - static_cast<uint8_t>(lr2021_packets_read_ + num_packets));
+        lr2021_rssi_behind_reads_ = (ahead == -1) ? static_cast<uint8_t>(lr2021_rssi_behind_reads_ + 1) : 0;
+        if (lr2021_rssi_anchor_pending_ || (ahead != 0 && ahead != -1) || lr2021_rssi_behind_reads_ >= 3) {
+            if (!lr2021_rssi_anchor_pending_) {
+                lr2021_rssi_realign_count++;
+            }
+            lr2021_rssi_anchor_pending_ = false;
+            lr2021_rssi_behind_reads_ = 0;
+            lr2021_packets_read_ = static_cast<uint8_t>(rssi_count - num_packets);
+        }
+    }
     for (uint16_t i = 0; i < num_packets; i++) {
         const uint32_t capture_start_cycles = CycleCounter::Now();
         const uint8_t* packet_start = rx_buf + i * packet_len_bytes;
@@ -1033,6 +1055,13 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
             raw_packet.mlat_48mhz_64bit_counts = stamps[i];
             raw_packet.flags &= ~RawModeSPacket::kFlagNoMlatTimestamp;
         }
+        if (rssi_ring != nullptr) {
+            // The ring ends with the level of packet number rssi_count - 1.
+            const uint8_t age = static_cast<uint8_t>(rssi_count - static_cast<uint8_t>(lr2021_packets_read_ + i));
+            if (age >= 1 && age <= LR2021::kRssiRingLen) {
+                raw_packet.sigs_dbm = -static_cast<int16_t>(rssi_ring[LR2021::kRssiRingLen - age]);
+            }
+        }
         lr2021_frames_since_valid_++;  // Zeroed on any valid decode; feeds the validity watchdog.
         // Record demod + raw frame metrics (valid frames are recorded during dictionary
         // ingestion). All LR2021 captures are 112-bit extended-squitter-length frames.
@@ -1045,4 +1074,5 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         const uint32_t capture_cycles = CycleCounter::Since(capture_start_cycles);
         if (capture_cycles > parse_capture_max_cycles) parse_capture_max_cycles = capture_cycles;
     }
+    lr2021_packets_read_ = static_cast<uint8_t>(lr2021_packets_read_ + num_packets);
 }

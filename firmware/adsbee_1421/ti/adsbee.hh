@@ -133,6 +133,7 @@ class ADSBee {
 
     // Recovery counters, reported and reset via AT+RX_STATS. In a healthy install fifo_resync tracks
     // lr2021.fifo_overflow_count (every observed overflow gets a flush/realign) and the rest stay 0.
+    uint32_t lr2021_rssi_realign_count = 0;  // Packet counts found out of step and lined up again.
     uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an observed overflow.
     uint32_t lr2021_rx_rearm_count = 0;      // Health ladder: minimal SetRxAdv re-arm (chip left RX).
     uint32_t lr2021_rx_reconfig_count = 0;   // Health ladder: full ApplyReceiverConfig escalation.
@@ -184,7 +185,8 @@ class ADSBee {
     // stamped[i], which gets stamps[i] as its MLAT timestamp. With MLAT timestamps off the counts are the IRQ-edge
     // time for chain slots and the parse time for loop-drain payloads.
     void ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uint64_t mlat_48mhz_64bit_counts,
-                           bool no_mlat_timestamp, const uint64_t* stamps = nullptr, const bool* stamped = nullptr);
+                           bool no_mlat_timestamp, const uint64_t* stamps = nullptr, const bool* stamped = nullptr,
+                           const uint8_t* rssi_ring = nullptr, uint8_t rssi_count = 0);
     // (Re)applies the current receiver configuration (sync mode, gain, CRC filter) to the LR2021.
     bool ApplyReceiverConfig();
 
@@ -262,6 +264,12 @@ class ADSBee {
     // command, so polling the FIFO less often receives more packets. A packet waits up to this long in the FIFO;
     // the IRQ-paced chain empties a FIFO that reaches kIrqDrainThresholdBytes sooner.
     static constexpr uint32_t kLR2021SweepIntervalUs = 4000;
+    // Per-packet signal level (LR2021::LoadRssiPatch). The chip counts the packets it receives and the level read
+    // of a loop drain returns that count with the levels of the last packets. This is the count of packets read
+    // from the FIFO, which places each packet of a read in that list.
+    uint8_t lr2021_packets_read_ = 0;
+    bool lr2021_rssi_anchor_pending_ = true;  // The two counts must be lined up again (reset, FIFO flush).
+    uint8_t lr2021_rssi_behind_reads_ = 0;    // Consecutive reads with the chip's count one behind.
 
     // Timestamp of the last async RX drain's StartRxDrain() call, for lr2021_drain_max_us and the sweep interval.
     uint32_t lr2021_drain_start_us_ = 0;
