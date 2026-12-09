@@ -3,6 +3,7 @@
 #include "aircraft_dictionary.hh"
 #include "bsp.hh"
 #include "lr2021.hh"
+#include "lr2021_rssi_levels.hh"
 #include "mlat/mlat_clear_dma.hh"
 #include "mlat/mlat_pairing.hh"
 #include "settings.hh"
@@ -133,7 +134,7 @@ class ADSBee {
 
     // Recovery counters, reported and reset via AT+RX_STATS. In a healthy install fifo_resync tracks
     // lr2021.fifo_overflow_count (every observed overflow gets a flush/realign) and the rest stay 0.
-    uint32_t lr2021_rssi_realign_count = 0;  // Signal level packet counts found out of step and lined up again.
+    LR2021RssiLevels& lr2021_rssi_levels() { return lr2021_rssi_levels_; }
     uint32_t lr2021_rssi_missing_count = 0;  // Packets read without a signal level while the patch is loaded.
     uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an observed overflow.
     uint32_t lr2021_rx_rearm_count = 0;      // Health ladder: minimal SetRxAdv re-arm (chip left RX).
@@ -188,13 +189,6 @@ class ADSBee {
     void ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uint64_t mlat_48mhz_64bit_counts,
                            bool no_mlat_timestamp, const uint64_t* stamps = nullptr, const bool* stamped = nullptr,
                            const uint8_t* rssi_levels = nullptr, uint8_t rssi_num_levels = 0, uint8_t rssi_count = 0);
-    // Sets sigs_dbm (and kFlagSigsSaturated) from the LR2021 patch's level byte for a packet.
-    static void SetModeSSignalLevel(RawModeSPacket& raw_packet, uint8_t level_byte, bool df17_mode);
-    // Signal level calibration (bench, Bee Waggler into the m1421 RF input).
-    static constexpr int16_t kSignalLevelOffsetModeSDb = 2;
-    static constexpr int16_t kSignalLevelOffsetDF17Db = 1;
-    // MODE_S mode: the level saturates near here; a packet at or above it reads this value, flagged saturated.
-    static constexpr int16_t kSignalLevelCeilingModeSDbm = -53;
     // (Re)applies the current receiver configuration (sync mode, gain, CRC filter) to the LR2021.
     bool ApplyReceiverConfig();
 
@@ -275,9 +269,7 @@ class ADSBee {
     // Per-packet signal level (LR2021::LoadRssiPatch). The chip counts the packets it receives and the level read
     // of a loop drain returns that count with the levels of the last packets. This is the count of packets read
     // from the FIFO, which places each packet of a read in that list.
-    uint8_t lr2021_packets_read_ = 0;
-    bool lr2021_rssi_anchor_pending_ = true;  // The two counts must be lined up again (reset, FIFO flush).
-    uint8_t lr2021_rssi_behind_reads_ = 0;    // Consecutive reads with the chip's count one behind.
+    LR2021RssiLevels lr2021_rssi_levels_;  // Per-packet signal levels of the LR2021 patch.
 
     // Timestamp of the last async RX drain's StartRxDrain() call, for lr2021_drain_max_us and the sweep interval.
     uint32_t lr2021_drain_start_us_ = 0;

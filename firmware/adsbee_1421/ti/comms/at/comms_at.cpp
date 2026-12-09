@@ -632,7 +632,7 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
                           adsbee.lr2021.chip_version(),
                           kRssiPatchStateStrs[static_cast<uint8_t>(adsbee.lr2021.rssi_patch_state())],
                           (unsigned long)adsbee.lr2021_rssi_missing_count,
-                          (unsigned long)adsbee.lr2021_rssi_realign_count);
+                          (unsigned long)adsbee.lr2021_rssi_levels().realign_count);
             CPP_AT_SILENT_SUCCESS();
             break;
         }
@@ -645,7 +645,7 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
             }
             adsbee.lr2021_fifo_full_count = 0;
             adsbee.lr2021_rssi_missing_count = 0;
-            adsbee.lr2021_rssi_realign_count = 0;
+            adsbee.lr2021_rssi_levels().realign_count = 0;
             adsbee.ResetMlatCounters();
             packet_decoder.raw_queue_overflow_count = 0;
             packet_decoder.bitflips_fixed_count = 0;

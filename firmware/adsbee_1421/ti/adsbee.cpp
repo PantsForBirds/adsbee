@@ -296,7 +296,7 @@ bool ADSBee::ApplyReceiverConfigInner() {
         if (!lr2021.Init()) {
             return false;
         }
-        lr2021_rssi_anchor_pending_ = true;  // The reset zeroed the chip's packet count.
+        lr2021_rssi_levels_.Reanchor();  // The reset zeroed the chip's packet count.
         if (lr2021.SetOokADSB(r1090_preamble_mode_, r1090_gain_, r1090_rx_boost_)) {
             break;
         }
@@ -874,7 +874,7 @@ bool ADSBee::UpdateLR2021() {
         if (resync_ok) {
             lr2021.fifo_overflow_pending = false;
             lr2021_fifo_resync_count++;
-            lr2021_rssi_anchor_pending_ = true;  // Packets were dropped unread.
+            lr2021_rssi_levels_.Reanchor();  // Packets were dropped unread.
         }  // On failure the flag stays set and the resync is retried next pass.
         BreakMlat(0);
         GPIO_clearInt(bsp.kLR2021IrqPin);
@@ -1005,19 +1005,6 @@ bool ADSBee::UpdateLR2021() {
     return success;
 }
 
-void ADSBee::SetModeSSignalLevel(RawModeSPacket& raw_packet, uint8_t level_byte, bool df17_mode) {
-    // The chip's level byte is -dBm, uncalibrated. In MODE_S mode (fixed gain) it reads 2 dB low and stops rising
-    // at about -54 dBm; in DF17 mode (AGC) it reads 1 dB low and is linear to 0 dBm.
-    const int16_t dbm = static_cast<int16_t>(-static_cast<int16_t>(level_byte) +
-                                             (df17_mode ? kSignalLevelOffsetDF17Db : kSignalLevelOffsetModeSDb));
-    if (!df17_mode && dbm >= kSignalLevelCeilingModeSDbm) {
-        raw_packet.sigs_dbm = kSignalLevelCeilingModeSDbm;
-        raw_packet.flags |= RawModeSPacket::kFlagSigsSaturated;
-    } else {
-        raw_packet.sigs_dbm = dbm;
-    }
-}
-
 void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uint64_t mlat_48mhz_64bit_counts,
                                bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped,
                                const uint8_t* rssi_levels, uint8_t rssi_num_levels, uint8_t rssi_count) {
@@ -1036,21 +1023,7 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
     if (rssi_levels == nullptr && lr2021.rssi_patch_loaded()) {
         lr2021_rssi_missing_count += num_packets;  // IRQ-paced chain reads carry no signal level.
     }
-    if (rssi_levels != nullptr && num_packets > 0) {
-        // The chip counts a packet when it ends, so its count is the packets read before plus the packets of this
-        // read, or one less when the last packet's end was not handled yet. Anything else means a packet was
-        // counted on one side only: line the counts up again on this read.
-        const int8_t ahead = static_cast<int8_t>(rssi_count - static_cast<uint8_t>(lr2021_packets_read_ + num_packets));
-        lr2021_rssi_behind_reads_ = (ahead == -1) ? static_cast<uint8_t>(lr2021_rssi_behind_reads_ + 1) : 0;
-        if (lr2021_rssi_anchor_pending_ || (ahead != 0 && ahead != -1) || lr2021_rssi_behind_reads_ >= 3) {
-            if (!lr2021_rssi_anchor_pending_) {
-                lr2021_rssi_realign_count++;
-            }
-            lr2021_rssi_anchor_pending_ = false;
-            lr2021_rssi_behind_reads_ = 0;
-            lr2021_packets_read_ = static_cast<uint8_t>(rssi_count - num_packets);
-        }
-    }
+    lr2021_rssi_levels_.BeginRead(rssi_levels, rssi_num_levels, rssi_count, num_packets);
     for (uint16_t i = 0; i < num_packets; i++) {
         const uint32_t capture_start_cycles = CycleCounter::Now();
         const uint8_t* packet_start = rx_buf + i * packet_len_bytes;
@@ -1073,10 +1046,9 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
             raw_packet.flags &= ~RawModeSPacket::kFlagNoMlatTimestamp;
         }
         if (rssi_levels != nullptr) {
-            // The levels start with the chip's newest packet, number rssi_count - 1.
-            const uint8_t age = static_cast<uint8_t>(rssi_count - static_cast<uint8_t>(lr2021_packets_read_ + i));
-            if (age >= 1 && age <= rssi_num_levels) {
-                SetModeSSignalLevel(raw_packet, rssi_levels[age - 1], df17_mode);
+            uint8_t level_byte;
+            if (lr2021_rssi_levels_.Level(i, &level_byte)) {
+                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte, df17_mode);
             } else {
                 lr2021_rssi_missing_count++;
             }
@@ -1093,5 +1065,5 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         const uint32_t capture_cycles = CycleCounter::Since(capture_start_cycles);
         if (capture_cycles > parse_capture_max_cycles) parse_capture_max_cycles = capture_cycles;
     }
-    lr2021_packets_read_ = static_cast<uint8_t>(lr2021_packets_read_ + num_packets);
+    lr2021_rssi_levels_.EndRead(num_packets);
 }
