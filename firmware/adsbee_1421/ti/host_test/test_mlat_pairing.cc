@@ -189,6 +189,8 @@ TEST_F(PairTest, YoungEdgeHoldsTheSweepBack) {
     pairer.AddEdge(edge);
     EXPECT_TRUE(pairer.HasYoungEdge(edge + 20 * kUs));
     EXPECT_TRUE(pairer.HasYoungEdge(edge + 144 * kUs));
+    EXPECT_EQ(pairer.YoungEdgeTicksLeft(edge + 20 * kUs), 125 * kUs);
+    EXPECT_EQ(pairer.YoungEdgeTicksLeft(edge + 145 * kUs), 0u);
     // From here a sweep's level request finds the packet surely in the read.
     EXPECT_FALSE(pairer.HasYoungEdge(edge + 145 * kUs));
     ASSERT_EQ(Read(edge + 145 * kUs, 1), 1);

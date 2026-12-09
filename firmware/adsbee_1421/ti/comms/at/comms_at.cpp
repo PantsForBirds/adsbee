@@ -628,11 +628,12 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionRejected),
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionSkipped));
             static const char* const kRssiPatchStateStrs[] = {"NOT_TRIED", "LOADED", "OFF_OTHER_ROM", "OFF_LOAD_FAILED"};
-            CPP_AT_PRINTF("lr_version=0x%04X,rssi_patch=%s,rssi_missing=%lu,rssi_realigns=%lu\r\n",
+            CPP_AT_PRINTF("lr_version=0x%04X,rssi_patch=%s,rssi_missing=%lu,rssi_realigns=%lu,mlat_held_waits=%lu\r\n",
                           adsbee.lr2021.chip_version(),
                           kRssiPatchStateStrs[static_cast<uint8_t>(adsbee.lr2021.rssi_patch_state())],
                           (unsigned long)adsbee.lr2021_rssi_missing_count,
-                          (unsigned long)adsbee.lr2021_rssi_levels().realign_count);
+                          (unsigned long)adsbee.lr2021_rssi_levels().realign_count,
+                          (unsigned long)adsbee.mlat_held_sweep_waits);
             CPP_AT_SILENT_SUCCESS();
             break;
         }
@@ -1787,7 +1788,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "by the track checks; fixes_skipped = searches skipped under load or over the 250/s limit; "
                     "lr_version = LR2021 GetVersion; rssi_patch = per-packet signal level patch LOADED, or why not "
                     "(OFF_OTHER_ROM, OFF_LOAD_FAILED: off until reboot); rssi_missing = packets read without a "
-                    "signal level; rssi_realigns = signal level packet counts lined up again."
+                    "signal level; rssi_realigns = signal level packet counts lined up again; mlat_held_waits = sweeps held 1 ms by young sync "
+                    "edges that waited for the edge in place."
                     "\r\n\tAT+RX_STATS=RESET\r\n\t"
                     "Reset all Rx stats counters.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATRxStatsCallback, comms_manager)},

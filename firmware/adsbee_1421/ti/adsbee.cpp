@@ -887,8 +887,21 @@ bool ADSBee::UpdateLR2021() {
     // With MLAT timestamps the sweep is paced faster, and waits for a fresh sync event's packet to be surely in
     // the FIFO.
     const uint32_t sweep_interval_us = mlat_active_ ? kMlatSweepIntervalUs : kLR2021SweepIntervalUs;
-    const bool sweep_held = start_us - lr2021_drain_start_us_ < sweep_interval_us ||
-                            (mlat_active_ && mlat_pairer_.HasYoungEdge(mlat_timebase_.ticks()));
+    bool sweep_held = start_us - lr2021_drain_start_us_ < sweep_interval_us ||
+                      (mlat_active_ && mlat_pairer_.HasYoungEdge(mlat_timebase_.ticks()));
+    if (sweep_held && mlat_active_ && start_us - lr2021_drain_start_us_ >= kMlatSweepMaxHoldUs && lr2021.DrainIdle()) {
+        // Held only by a young edge, for long: wait it out here (at most kHereTicks).
+        const uint64_t left = mlat_pairer_.YoungEdgeTicksLeft(mlat_timebase_.ExtendForward(mlat_capture::Counter()));
+        if (left > 0) {
+            const uint32_t wait_start = CycleCounter::Now();
+            const uint32_t wait_cycles = static_cast<uint32_t>(left) * (CycleCounter::kCpuHz / 1000000) /
+                                             MlatTimebase::kTicksPerUs + 1;
+            while (CycleCounter::Since(wait_start) < wait_cycles) {
+            }
+            mlat_held_sweep_waits++;
+        }
+        sweep_held = false;
+    }
     if (lr2021.DrainIdle() && !sweep_held && lr2021.StartRxDrain()) {
         lr2021_drain_start_us_ = start_us;
     }

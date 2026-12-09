@@ -135,6 +135,10 @@ class MlatPairer {
     bool HasYoungEdge(uint64_t now_ticks) const {
         return num_pending_ > 0 && now_ticks - pending_[num_pending_ - 1] < kHereTicks;
     }
+    // Ticks until no pending edge is young (0: none is).
+    uint64_t YoungEdgeTicksLeft(uint64_t now_ticks) const {
+        return HasYoungEdge(now_ticks) ? kHereTicks - (now_ticks - pending_[num_pending_ - 1]) : 0;
+    }
 
     // Packets of a read that is never paired (IRQ-paced chain, FIFO overflow).
     void CountUnpaired(uint16_t num_packets) { counters_.unstamped_unpaired += num_packets; }

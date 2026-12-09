@@ -49,8 +49,10 @@ class ADSBee {
     const MlatPairer::Counters& mlat_counters() const { return mlat_pairer_.counters(); }
     uint32_t mlat_capture_overruns = 0;  // Capture ring overflows: edges lost, nothing stamped across them.
     uint32_t mlat_timebase_restarts = 0;  // Main loop stalled too long to keep the 64-bit count: new epoch.
+    uint32_t mlat_held_sweep_waits = 0;   // Sweeps that waited in place for a young edge (kMlatSweepMaxHoldUs).
     void ResetMlatCounters() {
         mlat_pairer_.ResetCounters();
+        mlat_held_sweep_waits = 0;
         mlat_capture_overruns = 0;
         mlat_timebase_restarts = 0;
         mlat_clear_dma::ResetCounters();
@@ -226,6 +228,9 @@ class ADSBee {
     // unstamped. A shorter interval stamps more often per read and costs reception: the LR2021 can miss a preamble
     // while it serves a command.
     static constexpr uint32_t kMlatSweepIntervalUs = 500;
+    // A sweep held this long by young edges waits in place for the edge to age instead. Packets spaced close to the
+    // loop period otherwise hold it pass after pass until the IRQ chain (unstamped) takes over.
+    static constexpr uint32_t kMlatSweepMaxHoldUs = 1000;
     // After a sweep, how long to wait for the BUSY pulse of its last frame to end before arming the uDMA clear,
     // instead of a whole main-loop pass.
     static constexpr uint32_t kMlatArmBusyWaitUs = 30;
