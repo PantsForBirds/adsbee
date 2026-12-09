@@ -21,7 +21,6 @@ ALLOCATE_CONTROL_TABLE_ENTRY(dmaGPT0AAltControlTableEntry, (UDMA_CHAN_TIMER0_A +
 namespace mlat_capture {
 
 static constexpr uint32_t kCaptureIoid = IOID_13;  // LR2021 DIO5.
-static constexpr uint32_t kCounterMask = 0x00FFFFFF;
 // The uDMA fills the two ring halves in turn (ping-pong); Read() hands a finished half back.
 static constexpr uint16_t kHalfLen = kRingLen / 2;
 

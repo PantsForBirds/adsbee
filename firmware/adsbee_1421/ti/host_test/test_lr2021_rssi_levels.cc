@@ -122,3 +122,76 @@ TEST(LR2021RssiLevels, Calibration) {
     EXPECT_EQ(p.sigs_dbm, -9);
     EXPECT_FALSE(p.flags & RawModeSPacket::kFlagSigsSaturated);
 }
+
+// IRQ-paced chain reads: the count comes after the read, with more packets counted that are still in the FIFO.
+TEST(LR2021RssiLevels, CountAfterReadPairsChainReads) {
+    Chip chip;
+    LR2021RssiLevels m;
+    uint8_t levels[18];
+    uint8_t next = 30, expect = 30;
+    // Anchor with a loop read of 2 packets.
+    for (int k = 0; k < 2; k++) chip.Receive(next++);
+    chip.Levels(levels, 4);
+    m.BeginRead(levels, 4, chip.count, 2);
+    m.EndRead(2);
+    expect += 2;
+    for (int r = 0; r < 100; r++) {
+        // 11 packets read by the chain, then 0..7 more arrive before its GetAndClearFifoIrqFlags.
+        const uint8_t extra = r % 8;
+        for (int k = 0; k < 11 + extra; k++) chip.Receive(next++);
+        chip.Levels(levels, 18);
+        m.BeginRead(levels, 18, chip.count, 11, true);
+        for (uint8_t i = 0; i < 11; i++) {
+            uint8_t lvl = 0;
+            ASSERT_TRUE(m.Level(i, &lvl)) << "read " << r << " packet " << int(i);
+            EXPECT_EQ(lvl, expect++);
+        }
+        m.EndRead(11);
+        // The loop drain reads the rest, level sampled before its read.
+        chip.Levels(levels, extra + 2);
+        m.BeginRead(levels, extra + 2, chip.count, extra);
+        for (uint8_t i = 0; i < extra; i++) {
+            uint8_t lvl = 0;
+            ASSERT_TRUE(m.Level(i, &lvl));
+            EXPECT_EQ(lvl, expect++);
+        }
+        m.EndRead(extra);
+    }
+    EXPECT_EQ(m.realign_count, 0u);
+}
+
+TEST(LR2021RssiLevels, CountAfterReadNeverAnchors) {
+    Chip chip;
+    LR2021RssiLevels m;
+    uint8_t levels[18];
+    for (int k = 0; k < 13; k++) chip.Receive(70 + k);
+    chip.Levels(levels, 18);
+    // First read after a reset is a chain read: no levels until a loop read lines the counts up.
+    m.BeginRead(levels, 18, chip.count, 11, true);
+    uint8_t lvl = 0;
+    EXPECT_FALSE(m.Level(0, &lvl));
+    m.EndRead(11);
+    chip.Levels(levels, 4);
+    m.BeginRead(levels, 4, chip.count, 2);
+    ASSERT_TRUE(m.Level(0, &lvl));
+    EXPECT_EQ(lvl, 81);
+    ASSERT_TRUE(m.Level(1, &lvl));
+    EXPECT_EQ(lvl, 82);
+    m.EndRead(2);
+    EXPECT_EQ(m.realign_count, 0u);
+    // Counts out of step (packets dropped unread): the chain read gets no levels and the next loop read realigns.
+    for (int k = 0; k < 40; k++) chip.Receive(1);
+    for (int k = 0; k < 11; k++) chip.Receive(90 + k);
+    chip.Levels(levels, 18);
+    m.BeginRead(levels, 18, chip.count, 11, true);
+    EXPECT_FALSE(m.Level(10, &lvl));
+    m.EndRead(11);
+    EXPECT_EQ(m.realign_count, 1u);
+    chip.Receive(120);
+    chip.Levels(levels, 3);
+    m.BeginRead(levels, 3, chip.count, 1);
+    ASSERT_TRUE(m.Level(0, &lvl));
+    EXPECT_EQ(lvl, 120);
+    m.EndRead(1);
+    EXPECT_EQ(m.realign_count, 1u);
+}

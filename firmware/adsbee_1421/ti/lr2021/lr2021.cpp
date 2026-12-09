@@ -37,6 +37,8 @@ bool LR2021::Init() {
     async_in_flight_ = false;
     kept_read_pending_ = false;
     skipped_edge_pending_ = false;
+    level_request_timed_ = false;
+    EndChainRssiWait();  // A slot the chain left waiting for its levels is parsed without them.
     sync_done_ = false;
     fifo_overflow_pending = false;  // Init reboots the chip below, which clears the FIFO anyway.
     rssi_patch_loaded_ = false;     // The reset drops the patch RAM.
@@ -171,6 +173,7 @@ bool LR2021::AcquireBus() {
         if (acquired) {
             return true;
         }
+        level_request_timed_ = false;  // A sweep waiting to send its timed level request sends it now.
         ServiceRxDrain();
     }
 }
@@ -243,6 +246,7 @@ bool LR2021::LoadRssiPatch() {
     constexpr uint32_t kPatchMarkerAddr = 0x800FF8;  // The patch's install routine copies its header here.
     constexpr size_t kNumWords = sizeof(kLR2021RssiPatchWords) / sizeof(kLR2021RssiPatchWords[0]);
     rssi_patch_loaded_ = false;
+    chain_rssi_ok_ = false;
     rssi_next_num_levels_ = kRssiRingLen;
     if (rssi_patch_state_ == RssiPatchState::kOffOtherRom || rssi_patch_state_ == RssiPatchState::kOffLoadFailed) {
         return false;  // Latched off: never retried.
@@ -284,7 +288,49 @@ bool LR2021::LoadRssiPatch() {
     }
     rssi_patch_loaded_ = true;
     rssi_patch_state_ = RssiPatchState::kLoaded;
+    chain_rssi_ok_ = CheckChainRssiReply();
+    if (!chain_rssi_ok_) {
+        CONSOLE_WARNING("LR2021::LoadRssiPatch", "GetAndClearFifoIrqFlags carries no levels; chain reads get none.");
+    }
     return true;
+}
+
+bool LR2021::CheckChainRssiReply() {
+    // Writes a known count and ring into the patch's state, reads the extended GetAndClearFifoIrqFlags answer, and
+    // puts the state back to a fresh install's (count 0). In standby: no packet can change the state meanwhile.
+    constexpr uint32_t kStateAddr = 0x807F00;  // rssi.S STATE: +0 count, +4 ring[32].
+    constexpr uint8_t kCount = 0xA5;
+    uint32_t state[9] = {kCount};
+    for (uint8_t j = 0; j < 32; j++) {
+        state[1 + j / 4] |= static_cast<uint32_t>(0x40 + j) << (8 * (j % 4));
+    }
+    if (!WriteRegMem32(kStateAddr, state, 9)) {
+        return false;
+    }
+    uint8_t rsp[kRssiFifoFlagsRspLen] = {};
+    bool ok;
+    {
+        BusLock bus(this);
+        uint8_t tx_buf[2];
+        uint8_t rx_buf[2];
+        PackU16(tx_buf, kOpcodeGetAndClearFifoIrqFlags);
+        ok = BeginTransaction();
+        if (ok) {
+            SPITransfer(tx_buf, rx_buf, sizeof(tx_buf));
+            EndTransaction();
+            ok = BeginTransaction();
+        }
+        if (ok) {
+            SPITransfer(nullptr, rsp, sizeof(rsp));
+            EndTransaction();
+        }
+    }
+    ok = ok && rsp[4] == kCount;
+    for (uint8_t k = 0; ok && k < kRssiRingLen; k++) {
+        ok = rsp[5 + k] == 0x40 + ((kCount - 1 - k) & 31);
+    }
+    const uint32_t zeros[9] = {};
+    return WriteRegMem32(kStateAddr, zeros, 9) && ok;
 }
 
 bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_t agc_gain, uint8_t rx_boost) {

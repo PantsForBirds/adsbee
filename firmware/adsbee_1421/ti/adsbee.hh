@@ -6,6 +6,7 @@
 #include "lr2021_rssi_levels.hh"
 #include "mlat/mlat_clear_dma.hh"
 #include "mlat/mlat_pairing.hh"
+#include "mlat/mlat_sweep_timer.hh"
 #include "settings.hh"
 
 class ADSBee {
@@ -49,10 +50,12 @@ class ADSBee {
     const MlatPairer::Counters& mlat_counters() const { return mlat_pairer_.counters(); }
     uint32_t mlat_capture_overruns = 0;  // Capture ring overflows: edges lost, nothing stamped across them.
     uint32_t mlat_timebase_restarts = 0;  // Main loop stalled too long to keep the 64-bit count: new epoch.
-    uint32_t mlat_held_sweep_waits = 0;   // Sweeps that waited in place for a young edge (kMlatSweepMaxHoldUs).
+    uint32_t mlat_timed_sweeps = 0;  // Sweeps held kMlatSweepMaxHoldUs whose level request a timer sent.
     void ResetMlatCounters() {
         mlat_pairer_.ResetCounters();
-        mlat_held_sweep_waits = 0;
+        mlat_timed_sweeps = 0;
+        lr2021.mlat_timed_requests = 0;
+        lr2021.mlat_timed_late = 0;
         mlat_capture_overruns = 0;
         mlat_timebase_restarts = 0;
         mlat_clear_dma::ResetCounters();
@@ -138,6 +141,7 @@ class ADSBee {
     // lr2021.fifo_overflow_count (every observed overflow gets a flush/realign) and the rest stay 0.
     LR2021RssiLevels& lr2021_rssi_levels() { return lr2021_rssi_levels_; }
     uint32_t lr2021_rssi_missing_count = 0;  // Packets read without a signal level while the patch is loaded.
+    uint32_t lr2021_rssi_chain_count = 0;    // Packets of IRQ-paced chain reads that got a signal level.
     uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an observed overflow.
     uint32_t lr2021_rx_rearm_count = 0;      // Health ladder: minimal SetRxAdv re-arm (chip left RX).
     uint32_t lr2021_rx_reconfig_count = 0;   // Health ladder: full ApplyReceiverConfig escalation.
@@ -187,10 +191,12 @@ class ADSBee {
     // decoding. rx_buf points at the drain payload (valid until FinishRxDrain() / ReleaseSlot()).
     // Every packet in the batch gets mlat_48mhz_64bit_counts and kFlagNoMlatTimestamp, except packet i with
     // stamped[i], which gets stamps[i] as its MLAT timestamp. With MLAT timestamps off the counts are the IRQ-edge
-    // time for chain slots and the parse time for loop-drain payloads.
+    // time for chain slots and the parse time for loop-drain payloads. rssi_levels (newest first) and rssi_count come
+    // with the read: sampled before it (loop drain, GetRxFifoLevel) or after it (chain, rssi_count_after_read).
     void ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uint64_t mlat_48mhz_64bit_counts,
                            bool no_mlat_timestamp, const uint64_t* stamps = nullptr, const bool* stamped = nullptr,
-                           const uint8_t* rssi_levels = nullptr, uint8_t rssi_num_levels = 0, uint8_t rssi_count = 0);
+                           const uint8_t* rssi_levels = nullptr, uint8_t rssi_num_levels = 0, uint8_t rssi_count = 0,
+                           bool rssi_count_after_read = false);
     // (Re)applies the current receiver configuration (sync mode, gain, CRC filter) to the LR2021.
     bool ApplyReceiverConfig();
 
@@ -228,8 +234,9 @@ class ADSBee {
     // unstamped. A shorter interval stamps more often per read and costs reception: the LR2021 can miss a preamble
     // while it serves a command.
     static constexpr uint32_t kMlatSweepIntervalUs = 500;
-    // A sweep held this long by young edges waits in place for the edge to age instead. Packets spaced close to the
-    // loop period otherwise hold it pass after pass until the IRQ chain (unstamped) takes over.
+    // A sweep held this long by young edges starts anyway, with its level request sent by a timer interrupt when the
+    // edge has aged (LR2021::StartRxDrainAt). Packets spaced close to the loop period otherwise hold it pass after
+    // pass until the IRQ chain (unstamped) takes over.
     static constexpr uint32_t kMlatSweepMaxHoldUs = 1000;
     // After a sweep, how long to wait for the BUSY pulse of its last frame to end before arming the uDMA clear,
     // instead of a whole main-loop pass.

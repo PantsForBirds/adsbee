@@ -24,12 +24,29 @@ class LR2021RssiLevels {
         }
     }
 
+    // Packets the chip may have counted beyond a read whose count was sampled after it: the rest of a full FIFO and
+    // a packet or two that ended since.
+    static constexpr int8_t kMaxCountedAfterRead = 20;
+
     // Call once per FIFO read of num_packets with the levels (newest first) and packet count that came with it.
-    void BeginRead(const uint8_t* levels, uint8_t num_levels, uint8_t count, uint16_t num_packets) {
+    // count_after_read: the count was sampled after the read (the IRQ-paced chain's GetAndClearFifoIrqFlags), so the
+    // chip may also have counted packets still in the FIFO. Such a read can't line the counts up again: it only
+    // checks them, and a later read sampled before its FIFO read (the loop drain's GetRxFifoLevel) lines them up.
+    void BeginRead(const uint8_t* levels, uint8_t num_levels, uint8_t count, uint16_t num_packets,
+                   bool count_after_read = false) {
         levels_ = levels;
         num_levels_ = num_levels;
         count_ = count;
         if (levels == nullptr || num_packets == 0) return;
+        if (count_after_read) {
+            const int8_t ahead = static_cast<int8_t>(count - static_cast<uint8_t>(packets_read_ + num_packets));
+            if (anchor_pending_ || ahead < -1 || ahead > kMaxCountedAfterRead) {
+                if (!anchor_pending_) realign_count++;
+                anchor_pending_ = true;
+                levels_ = nullptr;  // Not lined up: no levels for this read.
+            }
+            return;
+        }
         // The chip counts a packet when it ends, so its count is the packets read before plus the packets of this
         // read, or one less when the last packet's end was not handled yet. Anything else means a packet was
         // counted on one side only: line the counts up again on this read.

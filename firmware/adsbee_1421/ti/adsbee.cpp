@@ -153,12 +153,14 @@ void ADSBee::StartMlat() {
     mlat_capture::Start();
     RestartMlatTimebase();
     mlat_clear_dma::Start(lr2021.mlat_clear_frame());
+    mlat_sweep_timer::Start([]() { adsbee.lr2021.TimedLevelRequestDue(); });
     lr2021.SetMlatSweepEnabled(true);
     mlat_active_ = true;
 }
 
 void ADSBee::StopMlat() {
     mlat_clear_dma::Stop();
+    mlat_sweep_timer::Stop();
     lr2021.SetMlatSweepEnabled(false);  // Before the timer stops: the sweep reads it.
     mlat_capture::Stop();
     mlat_active_ = false;
@@ -847,7 +849,8 @@ bool ADSBee::UpdateLR2021() {
     LR2021::IrqDrainSlot* slot;
     while ((slot = lr2021.NextFilledSlot()) != nullptr) {
         BreakMlat(slot->len / LR2021::kOokFifoPacketLenBytes);
-        ParseLR2021RxFifo(slot->buf + 2, slot->len, CoarseCounts(slot->timestamp_us), true);
+        ParseLR2021RxFifo(slot->buf + 2, slot->len, CoarseCounts(slot->timestamp_us), true, nullptr, nullptr,
+                          slot->rssi_levels(), LR2021::kRssiRingLen, slot->rssi_count(), true);
         lr2021.ReleaseSlot();
         chain_read_parsed = true;
     }
@@ -890,17 +893,17 @@ bool ADSBee::UpdateLR2021() {
     bool sweep_held = start_us - lr2021_drain_start_us_ < sweep_interval_us ||
                       (mlat_active_ && mlat_pairer_.HasYoungEdge(mlat_timebase_.ticks()));
     if (sweep_held && mlat_active_ && start_us - lr2021_drain_start_us_ >= kMlatSweepMaxHoldUs && lr2021.DrainIdle()) {
-        // Held only by a young edge, for long: wait it out here (at most kHereTicks).
-        const uint64_t left = mlat_pairer_.YoungEdgeTicksLeft(mlat_timebase_.ExtendForward(mlat_capture::Counter()));
-        if (left > 0) {
-            const uint32_t wait_start = CycleCounter::Now();
-            const uint32_t wait_cycles = static_cast<uint32_t>(left) * (CycleCounter::kCpuHz / 1000000) /
-                                             MlatTimebase::kTicksPerUs + 1;
-            while (CycleCounter::Since(wait_start) < wait_cycles) {
-            }
-            mlat_held_sweep_waits++;
+        // Held only by a young edge, for long: start the sweep now with its level request timed for when the edge
+        // has aged (at most kHereTicks from now). A timer interrupt sends it; the loop does not wait.
+        const uint32_t now_counter = mlat_capture::Counter();
+        const uint64_t left = mlat_pairer_.YoungEdgeTicksLeft(mlat_timebase_.ExtendForward(now_counter));
+        if (left == 0) {
+            sweep_held = false;
+        } else if (left <= mlat_sweep_timer::kMaxTicks && lr2021.StartRxDrainAt(now_counter + left)) {
+            mlat_sweep_timer::Fire(static_cast<uint32_t>(left));
+            lr2021_drain_start_us_ = start_us;
+            mlat_timed_sweeps++;
         }
-        sweep_held = false;
     }
     if (lr2021.DrainIdle() && !sweep_held && lr2021.StartRxDrain()) {
         lr2021_drain_start_us_ = start_us;
@@ -1020,7 +1023,8 @@ bool ADSBee::UpdateLR2021() {
 
 void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uint64_t mlat_48mhz_64bit_counts,
                                bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped,
-                               const uint8_t* rssi_levels, uint8_t rssi_num_levels, uint8_t rssi_count) {
+                               const uint8_t* rssi_levels, uint8_t rssi_num_levels, uint8_t rssi_count,
+                               bool rssi_count_after_read) {
     // The FIFO packet length depends on the preamble mode: DF17 mode captures a shorter
     // remainder because the detector consumed the preamble + DF17 header bits.
     const bool df17_mode = LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_);
@@ -1034,9 +1038,9 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
     }
     packet_decoder.receiver_busy = busy_reads_left_ > 0;
     if (rssi_levels == nullptr && lr2021.rssi_patch_loaded()) {
-        lr2021_rssi_missing_count += num_packets;  // IRQ-paced chain reads carry no signal level.
+        lr2021_rssi_missing_count += num_packets;  // The read's levels did not come (chain aborted, check failed).
     }
-    lr2021_rssi_levels_.BeginRead(rssi_levels, rssi_num_levels, rssi_count, num_packets);
+    lr2021_rssi_levels_.BeginRead(rssi_levels, rssi_num_levels, rssi_count, num_packets, rssi_count_after_read);
     for (uint16_t i = 0; i < num_packets; i++) {
         const uint32_t capture_start_cycles = CycleCounter::Now();
         const uint8_t* packet_start = rx_buf + i * packet_len_bytes;
@@ -1062,6 +1066,7 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
             uint8_t level_byte;
             if (lr2021_rssi_levels_.Level(i, &level_byte)) {
                 LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte, df17_mode);
+                if (rssi_count_after_read) lr2021_rssi_chain_count++;
             } else {
                 lr2021_rssi_missing_count++;
             }

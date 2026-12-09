@@ -6,10 +6,17 @@
 ;   [0:1]  FIFO level, as before
 ;   [2]    packets received since the patch was loaded, modulo 256
 ;   [3:20] the level byte of the last 18 packets, newest first (dBm = -value)
+; GetAndClearFifoIrqFlags (0x012E) is answered by the ROM as before, and its 2-byte answer is
+; extended the same way:
+;   [0:1]  RX and TX FIFO flags, as before (the ROM's answer)
+;   [2:20] as GetRxFifoLevel's [2:20], sampled after the ROM cleared the flags
+; The host's IRQ-paced FIFO drain reads this frame after each FIFO read, so its packets get
+; their levels without another command.
 ; A host that reads only two bytes sees no difference, and a host may clock fewer than 21 bytes: it then
 ; gets the levels of the newest packets only.
 ;
-; Written by a customer of Pants for Birds; reply order changed to newest first for the ADSBee m1421.
+; Written by a customer of Pants for Birds; reply order changed to newest first and the
+; GetAndClearFifoIrqFlags answer added for the ADSBee m1421.
 ; Built for LR2021 ROM 1.24 (GetVersion 0x0118) only: the ROM addresses are in rssi.ld.
 ;
 ; Hooks (entries of the ROM's jump table, copied to RAM by the ROM's own helper, as
@@ -100,4 +107,33 @@ sys_hook:                               ; r0 = opcode low byte, r1 = length, r2 
         bne     1b
         mov     r0, 3
         j_s     [blink]
-9:      j       @rom_sysdisp
+9:      cmp     r0, 0x2E
+        bne     8f
+        push_s  blink                   ; GetAndClearFifoIrqFlags: the ROM answers first
+        push_s  r3
+        bl      rom_sysdisp
+        pop_s   r3
+        pop_s   blink
+        ld      r1, [r3]
+        cmp     r1, 2                   ; extend only the ROM's 2-byte answer
+        bne     7f
+        push_s  r0                      ; the ROM's return code
+        mov     r1, 3 + RING_LAST
+        st      r1, [r3]
+        ld      r1, [r3, 4]
+        mov     r2, STATE
+        ldb     r0, [r2]
+        stb     r0, [r1, 2]
+        sub     r0, r0, 1               ; newest packet first
+        mov     r3, RING_LAST
+1:      and     r12, r0, 31
+        add     r12, r12, r2
+        ldb     r12, [r12, 4]
+        stb     r12, [r1, 3]
+        add     r1, r1, 1
+        sub     r0, r0, 1
+        sub.f   r3, r3, 1
+        bne     1b
+        pop_s   r0
+7:      j_s     [blink]
+8:      j       @rom_sysdisp

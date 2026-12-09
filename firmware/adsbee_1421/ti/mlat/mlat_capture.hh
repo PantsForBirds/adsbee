@@ -15,6 +15,8 @@ bool Running();
 // False while the system clock is not the 48 MHz crystal: captures are then not usable as timestamps.
 bool ClockIsCrystal();
 
+static constexpr uint32_t kCounterMask = 0x00FFFFFF;  // The timer counts 24 bits.
+
 // Timer value now. Only valid while running.
 uint32_t Counter();
 

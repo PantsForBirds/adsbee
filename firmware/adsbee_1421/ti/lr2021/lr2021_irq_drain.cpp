@@ -8,7 +8,8 @@
 //   LR_IRQ edge (GPIO HWI) ─ claim drain, post ReadRxFifo(2+154) DMA into a staging slot
 //   SPI completion (SWI)   ─ mark slot filled, arm BUSY-fall interrupt, raise NSS
 //   LR_BUSY falls (GPIO HWI) ─ post the next frame: GetAndClearFifoIrqFlags (2 frames, overflow
-//                              check on the readback) -> GetAndClearIrq (2 frames)
+//                              check on the readback; with the signal level patch the readback also
+//                              carries the levels of the read's packets, into the slot) -> GetAndClearIrq (2 frames)
 //   final SWI              ─ drop to kIdle, or restart into the other slot if the line is still high
 //
 // The chain also takes over a loop drain: parked between frames (HandleIrqLine), or to run the clear tail after
@@ -63,7 +64,16 @@ void LR2021::ArmBusyInterrupt() {
 
 void LR2021::DisarmBusyInterrupt() { GPIO_disableInt(config_.gpio_busy); }
 
+void LR2021::EndChainRssiWait() {
+    const uint8_t i = chain_rssi_slot_;
+    if (i < kNumIrqDrainSlots) {
+        irq_slots_[i].rssi_pending = false;
+        chain_rssi_slot_ = kNumIrqDrainSlots;
+    }
+}
+
 void LR2021::AbortChainFromIsr() {
+    EndChainRssiWait();  // The read is parsed without levels.
     DisarmBusyInterrupt();
     drain_state_ = DrainState::kIdle;
     SetNSS(true);  // Harmless if tri-stated.
@@ -84,7 +94,12 @@ bool LR2021::PostChainFrame() {
             next = DrainState::kChainClearFifo;
             break;
         case DrainState::kChainClearFifoRspWait:
-            posted = PostAsyncFrame(nullptr, 4, chain_rx_scratch_);  // 2 (stat) + rx/tx flags.
+            if (chain_rssi_slot_ < kNumIrqDrainSlots) {
+                // 2 (stat) + rx/tx flags + the packet count and levels the patch adds.
+                posted = PostAsyncFrame(nullptr, kRssiFifoFlagsRspLen, irq_slots_[chain_rssi_slot_].rssi_rsp);
+            } else {
+                posted = PostAsyncFrame(nullptr, 4, chain_rx_scratch_);  // 2 (stat) + rx/tx flags.
+            }
             next = DrainState::kChainClearFifoRsp;
             break;
         case DrainState::kChainIrqCmdWait:
@@ -260,6 +275,12 @@ void LR2021::HandleChainFrameComplete() {
                 return;
             }
             slot.len = kIrqDrainThresholdBytes;
+            slot.rssi_valid = false;
+            if (chain_rssi_ok()) {
+                // The next frame pair brings this read's levels: the thread waits for them.
+                slot.rssi_pending = true;
+                chain_rssi_slot_ = irq_slot_fill_idx_;
+            }
             slot.filled = true;  // Written last; the thread reads filled before len/buf.
             irq_slot_fill_idx_ = (irq_slot_fill_idx_ + 1) % kNumIrqDrainSlots;
             next_wait = DrainState::kChainClearFifoWait;
@@ -269,15 +290,21 @@ void LR2021::HandleChainFrameComplete() {
             // Stat in an opcode frame reflects the previous command (the FIFO read): already validated.
             next_wait = DrainState::kChainClearFifoRspWait;
             break;
-        case DrainState::kChainClearFifoRsp:
+        case DrainState::kChainClearFifoRsp: {
             // GetAndClearFifoIrqFlags readback: the only place the FIFO overflow sub-flag is
             // observable on the chain path. Single-byte inspection, within the SWI budget.
-            if (!async_ok_ || !ChainStatOk(chain_rx_scratch_)) {
+            const uint8_t rssi_slot = chain_rssi_slot_;
+            const uint8_t* rsp = rssi_slot < kNumIrqDrainSlots ? irq_slots_[rssi_slot].rssi_rsp : chain_rx_scratch_;
+            if (!async_ok_ || !ChainStatOk(rsp)) {
                 irq_chain_errors = irq_chain_errors + 1;
                 AbortChainFromIsr();
                 return;
             }
-            if (chain_rx_scratch_[2] & kFifoIrqFlagsResyncMask) {
+            if (rssi_slot < kNumIrqDrainSlots) {
+                irq_slots_[rssi_slot].rssi_valid = true;
+                EndChainRssiWait();
+            }
+            if (rsp[2] & kFifoIrqFlagsResyncMask) {
                 // Full/Overflow/Underflow may have torn the stream. The chain never reads the FIFO
                 // level, so the Full sub-flag is its only fullness signal (256 B is not a whole number of
                 // packets: chain reads alone strand the last partial packet of a full FIFO). Flag for the
@@ -287,6 +314,7 @@ void LR2021::HandleChainFrameComplete() {
             }
             next_wait = DrainState::kChainIrqCmdWait;
             break;
+        }
         case DrainState::kChainIrqCmd:
             next_wait = DrainState::kChainIrqRspWait;
             break;
@@ -329,11 +357,12 @@ void LR2021::HandleChainFrameComplete() {
 
 LR2021::IrqDrainSlot* LR2021::NextFilledSlot() {
     IrqDrainSlot& slot = irq_slots_[irq_slot_parse_idx_];
-    return slot.filled ? &slot : nullptr;
+    return slot.filled && !slot.rssi_pending ? &slot : nullptr;
 }
 
 void LR2021::ReleaseSlot() {
     ParseStat(UnpackU16(irq_slots_[irq_slot_parse_idx_].buf));
+    irq_slots_[irq_slot_parse_idx_].rssi_valid = false;
     irq_slots_[irq_slot_parse_idx_].filled = false;
     irq_slot_parse_idx_ = (irq_slot_parse_idx_ + 1) % kNumIrqDrainSlots;
 }

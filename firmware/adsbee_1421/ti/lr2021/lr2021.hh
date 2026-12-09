@@ -269,6 +269,12 @@ class LR2021 {
     // Kicks off a drain sequence. Returns false (and stays idle) if a drain is already in progress, the
     // SPI handle is closed, or an abort is pending.
     bool StartRxDrain();
+    // StartRxDrain(), with the sweep's GetRxFifoLevel request not sent before the capture counter reaches
+    // request_counter (MLAT: the young edge's packet is then surely in the FIFO). Call TimedLevelRequestDue() from a
+    // one-shot timer interrupt at that time: it sends the request without the main loop. The thread sends it if the
+    // timer could not (BUSY high, or an edge to clear first), and a synchronous command sends it at once.
+    bool StartRxDrainAt(uint32_t request_counter);
+    void TimedLevelRequestDue();  // Timer HWI.
     // Advances the drain as far as currently possible and returns its status. Never blocks beyond GPIO
     // reads; call once per main-loop iteration. Also backstops the IRQ-paced chain: re-posts a chain
     // frame the BUSY edge missed, and cancels a chain wedged longer than kIrqChainTimeoutMs.
@@ -324,13 +330,27 @@ class LR2021 {
     // 6 slots ride out a main loop pass of about 21 ms at 4000 frames/s before the FIFO overflows.
     static constexpr uint8_t kNumIrqDrainSlots = 6;
 
+    // Per-packet signal levels (patch RAM, lr2021/rssi_patch/; see drain_rssi_levels() below).
+    static constexpr uint8_t kRssiRingLen = 18;      // Levels the chip offers: one full FIFO of 14-byte packets.
+    // The patch also extends the GetAndClearFifoIrqFlags answer: [2:3] FIFO flags, [4] packet count, [5..] the
+    // newest levels, sampled after the flags were cleared. The IRQ-paced chain clocks all of it after each FIFO
+    // read, so chain reads carry levels with no extra frame (chain_rssi_ok()).
+    static constexpr uint8_t kRssiFifoFlagsRspLen = 5 + kRssiRingLen;  // Stat, flags, count, levels.
+
     // Staging slot: filled by the chain (ISR/SWI context), parsed and released by the main loop.
     // timestamp_us is captured at the IRQ edge -- closer to reception than parse-time stamping.
     struct IrqDrainSlot {
         uint8_t buf[2 + kIrqDrainThresholdBytes];  // [0:1] = Stat, [2..] = FIFO payload (DMA target).
+        // The GetAndClearFifoIrqFlags answer that followed the read (chain_rssi_ok()): [4] count, [5..] levels.
+        uint8_t rssi_rsp[kRssiFifoFlagsRspLen];
         volatile uint16_t len = 0;                 // Payload bytes valid at buf + 2.
         volatile uint64_t timestamp_us = 0;
+        volatile bool rssi_valid = false;  // rssi_rsp holds the answer to this read.
+        // Filled, and its levels still to come: the thread waits (a few tens of microseconds) before parsing it.
+        volatile bool rssi_pending = false;
         volatile bool filled = false;  // Written last by the producer; cleared by ReleaseSlot().
+        const uint8_t* rssi_levels() const { return rssi_valid ? rssi_rsp + 5 : nullptr; }
+        uint8_t rssi_count() const { return rssi_rsp[4]; }
     };
 
     // GPIO callback bodies (HWI context, <= ~5 us each -- they preempt the UAT RF SWI's ~15 us
@@ -354,6 +374,8 @@ class LR2021 {
     volatile uint32_t drain_dma_timeouts = 0;      // Loop-drain DMA completions that never arrived (cancelled).
     volatile uint32_t irq_stale_edges = 0;         // Latched LR_IRQ edges ignored because the line had dropped.
     volatile uint32_t irq_drain_defer_sync = 0;    // Edge deferred: a synchronous command held the bus.
+    volatile uint32_t mlat_timed_requests = 0;     // Timed level requests posted by the timer (StartRxDrain).
+    volatile uint32_t mlat_timed_late = 0;         // Timed level requests the timer left to the thread.
     // Latched when either drain tail observes the FIFO overflow sub-flag: the FIFO byte stream may be
     // torn mid-packet, and 14-byte-aligned reads would stay misaligned (every slice failing CRC) until
     // the FIFO is flushed. Set from the chain SWI or the loop-drain thread parse; cleared only by the
@@ -376,7 +398,6 @@ class LR2021 {
     // its newest packets, newest first, in -dBm. A drain clocks only the first drain_rssi_num_levels() of them, enough
     // for about one more packet than the previous read had, so the level read stays short at high packet rates.
     // drain_rssi_levels() is nullptr without the patch.
-    static constexpr uint8_t kRssiRingLen = 18;      // Levels the chip offers: one full FIFO of 14-byte packets.
     static constexpr uint8_t kRssiMinLevels = 2;     // Fewest levels a drain clocks.
     static constexpr uint8_t kRssiExtraLevels = 2;   // Levels clocked beyond the previous read's packet count.
     static constexpr uint16_t kRssiPatchRomVersion = 0x0118;  // GetVersion of the ROM the patch is built for (1.24).
@@ -384,6 +405,8 @@ class LR2021 {
     uint8_t drain_rssi_num_levels() const { return drain_rssi_num_levels_; }
     uint8_t drain_rssi_count() const { return drain_rssi_count_; }
     bool rssi_patch_loaded() const { return rssi_patch_loaded_; }
+    // The GetAndClearFifoIrqFlags answer carries the levels (checked by LoadRssiPatch()).
+    bool chain_rssi_ok() const { return rssi_patch_loaded_ && chain_rssi_ok_; }
     // Why the patch is not loaded. Off states are latched until reboot: the patch is never tried again.
     enum class RssiPatchState : uint8_t { kNotTried = 0, kLoaded, kOffOtherRom, kOffLoadFailed };
     RssiPatchState rssi_patch_state() const { return rssi_patch_state_; }
@@ -1600,6 +1623,18 @@ class LR2021 {
     uint16_t drain_fifo_level_ = 0;
     bool drain_fifo_full_ = false;
     bool rssi_patch_loaded_ = false;
+    bool chain_rssi_ok_ = false;
+    // Slot whose GetAndClearFifoIrqFlags answer the chain reads next, or kNumIrqDrainSlots.
+    volatile uint8_t chain_rssi_slot_ = kNumIrqDrainSlots;
+    // Ends a slot's wait for its levels (got or not). HWI/SWI, or thread with interrupts off.
+    void EndChainRssiWait();
+    // Checks the extended GetAndClearFifoIrqFlags answer against a known ring. Standby, patch applied.
+    bool CheckChainRssiReply();
+    // Timed GetRxFifoLevel request (StartRxDrainAt): set while kLevelCmdWait waits for the counter.
+    volatile bool level_request_timed_ = false;
+    uint32_t level_request_counter_ = 0;
+    bool TimedLevelRequestWaiting();  // Thread: the request time has not come yet.
+    void PostLevelRequest();          // kLevelCmdWait -> kLevelCmd. Interrupts off, BUSY low.
     RssiPatchState rssi_patch_state_ = RssiPatchState::kNotTried;  // Kept over Init(): an off state is latched.
     uint16_t chip_version_ = 0;
     bool drain_rssi_valid_ = false;
