@@ -290,10 +290,14 @@ class LR2021 {
     bool ConfigMlatSources(bool enabled);
     // ClearIrq(SyncwordValid), 6 bytes, for mlat_clear_dma. Valid after ConfigMlatSources(true).
     const uint8_t* mlat_clear_frame() const { return mlat_clear_tx_buf_; }
-    // While enabled, a loop drain sweep waits for its short frames in place (kMlatSweepWaitMaxUs each at most) and
-    // posts the FIFO read in the pass it started in: pairing needs the level read close to the packets. Before each
-    // command frame it lets a pending uDMA clear run (mlat_clear_dma::ClearPending), and after its FIFO read it arms
-    // the uDMA clear from the BUSY-fall interrupt. Enable only with the MLAT capture timer and mlat_clear_dma running.
+    // While enabled, a loop drain sweep runs from interrupts up to its FIFO read, and nothing waits in place:
+    //  - The uDMA clear stays armed until the GetRxFifoLevel request goes (TryLevelRequest: loop, or the GPT1B timer of
+    //    a timed request), with BUSY low and no sync edge latched; else from the BUSY fall that ends a clear.
+    //  - The request's SPI completion arms the BUSY-fall interrupt, which posts the answer frame.
+    //  - The answer's completion arms it again: its BUSY fall posts the FIFO read, after a uDMA clear when an edge
+    //    latched meanwhile (FifoReadFromLevelAnswer), or hands the answer to the loop and re-arms the clear.
+    //  - After the FIFO read the BUSY-fall interrupt arms the uDMA clear.
+    // The loop backstops a missed BUSY fall. Enable only with the MLAT capture timer and mlat_clear_dma running.
     void SetMlatSweepEnabled(bool enabled) { mlat_sweep_enabled_ = enabled; }
     // The bus is free for the uDMA clear: no drain or chain, no kept read, and BUSY low within max_wait_us (the
     // BUSY pulse of the sweep's last frame).
@@ -1605,10 +1609,21 @@ class LR2021 {
     // Set when the sweep's FIFO read ends: the BUSY-fall interrupt arms the uDMA clear.
     volatile bool mlat_arm_on_busy_fall_ = false;
     MlatSweep mlat_sweep_;
-    static constexpr uint32_t kMlatSweepWaitMaxUs = 200;
-    // MLAT sweep, frames ahead of the FIFO read: waits for the frame in flight (wait_done) or for BUSY low.
-    // False: not an MLAT sweep, or still waiting after kMlatSweepWaitMaxUs.
-    bool MlatSweepWait(DrainState s, bool wait_done);
+    // MLAT sweep: the GetRxFifoLevel exchange in flight runs from interrupts (PostLevelRequest).
+    volatile bool level_irq_paced_ = false;
+    // Set from the request's SPI completion until the BUSY-fall interrupt posts the answer.
+    volatile bool level_answer_on_busy_fall_ = false;
+    bool PostLevelAnswer();  // kLevelRspWait -> kLevelRsp. Interrupts off, BUSY low.
+    // Set from the answer's SPI completion until the BUSY-fall interrupt (or the loop) takes the answer.
+    volatile bool level_answer_done_on_busy_fall_ = false;
+    // Set while the level request waits for a BUSY fall (TryLevelRequest).
+    volatile bool level_request_on_busy_fall_ = false;
+    uint8_t level_request_tries_ = 0;
+    bool TryLevelRequest();
+    // uDMA clears run between the level answer and the FIFO read, kMaxLevelClears at most (then the loop goes on).
+    uint8_t level_clears_ = 0;
+    static constexpr uint8_t kMaxLevelClears = 2;
+    bool FifoReadFromLevelAnswer();  // Level answer done, BUSY low: kLevelRsp -> kFifoRead. False: the loop goes on.
     uint32_t mlat_nss_counter_ = 0;  // Capture timer just before the NSS falling edge of the last posted frame.
     // Longest wait for BUSY low after a uDMA clear: the LR2021 runs ClearIrq after NSS rises.
     static constexpr uint32_t kMlatClearBusyWaitUs = 50;

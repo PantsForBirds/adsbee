@@ -1793,8 +1793,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "(OFF_OTHER_ROM, OFF_LOAD_FAILED: off until reboot); chain_rssi = OK when IRQ-paced chain reads get "
                     "their levels from the GetAndClearFifoIrqFlags answer; rssi_missing = packets read without a "
                     "signal level; rssi_chain = chain read packets with a level; rssi_realigns = signal level "
-                    "packet counts lined up again; mlat_timed_sweeps = sweeps held 1 ms by young sync edges, started "
-                    "with a timed level request; mlat_timed_requests / mlat_timed_late = those requests the timer "
+                    "packet counts lined up again; mlat_timed_sweeps = sweeps started under a young sync edge, with a "
+                    "timed level request; mlat_timed_requests / mlat_timed_late = those requests the timer "
                     "sent / left to the main loop."
                     "\r\n\tAT+RX_STATS=RESET\r\n\t"
                     "Reset all Rx stats counters.",

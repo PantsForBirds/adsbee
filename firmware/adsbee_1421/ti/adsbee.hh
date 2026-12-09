@@ -50,7 +50,7 @@ class ADSBee {
     const MlatPairer::Counters& mlat_counters() const { return mlat_pairer_.counters(); }
     uint32_t mlat_capture_overruns = 0;  // Capture ring overflows: edges lost, nothing stamped across them.
     uint32_t mlat_timebase_restarts = 0;  // Main loop stalled too long to keep the 64-bit count: new epoch.
-    uint32_t mlat_timed_sweeps = 0;  // Sweeps held kMlatSweepMaxHoldUs whose level request a timer sent.
+    uint32_t mlat_timed_sweeps = 0;  // Sweeps started under a young edge, their level request timed by GPT1B.
     void ResetMlatCounters() {
         mlat_pairer_.ResetCounters();
         mlat_timed_sweeps = 0;
@@ -234,10 +234,6 @@ class ADSBee {
     // unstamped. A shorter interval stamps more often per read and costs reception: the LR2021 can miss a preamble
     // while it serves a command.
     static constexpr uint32_t kMlatSweepIntervalUs = 500;
-    // A sweep held this long by young edges starts anyway, with its level request sent by a timer interrupt when the
-    // edge has aged (LR2021::StartRxDrainAt). Packets spaced close to the loop period otherwise hold it pass after
-    // pass until the IRQ chain (unstamped) takes over.
-    static constexpr uint32_t kMlatSweepMaxHoldUs = 1000;
     // After a sweep, how long to wait for the BUSY pulse of its last frame to end before arming the uDMA clear,
     // instead of a whole main-loop pass.
     static constexpr uint32_t kMlatArmBusyWaitUs = 30;
@@ -258,6 +254,9 @@ class ADSBee {
     // Pairs the loop drain sweep that just completed with its num_packets packets. Returns how many got stamps
     // (stamped[i], stamps[i]; MlatPairer::kMaxReadPackets entries each).
     uint16_t PairMlatSweep(uint16_t num_packets, uint64_t* stamps, bool* stamped);
+    // Starts a loop drain sweep when idle and due. With MLAT, under a young sync edge its level request is timed for
+    // when the edge has aged (LR2021::StartRxDrainAt): the loop never waits for it.
+    void StartLR2021Sweep(uint32_t now_us);
     // A FIFO read that is never paired: marks its packets and keeps earlier sync events from later packets.
     void BreakMlat(uint16_t num_packets);
     // Receive time for a packet without an MLAT timestamp, on the time base the stamped packets use.

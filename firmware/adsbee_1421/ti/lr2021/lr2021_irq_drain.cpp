@@ -45,8 +45,11 @@
 
 #include <ti/drivers/dpl/HwiP.h>
 
+#include <cstring>
+
 #include "hal.hh"
 #include "lr2021.hh"
+#include "mlat/mlat_capture.hh"
 #include "mlat/mlat_clear_dma.hh"
 
 // Minimal Stat validation for ISR context: command-status field (bits 11:9) must be CMD_OK / CMD_DAT.
@@ -54,6 +57,38 @@
 static inline bool ChainStatOk(const uint8_t* rx) {
     uint8_t cs = (static_cast<uint16_t>((rx[0] << 8) | rx[1]) >> 9) & 0x7;
     return cs == LR2021::CommandStatus::kOk || cs == LR2021::CommandStatus::kDat;
+}
+
+bool LR2021::FifoReadFromLevelAnswer() {
+    // BUSY-fall HWI after the MLAT sweep's level answer. Posts the FIFO read when nothing needs the loop first: a good
+    // answer, whole packets, BUSY low, no sync edge latched (HandleBusyFall clears it first) and a FIFO not full (the
+    // loop schedules the resync). Otherwise the loop parses the answer.
+    if (!async_ok_ || !ChainStatOk(async_rx_buf_) || abort_requested_ || sync_bus_.owned() || IsBusy() ||
+        mlat_capture::PinHigh() || mlat_clear_dma::Armed()) {
+        return false;
+    }
+    const uint16_t level = UnpackU16(async_rx_buf_ + 2);
+    const uint16_t read_len = level - level % kOokFifoPacketLenBytes;
+    if (level >= kRxFifoMaxDepthBytes || read_len == 0) {
+        return false;
+    }
+    drain_fifo_full_ = false;
+    drain_fifo_level_ = read_len;
+    // The FIFO read reuses the buffer, so keep the signal levels that came with the level.
+    drain_rssi_valid_ = rssi_patch_loaded_;
+    if (rssi_patch_loaded_) {
+        drain_rssi_count_ = async_rx_buf_[4];
+        memcpy(drain_rssi_levels_, async_rx_buf_ + 5, drain_rssi_num_levels_);
+        const uint16_t want = read_len / kOokFifoPacketLenBytes + kRssiExtraLevels;
+        rssi_next_num_levels_ =
+            static_cast<uint8_t>(want < kRssiMinLevels ? kRssiMinLevels : (want > kRssiRingLen ? kRssiRingLen : want));
+    }
+    PackU16(async_tx_buf_, kOpcodeReadRxFifo);
+    if (!PostAsyncFrame(async_tx_buf_, 2u + read_len)) {
+        return false;  // async_rx_buf_ is untouched: the loop parses the answer again.
+    }
+    drain_state_ = DrainState::kFifoRead;
+    return true;
 }
 
 void LR2021::ArmBusyInterrupt() {
@@ -231,8 +266,9 @@ void LR2021::RetrySkippedEdge() {
 }
 
 void LR2021::HandleBusyFall() {
-    // GPIO HWI (0xC0): fires only while armed: a chain frame is pending (post it), or the loop drain's FIFO read
-    // ended with MLAT on (arm the uDMA clear).
+    // GPIO HWI (0xC0): fires only while armed: a chain frame is pending (post it), the MLAT sweep waits to post its
+    // level request, its request was processed (post the answer) or its answer ended (post the FIFO read), or the
+    // loop drain's FIFO read ended with MLAT on (arm the uDMA clear).
     DisarmBusyInterrupt();
     if (abort_requested_) {
         AbortChainFromIsr();
@@ -247,6 +283,45 @@ void LR2021::HandleBusyFall() {
             PostChainFrame();
             break;
         default:
+            if (level_request_on_busy_fall_) {
+                level_request_on_busy_fall_ = false;
+                TryLevelRequest();
+                break;
+            }
+            if (level_answer_on_busy_fall_) {
+                // The MLAT sweep's GetRxFifoLevel request was processed: post its answer frame.
+                level_answer_on_busy_fall_ = false;
+                if (drain_state_ == DrainState::kLevelRspWait && spi_handle_ != nullptr && !sync_bus_.owned()) {
+                    PostLevelAnswer();
+                }
+                break;
+            }
+            if (level_answer_done_on_busy_fall_) {
+                // The MLAT sweep's level answer ended: post the FIFO read, or hand the answer to the loop with the
+                // bus left to the uDMA clear.
+                level_answer_done_on_busy_fall_ = false;
+                if (drain_state_ != DrainState::kLevelRsp) {
+                    break;
+                }
+                mlat_clear_dma::Disarm();  // After a clear started below: it has ended (BUSY fell).
+                if (mlat_capture::PinHigh() && level_clears_ < kMaxLevelClears && !abort_requested_ &&
+                    !sync_bus_.owned()) {
+                    // An edge came while the uDMA clear was off: its clear goes first (the uDMA starts it at once),
+                    // then the FIFO read from the BUSY fall that ends the clear.
+                    level_clears_++;
+                    level_answer_done_on_busy_fall_ = true;
+                    ArmBusyInterrupt();
+                    mlat_clear_dma::Arm();
+                    break;
+                }
+                if (!FifoReadFromLevelAnswer()) {
+                    async_done_ = true;
+                    if (!abort_requested_ && !sync_bus_.owned()) {
+                        mlat_clear_dma::Arm();
+                    }
+                }
+                break;
+            }
             if (mlat_arm_on_busy_fall_) {
                 // The loop drain's FIFO read ended and BUSY fell: the bus is free until the next frame.
                 mlat_arm_on_busy_fall_ = false;

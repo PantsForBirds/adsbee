@@ -218,6 +218,32 @@ uint16_t ADSBee::PairMlatSweep(uint16_t num_packets, uint64_t* stamps, bool* sta
     return mlat_pairer_.Pair(sweep, num_packets, mlat_timebase_.ticks(), stamps, stamped);
 }
 
+void ADSBee::StartLR2021Sweep(uint32_t now_us) {
+    // Kick a drain sweep off when idle and the sweep interval has passed. With MLAT timestamps the sweep is paced
+    // faster, and its level request waits for a fresh sync event's packet to be surely in the FIFO.
+    const uint32_t sweep_interval_us = mlat_active_ ? kMlatSweepIntervalUs : kLR2021SweepIntervalUs;
+    if (!lr2021.DrainIdle() || now_us - lr2021_drain_start_us_ < sweep_interval_us) {
+        return;
+    }
+    if (mlat_active_ && mlat_pairer_.HasYoungEdge(mlat_timebase_.ticks())) {
+        // Held by a young edge: start the sweep now with its level request timed for when the edge has aged (at most
+        // kHereTicks from now). A timer interrupt sends it; the loop does not wait.
+        const uint32_t now_counter = mlat_capture::Counter();
+        const uint64_t left = mlat_pairer_.YoungEdgeTicksLeft(mlat_timebase_.ExtendForward(now_counter));
+        if (left > 0) {
+            if (left <= mlat_sweep_timer::kMaxTicks && lr2021.StartRxDrainAt(now_counter + left)) {
+                mlat_sweep_timer::Fire(static_cast<uint32_t>(left));
+                lr2021_drain_start_us_ = now_us;
+                mlat_timed_sweeps++;
+            }
+            return;
+        }
+    }
+    if (lr2021.StartRxDrain()) {
+        lr2021_drain_start_us_ = now_us;
+    }
+}
+
 void ADSBee::BreakMlat(uint16_t num_packets) {
     if (!mlat_active_) {
         return;
@@ -887,27 +913,8 @@ bool ADSBee::UpdateLR2021() {
     // Async RX drain: kick one off when idle and the sweep interval has passed, then advance it as far as the
     // DMA/BUSY state allows. Each call does at most one phase's worth of parsing plus posting the next DMA
     // frame -- the long SPI clocking (up to 258 B) happens in the background while the rest of the loop runs.
-    // With MLAT timestamps the sweep is paced faster, and waits for a fresh sync event's packet to be surely in
-    // the FIFO.
-    const uint32_t sweep_interval_us = mlat_active_ ? kMlatSweepIntervalUs : kLR2021SweepIntervalUs;
-    bool sweep_held = start_us - lr2021_drain_start_us_ < sweep_interval_us ||
-                      (mlat_active_ && mlat_pairer_.HasYoungEdge(mlat_timebase_.ticks()));
-    if (sweep_held && mlat_active_ && start_us - lr2021_drain_start_us_ >= kMlatSweepMaxHoldUs && lr2021.DrainIdle()) {
-        // Held only by a young edge, for long: start the sweep now with its level request timed for when the edge
-        // has aged (at most kHereTicks from now). A timer interrupt sends it; the loop does not wait.
-        const uint32_t now_counter = mlat_capture::Counter();
-        const uint64_t left = mlat_pairer_.YoungEdgeTicksLeft(mlat_timebase_.ExtendForward(now_counter));
-        if (left == 0) {
-            sweep_held = false;
-        } else if (left <= mlat_sweep_timer::kMaxTicks && lr2021.StartRxDrainAt(now_counter + left)) {
-            mlat_sweep_timer::Fire(static_cast<uint32_t>(left));
-            lr2021_drain_start_us_ = start_us;
-            mlat_timed_sweeps++;
-        }
-    }
-    if (lr2021.DrainIdle() && !sweep_held && lr2021.StartRxDrain()) {
-        lr2021_drain_start_us_ = start_us;
-    }
+    // With MLAT timestamps the sweep runs from interrupts up to its parsed FIFO read (LR2021::SetMlatSweepEnabled).
+    StartLR2021Sweep(start_us);
 
     bool success = true;
     LR2021::DrainResult drain_result = lr2021.ServiceRxDrain();

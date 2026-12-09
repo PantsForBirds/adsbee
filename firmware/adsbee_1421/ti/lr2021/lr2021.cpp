@@ -38,6 +38,10 @@ bool LR2021::Init() {
     kept_read_pending_ = false;
     skipped_edge_pending_ = false;
     level_request_timed_ = false;
+    level_irq_paced_ = false;
+    level_answer_on_busy_fall_ = false;
+    level_answer_done_on_busy_fall_ = false;
+    level_request_on_busy_fall_ = false;
     EndChainRssiWait();  // A slot the chain left waiting for its levels is parsed without them.
     sync_done_ = false;
     fifo_overflow_pending = false;  // Init reboots the chip below, which clears the FIFO anyway.
