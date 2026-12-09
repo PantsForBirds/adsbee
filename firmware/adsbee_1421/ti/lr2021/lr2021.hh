@@ -292,7 +292,8 @@ class LR2021 {
     const uint8_t* mlat_clear_frame() const { return mlat_clear_tx_buf_; }
     // While enabled, a loop drain sweep runs from interrupts up to its FIFO read, and nothing waits in place:
     //  - The uDMA clear stays armed until the GetRxFifoLevel request goes (TryLevelRequest: loop, or the GPT1B timer of
-    //    a timed request), with BUSY low and no sync edge latched; else from the BUSY fall that ends a clear.
+    //    a timed request), with BUSY low and no sync edge latched; else from the BUSY fall that ends a clear. A sync
+    //    edge under MlatPairer::kHereTicks old then times it again (HoldLevelRequest).
     //  - The request's SPI completion arms the BUSY-fall interrupt, which posts the answer frame.
     //  - The answer's completion arms it again: its BUSY fall posts the FIFO read, after a uDMA clear when an edge
     //    latched meanwhile (FifoReadFromLevelAnswer), or hands the answer to the loop and re-arms the clear.
@@ -380,6 +381,7 @@ class LR2021 {
     volatile uint32_t irq_drain_defer_sync = 0;    // Edge deferred: a synchronous command held the bus.
     volatile uint32_t mlat_timed_requests = 0;     // Timed level requests posted by the timer (StartRxDrain).
     volatile uint32_t mlat_timed_late = 0;         // Timed level requests the timer left to the thread.
+    volatile uint32_t mlat_held_requests = 0;      // Level requests timed for a sync edge younger at the request.
     // Latched when either drain tail observes the FIFO overflow sub-flag: the FIFO byte stream may be
     // torn mid-packet, and 14-byte-aligned reads would stay misaligned (every slice failing CRC) until
     // the FIFO is flushed. Set from the chain SWI or the loop-drain thread parse; cleared only by the
@@ -1620,6 +1622,10 @@ class LR2021 {
     volatile bool level_request_on_busy_fall_ = false;
     uint8_t level_request_tries_ = 0;
     bool TryLevelRequest();
+    // Times the request instead when the newest sync edge is too young to count as in the read. True: held.
+    bool HoldLevelRequest();
+    uint8_t level_request_holds_ = 0;
+    static constexpr uint8_t kMaxLevelRequestHolds = 4;  // Then the request goes: the read may go unstamped.
     // uDMA clears run between the level answer and the FIFO read, kMaxLevelClears at most (then the loop goes on).
     uint8_t level_clears_ = 0;
     static constexpr uint8_t kMaxLevelClears = 2;

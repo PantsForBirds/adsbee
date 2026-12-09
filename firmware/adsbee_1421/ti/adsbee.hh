@@ -56,6 +56,7 @@ class ADSBee {
         mlat_timed_sweeps = 0;
         lr2021.mlat_timed_requests = 0;
         lr2021.mlat_timed_late = 0;
+        lr2021.mlat_held_requests = 0;
         mlat_capture_overruns = 0;
         mlat_timebase_restarts = 0;
         mlat_clear_dma::ResetCounters();

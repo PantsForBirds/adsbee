@@ -42,6 +42,8 @@
 #include "lr2021.hh"
 #include "mlat/mlat_capture.hh"
 #include "mlat/mlat_clear_dma.hh"
+#include "mlat/mlat_pairing.hh"
+#include "mlat/mlat_sweep_timer.hh"
 
 void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
     (void)handle;
@@ -202,6 +204,7 @@ bool LR2021::StartRxDrain() {
     level_answer_done_on_busy_fall_ = false;
     level_request_on_busy_fall_ = false;
     level_request_tries_ = 0;
+    level_request_holds_ = 0;
     EnterBusyWait(DrainState::kLevelCmdWait);
     HwiP_restore(key);
     if (!mlat_sweep_enabled_) {
@@ -279,9 +282,36 @@ void LR2021::TimedLevelRequestDue() {
     level_request_timed_ = false;
     if (TryLevelRequest()) {
         mlat_timed_requests = mlat_timed_requests + 1;
-    } else if (!level_request_on_busy_fall_) {
+    } else if (!level_request_on_busy_fall_ && !level_request_timed_) {
         mlat_timed_late = mlat_timed_late + 1;  // The loop sends it.
     }
+}
+
+bool LR2021::HoldLevelRequest() {
+    // The answer comes about 100 us after the request, and the level may count a packet whose sync edge was under
+    // MlatPairer::kHereTicks old at the request: the read's edges and packets then differ and none is stamped. The
+    // sweep's start only saw the edges of its loop pass; one may come later, or be the latched edge whose clear
+    // delays the request. So the newest capture is checked when the request goes, and a young one times the request
+    // for when it has aged (GPT1B, TimedLevelRequestDue), the uDMA clear armed meanwhile.
+    if (level_request_holds_ >= kMaxLevelRequestHolds) {
+        return false;
+    }
+    const uint32_t left = MlatPairer::RequestHoldTicks(mlat_capture::NewestCaptureAge());
+    if (left == 0) {
+        return false;
+    }
+    if (!mlat_clear_dma::Armed()) {
+        if (IsBusy()) {
+            return false;  // TryLevelRequest waits for the BUSY fall and checks again.
+        }
+        mlat_clear_dma::Arm();
+    }
+    level_request_holds_++;
+    mlat_held_requests = mlat_held_requests + 1;
+    level_request_counter_ = (mlat_capture::Counter() + left) & mlat_capture::kCounterMask;
+    level_request_timed_ = true;
+    mlat_sweep_timer::Fire(left);
+    return true;
 }
 
 bool LR2021::TryLevelRequest() {
@@ -292,6 +322,9 @@ bool LR2021::TryLevelRequest() {
         return false;
     }
     level_request_on_busy_fall_ = false;
+    if (HoldLevelRequest()) {
+        return false;
+    }
     mlat_clear_dma::Disarm();  // A clear in progress ends first (microseconds).
     if (!IsBusy() && !mlat_capture::PinHigh()) {
         PostLevelRequest();
@@ -401,7 +434,8 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         }
                         posted = TryLevelRequest();
                     }
-                    const bool goes_on = posted || level_request_on_busy_fall_ || drain_state_ != s;
+                    const bool goes_on =
+                        posted || level_request_on_busy_fall_ || level_request_timed_ || drain_state_ != s;
                     HwiP_restore(key);
                     if (goes_on) {
                         return DrainResult::kInProgress;

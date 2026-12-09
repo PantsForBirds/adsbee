@@ -1,7 +1,7 @@
 #pragma once
 
 // MLAT: one-shot timer (GPT1B, 48 MHz) that sends a held sweep's level request when its young sync edge has aged
-// (LR2021::StartRxDrainAt), instead of the main loop waiting in place.
+// (LR2021::StartRxDrainAt, LR2021::HoldLevelRequest), instead of the main loop waiting in place.
 
 #include <cstdint>
 

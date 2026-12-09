@@ -23,6 +23,10 @@ uint32_t Counter();
 // DIO5 level: high while the LR2021's SyncwordValid latch is set.
 bool PinHigh();
 
+// Ticks since the newest capture (24 bits): interrupt-safe, reads no state Read() changes. A capture over one counter
+// period old reads as younger than it is.
+uint32_t NewestCaptureAge();
+
 static constexpr uint16_t kRingLen = 128;
 
 // Copies captures not yet read to out (room for kRingLen), oldest first, and returns how many. *overrun: the ring

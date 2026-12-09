@@ -116,6 +116,12 @@ uint32_t Counter() { return HWREG(GPT0_BASE + GPT_O_TAV) & kCounterMask; }
 
 bool PinHigh() { return (HWREG(GPIO_BASE + GPIO_O_DIN31_0) >> kCaptureIoid) & 1; }
 
+uint32_t NewestCaptureAge() {
+    const uint16_t head = Head();
+    const uint32_t newest = ring[(head + kRingLen - 1) & (kRingLen - 1)];
+    return (Counter() - newest) & kCounterMask;
+}
+
 uint16_t Read(uint32_t* out, bool* overrun) {
     *overrun = false;
     if (!running) {
