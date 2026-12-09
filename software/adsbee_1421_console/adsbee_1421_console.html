@@ -6019,7 +6019,7 @@ function makeRxEnableEntry() {
                     ['geom_rate', 'Geom rate', v => v.toLocaleString() + ' fpm'],
                     ['lat', 'Latitude', v => v.toFixed(5)],
                     ['lon', 'Longitude', v => v.toFixed(5)],
-                    ['rssi', 'RSSI', v => v.toFixed(1) + ' dBm'],
+                    ['rssi', 'RSSI', (v, a) => (a.rssi_sat ? '≥ ' : '') + v.toFixed(1) + ' dBm' + (a.rssi_sat ? ' (saturated)' : '')],
                     ['messages', 'Messages', v => v.toLocaleString()],
                     ['nic', 'NIC', v => String(v)],
                     ['nic_baro', 'NIC baro', v => String(v)],
@@ -6142,7 +6142,8 @@ function makeRxEnableEntry() {
                     const lon = ac.lon != null ? ac.lon.toFixed(4) : '';
                     const rdst = ac.r_dst != null ? ac.r_dst.toFixed(1) : '';
                     const rdir = ac.r_dir != null ? Math.round(ac.r_dir) % 360 + '°' : '';
-                    const rssi = ac.rssi != null ? ac.rssi.toFixed(1) : '';
+                    // rssi_sat: the receiver's saturation level, so the signal was at least this strong.
+                    const rssi = ac.rssi != null ? (ac.rssi_sat ? '≥' : '') + ac.rssi.toFixed(1) : '';
                     // Ground aircraft show gray regardless of their (latched) altitude.
                     const color = ac.on_ground ? '#888888' : acAltColor(ac.alt_baro);
 

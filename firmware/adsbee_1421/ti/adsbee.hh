@@ -133,7 +133,8 @@ class ADSBee {
 
     // Recovery counters, reported and reset via AT+RX_STATS. In a healthy install fifo_resync tracks
     // lr2021.fifo_overflow_count (every observed overflow gets a flush/realign) and the rest stay 0.
-    uint32_t lr2021_rssi_realign_count = 0;  // Packet counts found out of step and lined up again.
+    uint32_t lr2021_rssi_realign_count = 0;  // Signal level packet counts found out of step and lined up again.
+    uint32_t lr2021_rssi_missing_count = 0;  // Packets read without a signal level while the patch is loaded.
     uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an observed overflow.
     uint32_t lr2021_rx_rearm_count = 0;      // Health ladder: minimal SetRxAdv re-arm (chip left RX).
     uint32_t lr2021_rx_reconfig_count = 0;   // Health ladder: full ApplyReceiverConfig escalation.
@@ -186,7 +187,14 @@ class ADSBee {
     // time for chain slots and the parse time for loop-drain payloads.
     void ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uint64_t mlat_48mhz_64bit_counts,
                            bool no_mlat_timestamp, const uint64_t* stamps = nullptr, const bool* stamped = nullptr,
-                           const uint8_t* rssi_ring = nullptr, uint8_t rssi_count = 0);
+                           const uint8_t* rssi_levels = nullptr, uint8_t rssi_num_levels = 0, uint8_t rssi_count = 0);
+    // Sets sigs_dbm (and kFlagSigsSaturated) from the LR2021 patch's level byte for a packet.
+    static void SetModeSSignalLevel(RawModeSPacket& raw_packet, uint8_t level_byte, bool df17_mode);
+    // Signal level calibration (bench, Bee Waggler into the m1421 RF input).
+    static constexpr int16_t kSignalLevelOffsetModeSDb = 2;
+    static constexpr int16_t kSignalLevelOffsetDF17Db = 1;
+    // MODE_S mode: the level saturates near here; a packet at or above it reads this value, flagged saturated.
+    static constexpr int16_t kSignalLevelCeilingModeSDbm = -53;
     // (Re)applies the current receiver configuration (sync mode, gain, CRC filter) to the LR2021.
     bool ApplyReceiverConfig();
 

@@ -2390,9 +2390,7 @@ bool AircraftDictionary::IngestModeSADSBPacket(const ModeSADSBPacket& packet) {
     if (packet.downlink_format == ModeSADSBPacket::kDownlinkFormatMilitaryExtendedSquitter) {
         // Don't attempt to decode military extended squitter packets, since we don't have the specs for them. Just mark
         // the aircraft as military and record the ICAO and signal strength / quality.
-        if (packet.raw.sigs_dbm != INT16_MIN) {  // A packet without a reading keeps the last one.
-            aircraft_ptr->last_message_signal_strength_dbm = packet.raw.sigs_dbm;
-        }
+        aircraft_ptr->RecordSignalStrength(packet.raw);
         aircraft_ptr->last_message_signal_quality_db = packet.raw.sigq_db;
         aircraft_ptr->WriteBitFlag(ModeSAircraft::BitFlag::kBitFlagIsMilitary, true);
         return true;  // Early bail out.
@@ -2402,9 +2400,7 @@ bool AircraftDictionary::IngestModeSADSBPacket(const ModeSADSBPacket& packet) {
         return true;  // A more direct source holds this data.
     }
     // Signal strength of the transmitter that is reported.
-    if (packet.raw.sigs_dbm != INT16_MIN) {  // A packet without a reading keeps the last one.
-        aircraft_ptr->last_message_signal_strength_dbm = packet.raw.sigs_dbm;
-    }
+    aircraft_ptr->RecordSignalStrength(packet.raw);
     aircraft_ptr->last_message_signal_quality_db = packet.raw.sigq_db;
 
     bool ret = false;

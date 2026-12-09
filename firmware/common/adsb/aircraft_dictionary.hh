@@ -191,8 +191,8 @@ class ModeSAircraft : public Aircraft {
         kBitFlagAlert = 17,                     // Aircraft is indicating an alert.
         kBitFlagTCASRA = 18,                    // Indicates a TCAS resolution advisory is active.
         kBitFlagIsNonTransponder = 19,          // Reported address type is a DF18 one (GetAddressType()).
-        kBitFlagReserved0 = 20,
-        kBitFlagReserved1 = 21,
+        kBitFlagSignalStrengthSaturated = 20,   // last_message_signal_strength_dbm is a saturation level (or more).
+        kBitFlagSignalStrengthValid = 21,       // A message had a signal strength reading.
         kBitFlagReserved2 = 22,
         // Flags after kBitFlagUpdatedBaroAltitude are cleared at the end of every reporting interval.
         kBitFlagUpdatedBaroAltitude = 23,
@@ -398,6 +398,13 @@ class ModeSAircraft : public Aircraft {
      * Set or clear a bit on the Aircraft.
      */
     inline void WriteBitFlag(BitFlag bit, bool value) { value ? flags |= (0b1 << bit) : flags &= ~(0b1 << bit); }
+    // Keeps a packet's signal strength; a packet without a reading keeps the last one.
+    inline void RecordSignalStrength(const RawModeSPacket& raw) {
+        if (raw.sigs_dbm == INT16_MIN) return;
+        last_message_signal_strength_dbm = raw.sigs_dbm;
+        WriteBitFlag(kBitFlagSignalStrengthValid, true);
+        WriteBitFlag(kBitFlagSignalStrengthSaturated, (raw.flags & RawModeSPacket::kFlagSigsSaturated) != 0);
+    }
 
     /**
      * Air/ground from an ADS-B position or velocity message. A change clears the CPR packets, since airborne and
@@ -451,7 +458,7 @@ class ModeSAircraft : public Aircraft {
 
     uint32_t flags = 0b0;
 
-    int16_t last_message_signal_strength_dbm = 0;  // Voltage of RSSI signal during message receipt.
+    int16_t last_message_signal_strength_dbm = 0;  // Last message with a reading, in dBm (kBitFlagSignalStrengthValid).
     int16_t last_message_signal_quality_db = 0;    // Ratio of RSSI to noise floor during message receipt.
     uint32_t last_track_update_timestamp_ms = 0;   // Timestamp of the last time that the position was updated.
     Metrics metrics;

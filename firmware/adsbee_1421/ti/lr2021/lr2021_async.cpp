@@ -300,8 +300,9 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         break;
                     case DrainState::kLevelRspWait:
                         // BUSY is low, so the LR2021 has sampled the level.
-                        // 2 (stat) + 2 (level); with the signal level patch + 1 (packet count) + ring.
-                        posted = PostAsyncFrame(nullptr, rssi_patch_loaded_ ? 5u + kRssiRingLen : 4u);
+                        // 2 (stat) + 2 (level); with the signal level patch + 1 (packet count) + the newest levels.
+                        drain_rssi_num_levels_ = rssi_patch_loaded_ ? rssi_next_num_levels_ : 0;
+                        posted = PostAsyncFrame(nullptr, rssi_patch_loaded_ ? 5u + drain_rssi_num_levels_ : 4u);
                         mlat_sweep_.level_answer_counter = mlat_nss_counter_;
                         next = DrainState::kLevelRsp;
                         break;
@@ -398,8 +399,16 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                     drain_fifo_level_ = read_len;
                     // The FIFO read reuses the buffer, so keep the signal levels that came with the level.
                     drain_rssi_valid_ = rssi_patch_loaded_;
-                    drain_rssi_count_ = async_rx_buf_[4];
-                    memcpy(drain_rssi_ring_, async_rx_buf_ + 5, kRssiRingLen);
+                    if (rssi_patch_loaded_) {
+                        drain_rssi_count_ = async_rx_buf_[4];
+                        memcpy(drain_rssi_levels_, async_rx_buf_ + 5, drain_rssi_num_levels_);
+                        const uint16_t want = read_len / kOokFifoPacketLenBytes + kRssiExtraLevels;
+                        rssi_next_num_levels_ = static_cast<uint8_t>(
+                            want < kRssiMinLevels ? kRssiMinLevels : (want > kRssiRingLen ? kRssiRingLen : want));
+#ifdef LR2021_RSSI_FIXED_LEVELS  // Lab: clock a fixed number of levels.
+                        rssi_next_num_levels_ = LR2021_RSSI_FIXED_LEVELS;
+#endif
+                    }
                     if (read_len > 0) {
                         EnterBusyWait(DrainState::kFifoWait);
                     } else if (IrqLineHigh()) {

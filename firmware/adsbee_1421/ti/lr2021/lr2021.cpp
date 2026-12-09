@@ -243,30 +243,47 @@ bool LR2021::LoadRssiPatch() {
     constexpr uint32_t kPatchMarkerAddr = 0x800FF8;  // The patch's install routine copies its header here.
     constexpr size_t kNumWords = sizeof(kLR2021RssiPatchWords) / sizeof(kLR2021RssiPatchWords[0]);
     rssi_patch_loaded_ = false;
-    for (size_t i = 0; i < kNumWords; i += kMaxBlockWords) {
-        const size_t n = (kNumWords - i < kMaxBlockWords) ? kNumWords - i : kMaxBlockWords;
-        if (!WriteRegMem32(kPatchRamAddr + 4 * i, kLR2021RssiPatchWords + i, n)) {
-            return false;
-        }
+    rssi_next_num_levels_ = kRssiRingLen;
+    if (rssi_patch_state_ == RssiPatchState::kOffOtherRom || rssi_patch_state_ == RssiPatchState::kOffLoadFailed) {
+        return false;  // Latched off: never retried.
     }
-    {
+    VersionRsp version;
+    if (!GetVersion(&version)) {
+        rssi_patch_state_ = RssiPatchState::kOffLoadFailed;
+        CONSOLE_WARNING("LR2021::LoadRssiPatch", "GetVersion failed; no per-packet signal level.");
+        return false;
+    }
+    chip_version_ = static_cast<uint16_t>(version.major << 8 | version.minor);
+    if (chip_version_ != kRssiPatchRomVersion) {
+        rssi_patch_state_ = RssiPatchState::kOffOtherRom;
+        CONSOLE_INFO("LR2021::LoadRssiPatch", "LR2021 version 0x%04X; no per-packet signal level.", chip_version_);
+        return false;
+    }
+    bool ok = true;
+    for (size_t i = 0; ok && i < kNumWords; i += kMaxBlockWords) {
+        const size_t n = (kNumWords - i < kMaxBlockWords) ? kNumWords - i : kMaxBlockWords;
+        ok = WriteRegMem32(kPatchRamAddr + 4 * i, kLR2021RssiPatchWords + i, n);
+    }
+    if (ok) {
         BusLock bus(this);
         uint8_t tx_buf[3] = {0, 0, 0};
         uint8_t rx_buf[3];
         PackU16(tx_buf, kOpcodeApplyPatchRam);
-        if (!BeginTransaction()) {
-            return false;
+        ok = BeginTransaction();
+        if (ok) {
+            SPITransfer(tx_buf, rx_buf, sizeof(tx_buf));
+            EndTransaction();
         }
-        SPITransfer(tx_buf, rx_buf, sizeof(tx_buf));
-        EndTransaction();
     }
     uint32_t marker[2] = {0, 0};
-    if (!ReadRegMem32(kPatchMarkerAddr, marker, 2) || marker[0] != kLR2021RssiPatchWords[0] ||
+    if (!ok || !ReadRegMem32(kPatchMarkerAddr, marker, 2) || marker[0] != kLR2021RssiPatchWords[0] ||
         marker[1] != kLR2021RssiPatchWords[1]) {
+        rssi_patch_state_ = RssiPatchState::kOffLoadFailed;
         CONSOLE_WARNING("LR2021::LoadRssiPatch", "Patch did not install; no per-packet signal level.");
         return false;
     }
     rssi_patch_loaded_ = true;
+    rssi_patch_state_ = RssiPatchState::kLoaded;
     return true;
 }
 

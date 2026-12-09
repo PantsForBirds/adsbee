@@ -371,16 +371,26 @@ class LR2021 {
     // in bytes.
     const uint8_t* drain_payload() const { return async_rx_buf_ + 2; }
     uint16_t drain_level() const { return drain_fifo_level_; }
-    // Per-packet signal levels that came with the drain's FIFO level (see LoadRssiPatch). drain_rssi_ring() is
-    // nullptr without the patch; otherwise it holds the levels of the last kRssiRingLen packets the chip received,
-    // oldest first, in -dBm, and drain_rssi_count() is the chip's count of received packets (mod 256).
-    static constexpr uint8_t kRssiRingLen = 18;  // One full FIFO of 14-byte packets.
-    const uint8_t* drain_rssi_ring() const { return drain_rssi_valid_ ? drain_rssi_ring_ : nullptr; }
+    // Per-packet signal levels (patch RAM written by a customer, lr2021/rssi_patch/). With the patch loaded, the
+    // GetRxFifoLevel answer also carries the chip's count of received OOK packets (mod 256) and the signal level of
+    // its newest packets, newest first, in -dBm. A drain clocks only the first drain_rssi_num_levels() of them, enough
+    // for about one more packet than the previous read had, so the level read stays short at high packet rates.
+    // drain_rssi_levels() is nullptr without the patch.
+    static constexpr uint8_t kRssiRingLen = 18;      // Levels the chip offers: one full FIFO of 14-byte packets.
+    static constexpr uint8_t kRssiMinLevels = 2;     // Fewest levels a drain clocks.
+    static constexpr uint8_t kRssiExtraLevels = 2;   // Levels clocked beyond the previous read's packet count.
+    static constexpr uint16_t kRssiPatchRomVersion = 0x0118;  // GetVersion of the ROM the patch is built for (1.24).
+    const uint8_t* drain_rssi_levels() const { return drain_rssi_valid_ ? drain_rssi_levels_ : nullptr; }
+    uint8_t drain_rssi_num_levels() const { return drain_rssi_num_levels_; }
     uint8_t drain_rssi_count() const { return drain_rssi_count_; }
     bool rssi_patch_loaded() const { return rssi_patch_loaded_; }
-    // Loads a patch RAM image that makes the LR2021 answer GetRxFifoLevel with the FIFO level, its count of
-    // received OOK packets and the signal level of each of the last kRssiRingLen packets. This gives a signal
-    // level per packet without a command of its own. Call in standby after Init(); a reset drops the patch.
+    // Why the patch is not loaded. Off states are latched until reboot: the patch is never tried again.
+    enum class RssiPatchState : uint8_t { kNotTried = 0, kLoaded, kOffOtherRom, kOffLoadFailed };
+    RssiPatchState rssi_patch_state() const { return rssi_patch_state_; }
+    uint16_t chip_version() const { return chip_version_; }  // GetVersion read by LoadRssiPatch, 0 if never read.
+    // Loads the per-packet signal level patch. Call in standby after Init() (a reset drops the patch). Loads only on
+    // ROM kRssiPatchRomVersion; on another ROM, or if any step fails, latches off and returns false: the receiver then
+    // runs as without the patch, with no signal level.
     bool LoadRssiPatch();
     // True if the level readback reported the FIFO completely full (poll fell behind; frames were likely
     // dropped by the radio on top of what we read).
@@ -1590,9 +1600,13 @@ class LR2021 {
     uint16_t drain_fifo_level_ = 0;
     bool drain_fifo_full_ = false;
     bool rssi_patch_loaded_ = false;
+    RssiPatchState rssi_patch_state_ = RssiPatchState::kNotTried;  // Kept over Init(): an off state is latched.
+    uint16_t chip_version_ = 0;
     bool drain_rssi_valid_ = false;
     uint8_t drain_rssi_count_ = 0;
-    uint8_t drain_rssi_ring_[kRssiRingLen] = {};
+    uint8_t drain_rssi_num_levels_ = 0;
+    uint8_t rssi_next_num_levels_ = kRssiRingLen;  // Levels the next drain clocks.
+    uint8_t drain_rssi_levels_[kRssiRingLen] = {};
     volatile bool kept_read_pending_ = false;  // Set by the chain (HWI/SWI) on a takeover, cleared by ReleaseKeptRead().
     volatile bool skipped_edge_pending_ = false;  // HandleIrqLine() skipped an edge that RetrySkippedEdge() retries.
     LR2021SyncBus sync_bus_;

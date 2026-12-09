@@ -835,7 +835,8 @@ bool ADSBee::UpdateLR2021() {
         }
         BreakMlat(lr2021.drain_level() / LR2021::kOokFifoPacketLenBytes);
         ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(start_us), true, nullptr,
-                          nullptr, lr2021.drain_rssi_ring(), lr2021.drain_rssi_count());
+                          nullptr, lr2021.drain_rssi_levels(), lr2021.drain_rssi_num_levels(),
+                          lr2021.drain_rssi_count());
         lr2021.ReleaseKeptRead();
         chain_read_parsed = true;
     }
@@ -913,7 +914,7 @@ bool ADSBee::UpdateLR2021() {
                              : 0;
             ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(get_time_since_boot_us()),
                               true, num_stamped > 0 ? stamps : nullptr, num_stamped > 0 ? stamped : nullptr,
-                              lr2021.drain_rssi_ring(), lr2021.drain_rssi_count());
+                              lr2021.drain_rssi_levels(), lr2021.drain_rssi_num_levels(), lr2021.drain_rssi_count());
             lr2021.FinishRxDrain();
             break;
         }
@@ -1004,9 +1005,22 @@ bool ADSBee::UpdateLR2021() {
     return success;
 }
 
+void ADSBee::SetModeSSignalLevel(RawModeSPacket& raw_packet, uint8_t level_byte, bool df17_mode) {
+    // The chip's level byte is -dBm, uncalibrated. In MODE_S mode (fixed gain) it reads 2 dB low and stops rising
+    // at about -54 dBm; in DF17 mode (AGC) it reads 1 dB low and is linear to 0 dBm.
+    const int16_t dbm = static_cast<int16_t>(-static_cast<int16_t>(level_byte) +
+                                             (df17_mode ? kSignalLevelOffsetDF17Db : kSignalLevelOffsetModeSDb));
+    if (!df17_mode && dbm >= kSignalLevelCeilingModeSDbm) {
+        raw_packet.sigs_dbm = kSignalLevelCeilingModeSDbm;
+        raw_packet.flags |= RawModeSPacket::kFlagSigsSaturated;
+    } else {
+        raw_packet.sigs_dbm = dbm;
+    }
+}
+
 void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uint64_t mlat_48mhz_64bit_counts,
                                bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped,
-                               const uint8_t* rssi_ring, uint8_t rssi_count) {
+                               const uint8_t* rssi_levels, uint8_t rssi_num_levels, uint8_t rssi_count) {
     // The FIFO packet length depends on the preamble mode: DF17 mode captures a shorter
     // remainder because the detector consumed the preamble + DF17 header bits.
     const bool df17_mode = LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_);
@@ -1019,7 +1033,10 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         busy_reads_left_--;
     }
     packet_decoder.receiver_busy = busy_reads_left_ > 0;
-    if (rssi_ring != nullptr && num_packets > 0) {
+    if (rssi_levels == nullptr && lr2021.rssi_patch_loaded()) {
+        lr2021_rssi_missing_count += num_packets;  // IRQ-paced chain reads carry no signal level.
+    }
+    if (rssi_levels != nullptr && num_packets > 0) {
         // The chip counts a packet when it ends, so its count is the packets read before plus the packets of this
         // read, or one less when the last packet's end was not handled yet. Anything else means a packet was
         // counted on one side only: line the counts up again on this read.
@@ -1055,11 +1072,13 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
             raw_packet.mlat_48mhz_64bit_counts = stamps[i];
             raw_packet.flags &= ~RawModeSPacket::kFlagNoMlatTimestamp;
         }
-        if (rssi_ring != nullptr) {
-            // The ring ends with the level of packet number rssi_count - 1.
+        if (rssi_levels != nullptr) {
+            // The levels start with the chip's newest packet, number rssi_count - 1.
             const uint8_t age = static_cast<uint8_t>(rssi_count - static_cast<uint8_t>(lr2021_packets_read_ + i));
-            if (age >= 1 && age <= LR2021::kRssiRingLen) {
-                raw_packet.sigs_dbm = -static_cast<int16_t>(rssi_ring[LR2021::kRssiRingLen - age]);
+            if (age >= 1 && age <= rssi_num_levels) {
+                SetModeSSignalLevel(raw_packet, rssi_levels[age - 1], df17_mode);
+            } else {
+                lr2021_rssi_missing_count++;
             }
         }
         lr2021_frames_since_valid_++;  // Zeroed on any valid decode; feeds the validity watchdog.
