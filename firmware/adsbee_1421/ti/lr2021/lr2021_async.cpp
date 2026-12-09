@@ -405,9 +405,6 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         const uint16_t want = read_len / kOokFifoPacketLenBytes + kRssiExtraLevels;
                         rssi_next_num_levels_ = static_cast<uint8_t>(
                             want < kRssiMinLevels ? kRssiMinLevels : (want > kRssiRingLen ? kRssiRingLen : want));
-#ifdef LR2021_RSSI_FIXED_LEVELS  // Lab: clock a fixed number of levels.
-                        rssi_next_num_levels_ = LR2021_RSSI_FIXED_LEVELS;
-#endif
                     }
                     if (read_len > 0) {
                         EnterBusyWait(DrainState::kFifoWait);
