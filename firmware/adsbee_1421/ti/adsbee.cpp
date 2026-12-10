@@ -1072,7 +1072,7 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         if (rssi_levels != nullptr) {
             uint8_t level_byte;
             if (lr2021_rssi_levels_.Level(i, &level_byte)) {
-                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte, df17_mode);
+                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte, true);  // t-1822: AGC calibration, no ceiling.
                 if (rssi_count_after_read) lr2021_rssi_chain_count++;
             } else {
                 lr2021_rssi_missing_count++;

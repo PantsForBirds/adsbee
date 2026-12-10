@@ -455,14 +455,9 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
         return SequenceStepFailed("LR2021::SetOokADSB", "SetDioIrqConfig for the IRQ line");
     }
 
-    // DF17: 0 = AGC, 1..15 manual (13 = max). MODE_S: fixed gain, with the saturation blanking off.
-    if (!SetAgcGainManual(df17_mode ? agc_gain : LR2021OokAdsb::ModeSGainStep(agc_gain))) {
+    // t-1822 A/B variant: every mode as DF17: 0 = AGC (chip default front end), 1..15 manual (13 = max).
+    if (!SetAgcGainManual(agc_gain)) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetAgcGainManual");
-    }
-    if (!df17_mode &&
-        !WriteRegMemMask32(LR2021OokAdsb::kFrontEndRegAddr, LR2021OokAdsb::kFrontEndModeMask,
-                           LR2021OokAdsb::kFrontEndModeNoSaturationBlanking)) {
-        return SequenceStepFailed("LR2021::SetOokADSB", "turning off saturation blanking");
     }
 
     uint32_t rx_timeout = 0xFFFFFF;  // Continuous Rx mode (no timeout).
