@@ -1,4 +1,7 @@
 #include "adsbee.hh"
+#ifdef LAB_T1861
+#include "target_test/lab_t1861.hh"
+#endif
 
 #include <cstring>
 
@@ -850,6 +853,9 @@ bool ADSBee::UpdateLR2021() {
         return true;  // 1090 RX user-disabled: the LR2021 is held in reset; nothing to drain.
     }
     uint32_t start_us = get_time_since_boot_us();
+#ifdef LAB_T1861
+    LabT1861Update();
+#endif
 
     if (mlat_active_) {
         PollMlat();

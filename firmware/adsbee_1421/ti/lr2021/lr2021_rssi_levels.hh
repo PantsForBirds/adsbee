@@ -11,11 +11,20 @@ class LR2021RssiLevels {
     static constexpr int16_t kOffsetModeSDb = 2;
     static constexpr int16_t kOffsetDF17Db = 1;
     static constexpr int16_t kCeilingModeSDbm = -53;  // A packet at or above it reads this, flagged saturated.
+#ifdef LAB_T1861
+    static inline bool lab_no_ceiling = true;  // BENCH ONLY (AT+LRX=C).
+#endif
 
     // Sets sigs_dbm (and kFlagSigsSaturated) from the patch's level byte (-dBm, uncalibrated).
     static void SetSignalLevel(RawModeSPacket& raw_packet, uint8_t level_byte, bool df17_mode) {
         const int16_t dbm =
             static_cast<int16_t>(-static_cast<int16_t>(level_byte) + (df17_mode ? kOffsetDF17Db : kOffsetModeSDb));
+#ifdef LAB_T1861
+        if (lab_no_ceiling) {  // BENCH ONLY: the raw level, to find the ceiling at each gain step.
+            raw_packet.sigs_dbm = dbm;
+            return;
+        }
+#endif
         if (!df17_mode && dbm >= kCeilingModeSDbm) {
             raw_packet.sigs_dbm = kCeilingModeSDbm;
             raw_packet.flags |= RawModeSPacket::kFlagSigsSaturated;

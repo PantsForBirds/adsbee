@@ -29,6 +29,7 @@
 
 #ifdef HARDWARE_UNIT_TESTS
 #include "hardware_unit_tests.hh"
+#include "lab_t1861.hh"
 #include "unit_conversions.hh"  // ParseDeciNm
 #endif
 
@@ -1850,6 +1851,13 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "prints the max RSSI in dBm and restores normal reception.\r\n\tSUBG=CC1314 (718-1054 MHz), "
                     "LRLF/LRHF=LR2021 low/high band (150-1100 / 1900-2700 MHz).",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATRxCWCallback, comms_manager)},
+#endif
+#ifdef LAB_T1861
+    {.command = "LRX",
+     .min_args = 0,
+     .max_args = 5,
+     .help_string = "BENCH ONLY (t-1861). AT+LRX=<R|W|S|F|G|P|C|T>,...: LR2021 register and gain access.",
+     .callback = ATLabT1861Callback},
 #endif
     {.command = "UPTIME",
      .min_args = 0,
