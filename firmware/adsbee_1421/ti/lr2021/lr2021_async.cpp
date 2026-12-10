@@ -464,6 +464,10 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 switch (s) {
                     case DrainState::kLevelCmdWait:
                         level_request_timed_ = false;
+                        if (mlat_sweep_enabled_ && HoldLevelRequest()) {
+                            HwiP_restore(key);
+                            return DrainResult::kInProgress;
+                        }
                         PostLevelRequest();
                         posted = drain_state_ == DrainState::kLevelCmd;
                         next = DrainState::kLevelCmd;
