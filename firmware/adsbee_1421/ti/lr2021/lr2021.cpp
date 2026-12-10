@@ -1,4 +1,5 @@
 #include "lr2021.hh"
+#include "lr2021_semtech_pram.hh"
 #include "mlat/mlat_clear_dma.hh"
 
 #include <ti/drivers/dpl/HwiP.h>
@@ -235,8 +236,112 @@ void LR2021::DelayUs(uint32_t us) {
     }
 }
 
+bool LR2021::LoadSemtechPram() {
+#ifndef LR2021_SEMTECH_PRAM
+    pram_state_ = PramState::kNotBuilt;
+    return false;
+#else
+    // Datasheet 22.3 and Semtech's lr20xx_pram.c: write the image at 0x801000 in blocks of 32 words, enable it with
+    // 0x012D (argument 0), then the install routine leaves the magic word at 0x800FF8 and type/version at 0x800FFC.
+    // Needed after every reset (ApplyReceiverConfig resets the chip before SetOokADSB). Gate and fallback as #512:
+    // another ROM or any failure latches it off for good, and reception carries on without it.
+    constexpr uint32_t kPramAddr = 0x801000;
+    constexpr uint32_t kMarkerAddr = 0x800FF8;
+    constexpr size_t kNumWords = sizeof(kLR2021SemtechPramWords) / sizeof(kLR2021SemtechPramWords[0]);
+    if (pram_state_ == PramState::kOffOtherRom || pram_state_ == PramState::kOffLoadFailed) {
+        return false;
+    }
+    VersionRsp version;
+    if (!GetVersion(&version)) {
+        pram_state_ = PramState::kOffLoadFailed;
+        CONSOLE_WARNING("LR2021::LoadSemtechPram", "GetVersion failed; running without Semtech's PRAM.");
+        return false;
+    }
+    chip_version_ = static_cast<uint16_t>(version.major << 8 | version.minor);
+    if (chip_version_ != kPramRomVersion) {
+        pram_state_ = PramState::kOffOtherRom;
+        CONSOLE_INFO("LR2021::LoadSemtechPram", "LR2021 version 0x%04X; running without Semtech's PRAM.", chip_version_);
+        return false;
+    }
+    bool ok = true;
+    for (size_t i = 0; ok && i < kNumWords; i += kMaxBlockWords) {
+        const size_t n = (kNumWords - i < kMaxBlockWords) ? kNumWords - i : kMaxBlockWords;
+        ok = WriteRegMem32(kPramAddr + 4 * i, kLR2021SemtechPramWords + i, n);
+    }
+    if (ok) {
+        BusLock bus(this);
+        uint8_t tx_buf[3] = {0, 0, 0};
+        uint8_t rx_buf[3];
+        PackU16(tx_buf, kOpcodeApplyPatchRam);
+        ok = BeginTransaction();
+        if (ok) {
+            SPITransfer(tx_buf, rx_buf, sizeof(tx_buf));
+            EndTransaction();
+        }
+    }
+    uint32_t marker[2] = {0, 0};
+    ok = ok && ReadRegMem32(kMarkerAddr, marker, 2);
+    pram_marker_version_ = marker[1];
+    // Semtech's own check (lr20xx_pram_check_version): magic word, and the version byte (bits 15:8) of word 1.
+    if (!ok || marker[0] != kLR2021SemtechPramWords[0] ||
+        ((marker[1] ^ kLR2021SemtechPramWords[1]) & 0x0000FF00u) != 0) {
+        pram_state_ = PramState::kOffLoadFailed;
+        CONSOLE_WARNING("LR2021::LoadSemtechPram", "PRAM did not install (marker 0x%08lX 0x%08lX); running without.",
+                        (unsigned long)marker[0], (unsigned long)marker[1]);
+        return false;
+    }
+    pram_state_ = PramState::kLoaded;
+    return true;
+#endif
+}
+
+int16_t LR2021::DecodeOokThreshold(uint32_t reg) {
+    int field = static_cast<int>((reg & kOokThresholdRegMask) >> 20);  // 7-bit two's complement
+    if (field >= 64) {
+        field -= 128;
+    }
+    return static_cast<int16_t>(field - kOokThresholdRegOffsetDb);
+}
+
+bool LR2021::ReadOokThresholdDb(int16_t* db_out) {
+    uint32_t reg = 0;
+    if (!ReadRegMem32(kOokThresholdRegAddr, &reg, 1)) {
+        return false;
+    }
+    *db_out = DecodeOokThreshold(reg);
+    return true;
+}
+
+void LR2021::MeasureNoise() {
+    // The receiver's own noise with the final config, no frame expected (a bench RX ends with the Waggler quiet):
+    // median of 16 instantaneous RSSI reads about 100 us apart. Bench reporting only.
+    uint16_t v[16];
+    size_t n = 0;
+    DelayUs(2000);  // Let RX settle after SetRxAdv.
+    for (size_t i = 0; i < 16; i++) {
+        RssiInstRsp r;
+        if (GetRssiInst(&r)) {
+            v[n++] = r.rssi;
+        }
+        DelayUs(100);
+    }
+    if (n == 0) {
+        noise_half_dbm_ = 0;
+        return;
+    }
+    for (size_t i = 1; i < n; i++) {  // Insertion sort, n <= 16.
+        for (size_t j = i; j > 0 && v[j - 1] > v[j]; j--) {
+            const uint16_t t = v[j];
+            v[j] = v[j - 1];
+            v[j - 1] = t;
+        }
+    }
+    noise_half_dbm_ = -static_cast<int16_t>(v[n / 2]);
+}
+
 bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_t agc_gain, uint8_t rx_boost) {
     const bool df17_mode = IsOokDF17PreambleMode(preamble_mode);
+    LoadSemtechPram();  // t-1860 bench (no-op unless built with LR2021_SEMTECH_PRAM). Reception works without it.
     // The caller (ADSBee::ApplyReceiverConfig) guarantees the chip is in a clean kStdbyRC state via
     // a fresh Init() before this runs, so the config commands below execute from standby.
     if (!SetRfFrequency(1090e6)) {
@@ -261,6 +366,10 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
 
                                 )) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetOokModulationParams");
+    }
+    // t-1860: the chip computes the OOK detection threshold here (datasheet 22.1); keep it for the report.
+    if (!ReadOokThresholdDb(&ook_threshold_default_db_)) {
+        ook_threshold_default_db_ = 0;
     }
     // Every mode runs with the hardware CRC off and checks the CRC in software. The FIFO packet is 14 bytes of raw
     // bits (GetOokRxPacketLenBytes).
@@ -362,6 +471,15 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
         return SequenceStepFailed("LR2021::SetOokADSB", "turning off saturation blanking");
     }
 
+    // t-1860: Semtech's OOK detection threshold override (lr20xx_workarounds_ook_set_detection_threshold_level),
+    // written last so no later config step can recompute it. 0 = keep the chip's value.
+    if (ook_threshold_override_db != 0) {
+        const uint32_t field = static_cast<uint32_t>(ook_threshold_override_db + kOokThresholdRegOffsetDb) & 0x7Fu;
+        if (!WriteRegMemMask32(kOokThresholdRegAddr, kOokThresholdRegMask, field << 20)) {
+            return SequenceStepFailed("LR2021::SetOokADSB", "OOK detection threshold override");
+        }
+    }
+
     uint32_t rx_timeout = 0xFFFFFF;  // Continuous Rx mode (no timeout).
     if (!SetRxAdv(rx_timeout)) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetRxAdv");
@@ -371,6 +489,11 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
     if (!CheckLastCommandStatus("LR2021::SetOokADSB")) {
         return false;
     }
+    // t-1860 bench report: the threshold the receiver runs with, and its noise level.
+    if (!ReadOokThresholdDb(&ook_threshold_final_db_)) {
+        ook_threshold_final_db_ = 0;
+    }
+    MeasureNoise();
 
     return true;
 }
