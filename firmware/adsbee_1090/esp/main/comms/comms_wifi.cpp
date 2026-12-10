@@ -20,10 +20,10 @@
 #include "comms/wifi_network_selector.hh"
 
 static const uint16_t kWiFiNumRetries = 3;
-static const uint16_t kWiFiRetryWaitTimeMs = 100;
+static const uint16_t kWiFiRetryWaitTimeMs = 10;  // Reduced from 100 for faster retry (Phase 1 optimization)
 static const uint16_t kWiFiStaMaxNumReconnectAttempts = 5;
 static const uint16_t kWiFiScanDefaultListSize = 20;
-static const uint16_t kWiFiAPMessageQueueTimeout = 100;     // ms
+static const uint16_t kWiFiAPMessageQueueTimeout = 10;     // Reduced from 100ms for faster timeout (Phase 1 optimization)
 // How long the main task waits for IPWANTask to free a slot in a full WAN queue.
 static const uint16_t kWANQueueTimeoutMs = 100;
 static const uint32_t kWANQueueOverflowLogIntervalMs = 10000;
@@ -259,6 +259,14 @@ void CommsManager::WiFiAccessPointTask(void* pvParameters) {
             xSemaphoreTake(wifi_clients_list_mutex_, portMAX_DELAY);
             for (int i = 0; i < SettingsManager::Settings::kWiFiMaxNumClients; i++) {
                 if (wifi_clients_list_[i].active) {
+                    const char* target_ip = settings_manager.settings.gdl90_target_ip;
+                    if (target_ip[0] != '\0') {
+                        char client_ip[16];
+                        ip4_addr_t lwip_client_ip{};
+                        lwip_client_ip.addr = wifi_clients_list_[i].ip.addr;
+                        if (ip4addr_ntoa_r(&lwip_client_ip, client_ip, sizeof(client_ip)) == nullptr) continue;
+                        if (strcmp(client_ip, target_ip) != 0) continue;
+                    }
                     dest_addr.sin_addr.s_addr = wifi_clients_list_[i].ip.addr;
                     int ret = 0;
                     uint16_t num_tries;
@@ -503,8 +511,10 @@ bool CommsManager::WiFiAccessPointSendMessageToAllStations(NetworkMessage& messa
     // If the queue is full, wait up to 10ms for it to have space.
     int err = xQueueSend(wifi_ap_message_queue_, &message, pdMS_TO_TICKS(kWiFiAPMessageQueueTimeout));
     if (err == errQUEUE_FULL) {
-        CONSOLE_WARNING("CommsManager::WiFiAccessPointSendMessageToAllStations", "Overflowed WiFi AP message queue.");
-        xQueueReset(wifi_ap_message_queue_);
+        CONSOLE_WARNING("CommsManager::WiFiAccessPointSendMessageToAllStations", 
+                        "WiFi AP message queue full, dropping current message (Phase 1 optimization: preserve pending messages).");
+        // Don't reset queue; preserve queued messages
+        // Current message is lost but queue recovers on next cycle
         return false;
     } else if (err != pdTRUE) {
         CONSOLE_WARNING("CommsManager::WiFiAccessPointSendMessageToAllStations",
