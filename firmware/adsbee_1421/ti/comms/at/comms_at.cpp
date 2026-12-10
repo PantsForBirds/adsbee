@@ -527,6 +527,38 @@ CPP_AT_CALLBACK(CommsManager::ATR1090PreambleCallback) {
     CPP_AT_ERROR("Operator '%c' not supported.", op);
 }
 
+CPP_AT_CALLBACK(CommsManager::ATOokThresholdCallback) {
+    // t-1860 bench only: Semtech's OOK detection threshold override (datasheet 22.1). Not saved in settings.
+    switch (op) {
+        case '?':
+            CPP_AT_CMD_PRINTF("=%d,default=%d,final=%d,noise_dbm=%d.%d,pram=%u,chip=0x%04X,pram_marker=0x%08lX",
+                              adsbee.lr2021.ook_threshold_override_db, adsbee.lr2021.ook_threshold_default_db(),
+                              adsbee.lr2021.ook_threshold_final_db(), adsbee.lr2021.noise_half_dbm() / 2,
+                              (adsbee.lr2021.noise_half_dbm() % 2) ? 5 : 0,
+                              static_cast<unsigned>(adsbee.lr2021.pram_state()), adsbee.lr2021.chip_version(),
+                              (unsigned long)adsbee.lr2021.pram_marker_version());
+            CPP_AT_SILENT_SUCCESS();
+            break;
+        case '=': {
+            if (!CPP_AT_HAS_ARG(0)) {
+                CPP_AT_ERROR("Need a threshold in dB (-138..-11), or OFF.");
+            }
+            int value = 0;
+            if (args[0].compare("OFF") != 0) {
+                CPP_AT_TRY_ARG2NUM(0, value);
+                if (value < -138 || value > -11) {
+                    CPP_AT_ERROR("Threshold %d dB out of range (-138..-11).", value);
+                }
+            }
+            adsbee.lr2021.ook_threshold_override_db = static_cast<int16_t>(value);
+            adsbee.SetR1090PreambleMode(adsbee.GetR1090PreambleMode());  // Re-applies the receiver config.
+            CPP_AT_SUCCESS();
+            break;
+        }
+    }
+    CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
 CPP_AT_CALLBACK(CommsManager::ATR1090RxBoostCallback) {
     switch (op) {
         case '?': {
@@ -617,6 +649,9 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
                 (unsigned long)adsbee.mlat_timebase_restarts, (unsigned long)mlat_clear_dma::counters().kicks,
                 (unsigned long)mlat_clear_dma::counters().pending_clears,
                 (unsigned long)mlat_clear_dma::counters().wait_timeouts);
+            CPP_AT_PRINTF(",pram=%u,ook_thr_def=%d,ook_thr=%d,noise_x2=%d",  // t-1860 bench
+                          static_cast<unsigned>(adsbee.lr2021.pram_state()), adsbee.lr2021.ook_threshold_default_db(),
+                          adsbee.lr2021.ook_threshold_final_db(), adsbee.lr2021.noise_half_dbm());
             CPP_AT_PRINTF(
                 ",two_bit_found=%lu,fixed_es_1bit=%lu,fixed_es_2bit=%lu,fixed_ap_1bit=%lu,fixed_ap_2bit=%lu,"
                 "fixes_rejected=%lu,fixes_skipped=%lu\r\n",
@@ -1734,6 +1769,12 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "(default): every downlink format, -90 to 0 dBm. DF17: DF17 frames only.\r\n\t"
                     "AT+R1090_PREAMBLE?\r\n\tQuery the current preamble mode.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATR1090PreambleCallback, comms_manager)},
+    {.command = "OOK_THR",
+     .min_args = 0,
+     .max_args = 1,
+     .help_string = "AT+OOK_THR=<dB [-138..-11] | OFF>\r\n\tBench (t-1860): override the LR2021 OOK detection threshold "
+                    "(datasheet 22.1); not saved.\r\n\tAT+OOK_THR?\r\n\tOverride, chip default, final, noise, PRAM state.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATOokThresholdCallback, comms_manager)},
     {.command = "R1090_RX_BOOST",
      .min_args = 0,
      .max_args = 1,

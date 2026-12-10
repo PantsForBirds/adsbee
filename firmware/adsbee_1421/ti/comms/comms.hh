@@ -150,6 +150,7 @@ class CommsManager {
     CPP_AT_CALLBACK(ATFilterAltitudeFtCallback);
     CPP_AT_CALLBACK(ATFilterDistanceNMCallback);
     CPP_AT_CALLBACK(ATR1090PreambleCallback);
+    CPP_AT_CALLBACK(ATOokThresholdCallback);  // t-1860 bench
     CPP_AT_CALLBACK(ATR1090RxBoostCallback);
     CPP_AT_CALLBACK(ATProtocolOutCallback);
     CPP_AT_HELP_CALLBACK(ATProtocolOutHelpCallback);

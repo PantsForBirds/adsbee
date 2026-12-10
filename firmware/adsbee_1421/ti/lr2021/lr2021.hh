@@ -1194,6 +1194,29 @@ class LR2021 {
      */
     bool SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_t agc_gain, uint8_t rx_boost = 0);
 
+    // ---- t-1860 bench: Semtech's PRAM 0x0316 and the OOK detection threshold override (datasheet 22.1/22.3) ----
+    enum class PramState : uint8_t {
+        kNotBuilt = 0,     // Image built without LR2021_SEMTECH_PRAM.
+        kLoaded = 1,       // Written, enabled, magic + version read back.
+        kOffOtherRom = 2,  // GetVersion is not the ROM the patch was benched on: latched off, never retried.
+        kOffLoadFailed = 3 // A write, the enable or the read-back failed: latched off, never retried.
+    };
+    /**
+     * Loads Semtech's PRAM (lr2021_semtech_pram.hh) after a reset, gated on ROM 0x0118 like #512's patch. Reception
+     * works without it. Compiled to a no-op without LR2021_SEMTECH_PRAM.
+     */
+    bool LoadSemtechPram();
+    PramState pram_state() const { return pram_state_; }
+    uint16_t chip_version() const { return chip_version_; }
+    uint32_t pram_marker_version() const { return pram_marker_version_; }
+    /** 0 = no override (the chip's own value), else the OOK detection threshold in dB (datasheet 22.1). */
+    int16_t ook_threshold_override_db = 0;
+    /** Threshold register field decoded to dB: after SetOokModulationParams, and after SetRxAdv (final). */
+    int16_t ook_threshold_default_db() const { return ook_threshold_default_db_; }
+    int16_t ook_threshold_final_db() const { return ook_threshold_final_db_; }
+    /** Median of 16 GetRssiInst reads right after RX starts, in half dBm (negative). 0 = not measured. */
+    int16_t noise_half_dbm() const { return noise_half_dbm_; }
+
     /**
      * Sets the Ook modulation parameters.
      */
@@ -1307,6 +1330,22 @@ class LR2021 {
 
    private:
     friend class LR2021TestAccessor;
+
+    // t-1860 bench state (see LoadSemtechPram).
+    static constexpr uint16_t kOpcodeApplyPatchRam = 0x012D;  // Datasheet 22.3.
+    static constexpr uint16_t kPramRomVersion = 0x0118;       // ROM 1.24, the m1421's (as #512's patch).
+    static constexpr uint32_t kOokThresholdRegAddr = 0x00F30E14;  // lr20xx_workarounds.c, datasheet 22.1.
+    static constexpr uint32_t kOokThresholdRegMask = 0x7Fu << 20;
+    static constexpr int kOokThresholdRegOffsetDb = 10 + 64;     // Field = threshold dB + 74 (7-bit two's complement).
+    static int16_t DecodeOokThreshold(uint32_t reg);
+    bool ReadOokThresholdDb(int16_t* db_out);
+    void MeasureNoise();
+    PramState pram_state_ = PramState::kNotBuilt;
+    uint16_t chip_version_ = 0;
+    uint32_t pram_marker_version_ = 0;
+    int16_t ook_threshold_default_db_ = 0;
+    int16_t ook_threshold_final_db_ = 0;
+    int16_t noise_half_dbm_ = 0;
 
     // System firmware command opcodes (§5.6.1, 0x01xx group).
     static constexpr uint16_t kOpcodeGetStatus = 0x0100;
