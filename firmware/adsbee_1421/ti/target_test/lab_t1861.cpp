@@ -7,7 +7,8 @@
 //   AT+LRX=G,<step>                                 SetAgcGainManual while receiving (no receiver restart)
 //   AT+LRX=P                                        GetOokPacketStatus of the last packet
 //   AT+LRX=C,<0|1>                                  1 = report levels without the MODE_S ceiling (lab default)
-//   AT+LRX=T,<low_step>,<period_us>,<low_us>[,<high_step>]   alternate the gain from the main loop; T,0 stops
+//   AT+LRX=T,<low_step>,<period_us>,<low_us>[,<high_step>]   alternate the gain from the main loop; T,0 stops;
+//                                                   low_step 14 = AGC (gain 0) in the slice, needs F30150 bit 6
 //   AT+LRX?                                         state of C and T
 #ifdef LAB_T1861
 #include "lab_t1861.hh"
@@ -184,7 +185,7 @@ CPP_AT_CALLBACK(ATLabT1861Callback) {
                 CPP_AT_TRY_ARG2NUM(2, period_us);
                 CPP_AT_TRY_ARG2NUM(3, low_us);
                 if (num_args > 4) CPP_AT_TRY_ARG2NUM(4, high_step);
-                if (low_step > 13 || high_step < 1 || high_step > 13 || period_us < 200 || low_us >= period_us) {
+                if (low_step > 14 || high_step < 1 || high_step > 13 || period_us < 200 || low_us >= period_us) {
                     CPP_AT_ERROR("Out of range.");
                 }
             }
@@ -195,7 +196,7 @@ CPP_AT_CALLBACK(ATLabT1861Callback) {
                 if (was_on && !adsbee.lr2021.SetAgcGainManual(restore_step)) CPP_AT_ERROR("Restore failed.");
                 CPP_AT_SUCCESS();
             }
-            alternation.low_step = static_cast<uint8_t>(low_step);
+            alternation.low_step = static_cast<uint8_t>(low_step == 14 ? 0 : low_step);  // 14: AGC in the slice.
             alternation.high_step = static_cast<uint8_t>(high_step);
             alternation.low_us = low_us;
             alternation.start_us = get_time_since_boot_us();
