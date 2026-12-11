@@ -252,6 +252,11 @@ bool ADSBeeServer::Init() {
                 xSemaphoreGive(settings_read_semaphore);
             },
     });  // Require ack.
+    object_dictionary.RequestSCCommand(
+        ObjectDictionary::SCCommandRequest{.command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
+                                           .addr = ObjectDictionary::Address::kAddrDeviceIdentity,
+                                           .offset = 0,
+                                           .len = sizeof(SettingsManager::DeviceIdentity)});
 
     // Wait for the callback to complete. If the RP2040 runs firmware with a different Settings layout, it rejects this
     // request (length mismatch) and it never completes. Continuing without settings isn't safe (defaults would bring up

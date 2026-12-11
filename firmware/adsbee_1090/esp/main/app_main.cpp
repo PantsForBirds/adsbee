@@ -31,6 +31,7 @@
 #include "settings.hh"
 #include "spi_coprocessor.hh"
 #include "task_priorities.hh"
+#include "winglet.hh"
 
 #define HARDWARE_UNIT_TESTS
 // #define PRINT_HEAP_USAGE
@@ -101,6 +102,7 @@ extern "C" void app_main(void) {
     esp32_mlat_sync.Init();  // Before the RP2040 starts sending sync pulses.
     adsbee_server.Init();
     BoardIdentity::Detect();  // Part number from the RP2040, over the SPI link adsbee_server.Init() started.
+    if (BoardIdentity::IsWinglet()) Winglet::Start();
     HeapDiagnostics::Mark("init_done");
 
 #ifdef HARDWARE_UNIT_TESTS
