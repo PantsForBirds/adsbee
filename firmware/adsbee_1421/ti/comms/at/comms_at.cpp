@@ -578,7 +578,7 @@ CPP_AT_CALLBACK(CommsManager::ATLrRegCallback) {
         case '=': {
             unsigned simo = 0, workaround = 0, pram = 0;
             if (!CPP_AT_HAS_ARG(0)) {
-                CPP_AT_ERROR("Need <simo 0|2>[,<workaround 0|1|2>[,<pram 0|1>]].");
+                CPP_AT_ERROR("Need <simo 0|2>[,<workaround 0..3>[,<pram 0|1>]].");
             }
             CPP_AT_TRY_ARG2NUM(0, simo);
             if (CPP_AT_HAS_ARG(1)) {
@@ -587,8 +587,8 @@ CPP_AT_CALLBACK(CommsManager::ATLrRegCallback) {
             if (CPP_AT_HAS_ARG(2)) {
                 CPP_AT_TRY_ARG2NUM(2, pram);
             }
-            if ((simo != 0 && simo != 2) || workaround > 2 || pram > 1) {
-                CPP_AT_ERROR("simo is 0 (LDO) or 2 (SIMO); workaround is 0, 1 (v1.x driver) or 2 (as the PRAM); pram is 0 or 1.");
+            if ((simo != 0 && simo != 2) || workaround > 3 || pram > 1) {
+                CPP_AT_ERROR("simo is 0 (LDO) or 2 (SIMO); workaround is 0, 1 (v1.x driver), 2 (as the PRAM) or 3 (AT+LR_DCDC); pram is 0 or 1.");
             }
             adsbee.lr2021.reg_mode = simo == 2 ? LR2021::kSimoNormal : LR2021::kSimoOff;
             adsbee.lr2021.dcdc_workaround = static_cast<uint8_t>(workaround);
@@ -599,6 +599,31 @@ CPP_AT_CALLBACK(CommsManager::ATLrRegCallback) {
         }
     }
     CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
+CPP_AT_CALLBACK(CommsManager::ATLrDcdcCallback) {
+    // t-1879 bench only: SIMO switcher settings for AT+LR_REG workaround 3. Takes effect with the next AT+LR_REG=.
+    if (op == '?') {
+        CPP_AT_CMD_PRINTF("=%u,%u,%u,%u", adsbee.lr2021.dcdc_custom_rise, adsbee.lr2021.dcdc_custom_fall,
+                          adsbee.lr2021.dcdc_custom_freq_khz, adsbee.lr2021.dcdc_custom_rx_bit ? 1u : 0u);
+        CPP_AT_SILENT_SUCCESS();
+    }
+    unsigned rise = 0, fall = 0, freq_khz = 0, rx_bit = 0;
+    if (op != '=' || !(CPP_AT_HAS_ARG(0) && CPP_AT_HAS_ARG(1) && CPP_AT_HAS_ARG(2) && CPP_AT_HAS_ARG(3))) {
+        CPP_AT_ERROR("AT+LR_DCDC=<rise 0..15>,<fall 0..15>,<freq_kHz 500..8000>,<bit13 0|1>");
+    }
+    CPP_AT_TRY_ARG2NUM(0, rise);
+    CPP_AT_TRY_ARG2NUM(1, fall);
+    CPP_AT_TRY_ARG2NUM(2, freq_khz);
+    CPP_AT_TRY_ARG2NUM(3, rx_bit);
+    if (rise > 15 || fall > 15 || freq_khz < 500 || freq_khz > 8000 || rx_bit > 1) {
+        CPP_AT_ERROR("rise and fall 0..15, freq 500..8000 kHz, bit13 0 or 1.");
+    }
+    adsbee.lr2021.dcdc_custom_rise = static_cast<uint8_t>(rise);
+    adsbee.lr2021.dcdc_custom_fall = static_cast<uint8_t>(fall);
+    adsbee.lr2021.dcdc_custom_freq_khz = static_cast<uint16_t>(freq_khz);
+    adsbee.lr2021.dcdc_custom_rx_bit = rx_bit == 1;
+    CPP_AT_SUCCESS();
 }
 
 CPP_AT_CALLBACK(CommsManager::ATLrScanCallback) {
@@ -1879,10 +1904,16 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "LR_REG",
      .min_args = 0,
      .max_args = 3,
-     .help_string = "AT+LR_REG=<simo 0|2>[,<workaround 0|1|2>[,<pram 0|1>]]\r\n\tBench (t-1879): LR2021 on its LDOs (0) or "
+     .help_string = "AT+LR_REG=<simo 0|2>[,<workaround 0..3>[,<pram 0|1>]]\r\n\tBench (t-1879): LR2021 on its LDOs (0) or "
                     "SIMO DC-DC (2), Semtech's host DC-DC workaround, Semtech's PRAM; not saved.\r\n\tAT+LR_REG?\r\n\t"
                     "Choice, whether it applied, PRAM state, regulator registers, noise.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATLrRegCallback, comms_manager)},
+    {.command = "LR_DCDC",
+     .min_args = 0,
+     .max_args = 4,
+     .help_string = "AT+LR_DCDC=<rise>,<fall>,<freq_kHz>,<bit13>\r\n\tBench (t-1879): SIMO switcher settings used by "
+                    "AT+LR_REG workaround 3.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATLrDcdcCallback, comms_manager)},
     {.command = "LR_SCAN",
      .min_args = 3,
      .max_args = 4,

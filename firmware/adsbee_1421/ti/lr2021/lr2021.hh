@@ -1213,9 +1213,14 @@ class LR2021 {
     SimoUsage reg_mode = kSimoOff;
     /**
      * Host-side DC-DC settings for sub-GHz receive on the SIMO (registers only): 0 = none, 1 = Semtech's driver
-     * workaround from before the PRAM (v1.x), 2 = what PRAM 0x0316 writes on the LF path (t-1884 disassembly).
+     * workaround from before the PRAM (v1.x), 2 = what PRAM 0x0316 writes on the LF path (t-1884 disassembly), 3 = the dcdc_custom_* values.
      */
     uint8_t dcdc_workaround = 0;
+    /** dcdc_workaround 3 (bench exploration): these values, written where mode 2 writes its own. */
+    uint8_t dcdc_custom_rise = 15;
+    uint8_t dcdc_custom_fall = 15;
+    uint16_t dcdc_custom_freq_khz = 3000;
+    bool dcdc_custom_rx_bit = true;
     /** Load Semtech's PRAM (only in an image built with LR2021_SEMTECH_PRAM). */
     bool pram_enable = false;
     bool reg_mode_ok() const { return reg_mode_ok_; }
