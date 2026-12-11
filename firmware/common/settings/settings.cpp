@@ -92,6 +92,14 @@ bool SettingsManager::Sanitize() {
     changed |= SanitizeBool(settings.auto_update_enabled, "auto_update_enabled");
     changed |= SanitizeBool(settings.filter_distance_enabled, "filter_distance_enabled");
     changed |= SanitizeBool(settings.bmp280_enabled, "bmp280_enabled");
+    if (settings.gdl90_wifi_interval_ms < 100 || settings.gdl90_wifi_interval_ms > 3000 ||
+        settings.gdl90_wifi_interval_ms % 100 != 0) {
+        CONSOLE_ERROR("SettingsManager::Sanitize", "Invalid GDL90 Wi-Fi interval %u ms, resetting to 1000 ms.",
+                      settings.gdl90_wifi_interval_ms);
+        settings.gdl90_wifi_interval_ms = 1000;
+        changed = true;
+    }
+    changed |= SanitizeString(settings.gdl90_target_ip, sizeof(settings.gdl90_target_ip), "gdl90_target_ip");
     changed |= SanitizeString(settings.remote_id_tx_uas_id, sizeof(settings.remote_id_tx_uas_id), "remote_id_tx_uas_id");
     changed |= SanitizeString(settings.remote_id_tx_operator_id, sizeof(settings.remote_id_tx_operator_id),
                               "remote_id_tx_operator_id");
@@ -615,4 +623,7 @@ void SettingsManager::PrintAT() {
 
     // AT+BAROMETER
     CONSOLE_PRINTF("AT+BAROMETER=%d,%.2f\r\n", settings.bmp280_enabled, settings.pressure_reference_hpa);
+    CONSOLE_PRINTF("AT+GDL90_TARGET=%s\r\n",
+                   settings.gdl90_target_ip[0] ? settings.gdl90_target_ip : "BROADCAST");
+    CONSOLE_PRINTF("AT+GDL90_INTERVAL=%u\r\n", settings.gdl90_wifi_interval_ms);
 }

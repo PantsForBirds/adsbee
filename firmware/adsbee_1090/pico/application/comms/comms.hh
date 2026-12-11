@@ -118,6 +118,8 @@ class CommsManager {
     CPP_AT_CALLBACK(ATGNSSCallback);
     CPP_AT_CALLBACK(ATGNSSFixCallback);
     CPP_AT_CALLBACK(ATBarometerCallback);
+    CPP_AT_CALLBACK(ATGDL90TargetCallback);
+    CPP_AT_CALLBACK(ATGDL90IntervalCallback);
     CPP_AT_CALLBACK(ATHostnameCallback);
     CPP_AT_CALLBACK(ATIPModeCallback);
     CPP_AT_CALLBACK(ATEthernetIPCallback);

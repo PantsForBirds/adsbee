@@ -210,7 +210,9 @@ CPP_AT_CALLBACK(CommsManager::ATBiasTeeEnableCallback) {
                 // the CC1312.
                 CPP_AT_TRY_ARG2NUM(1, enabled);
                 settings_manager.settings.subg_bias_tee_enabled = enabled;
-                settings_manager.SyncToCoprocessors();
+                if (!settings_manager.SyncToCoprocessors()) {
+                    CPP_AT_ERROR("Failed to sync GDL90 target to coprocessors.");
+                }
             }
             CPP_AT_SUCCESS();
             break;
@@ -485,6 +487,77 @@ CPP_AT_CALLBACK(CommsManager::ATBarometerCallback) {
             }
             if (!settings_manager.SyncToCoprocessors()) {
                 CPP_AT_ERROR("Failed to sync barometer settings to coprocessors.");
+            }
+            CPP_AT_SUCCESS();
+            break;
+        }
+    }
+    CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
+static bool ParseGDL90Target(const std::string_view& arg, char target[16]) {
+    if (arg.length() >= 16) return false;
+    char value[16] = "";
+    memcpy(value, arg.data(), arg.length());
+    int a = 0, b = 0, c = 0, d = 0;
+    char extra = '\0';
+    if (sscanf(value, "%d.%d.%d.%d%c", &a, &b, &c, &d, &extra) != 4) return false;
+    if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) return false;
+    snprintf(target, 16, "%d.%d.%d.%d", a, b, c, d);
+    return true;
+}
+
+CPP_AT_CALLBACK(CommsManager::ATGDL90TargetCallback) {
+    SettingsManager::Settings& s = settings_manager.settings;
+    switch (op) {
+        case '?':
+            CPP_AT_CMD_PRINTF("=%s", s.gdl90_target_ip[0] ? s.gdl90_target_ip : "BROADCAST");
+            CPP_AT_SILENT_SUCCESS();
+            break;
+        case '=':
+            if (!CPP_AT_HAS_ARG(0)) {
+                CPP_AT_ERROR("Usage: AT+GDL90_TARGET=<BROADCAST|IPv4 address>");
+            }
+            if (args[0] == "BROADCAST" || args[0] == "-" || args[0].empty()) {
+                s.gdl90_target_ip[0] = '\0';
+            } else {
+                char target[16];
+                if (!ParseGDL90Target(args[0], target)) {
+                    CPP_AT_ERROR("GDL90 target must be BROADCAST or a valid IPv4 address.");
+                }
+                strncpy(s.gdl90_target_ip, target, sizeof(s.gdl90_target_ip));
+            }
+            settings_manager.SyncToCoprocessors();
+            CPP_AT_SUCCESS();
+            break;
+        default:
+            break;
+    }
+    CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
+CPP_AT_CALLBACK(CommsManager::ATGDL90IntervalCallback) {
+    SettingsManager::Settings& s = settings_manager.settings;
+    switch (op) {
+        case '?':
+            CPP_AT_CMD_PRINTF("=%u", s.gdl90_wifi_interval_ms);
+            CPP_AT_SILENT_SUCCESS();
+            break;
+        case '=': {
+            if (!CPP_AT_HAS_ARG(0)) CPP_AT_ERROR("Usage: AT+GDL90_INTERVAL=<0 or 100-3000 ms, 100 ms steps>");
+            uint32_t interval_ms = 0;
+            for (char c : args[0]) {
+                if (c < '0' || c > '9' || interval_ms > 3000) {
+                    CPP_AT_ERROR("GDL90 interval must be 0 (disabled) or 100-3000 ms in 100 ms steps.");
+                }
+                interval_ms = interval_ms * 10 + (c - '0');
+            }
+            if (interval_ms != 0 && (interval_ms < 100 || interval_ms > 3000 || interval_ms % 100 != 0)) {
+                CPP_AT_ERROR("GDL90 interval must be 0 (disabled) or 100-3000 ms in 100 ms steps.");
+            }
+            s.gdl90_wifi_interval_ms = static_cast<uint16_t>(interval_ms);
+            if (!settings_manager.SyncToCoprocessors()) {
+                CPP_AT_ERROR("Failed to sync GDL90 interval to coprocessors.");
             }
             CPP_AT_SUCCESS();
             break;
@@ -2293,6 +2366,9 @@ static void PrintSettingsJSON() {
     CPP_AT_PRINTF("\"FILTER_DISTANCE_NM\":[%d,%lu.%lu],", s.filter_distance_enabled,
                   static_cast<unsigned long>(s.filter_distance_deci_nm / 10),
                   static_cast<unsigned long>(s.filter_distance_deci_nm % 10));
+    CPP_AT_PRINTF("\"GDL90_TARGET\":[\"%s\"],",
+                  JSONEscapeStr(s.gdl90_target_ip[0] ? s.gdl90_target_ip : "BROADCAST", esc, sizeof(esc)));
+    CPP_AT_PRINTF("\"GDL90_INTERVAL\":[%u],", s.gdl90_wifi_interval_ms);
     {
         char masked[SettingsManager::Settings::kSwarmTokenMaxLen + 1];
         MaskSwarmToken(s.swarm_token, masked, sizeof(masked));
@@ -2768,9 +2844,24 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .max_args = 2,
      .help_string = "AT+BAROMETER=<enabled [0|1]>,<reference_hpa>\r\n\tEnable the BMP280 barometer and set its "
                    "pressure-altitude reference (800-1100 hPa, default 1013.25). The sensor uses GPIO 48/47 at "
-                   "I2C address 0x76; Ethernet cannot use its W5500 GPIO pins while enabled. Empty arguments keep "
+                   "I2C address 0x76 or 0x77 (BMP280/BME280), or 0x46/0x47 (BMP581); Ethernet cannot use its "
+                   "W5500 GPIO pins while enabled. Empty arguments keep "
                    "their current settings.\r\n\tAT+BAROMETER?\r\n\tQuery the enable and reference settings.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATBarometerCallback, comms_manager)},
+    {.command = "GDL90_TARGET",
+     .min_args = 0,
+     .max_args = 1,
+     .help_string = "AT+GDL90_TARGET=<BROADCAST|IPv4 address>\r\n\tFor GDL90 sent by the Wi-Fi access "
+                    "point: BROADCAST sends to every connected station; an IPv4 address sends only to that station "
+                    "(for example 192.168.4.2).\r\n\tAT+GDL90_TARGET?\r\n\tQuery the target.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGDL90TargetCallback, comms_manager)},
+    {.command = "GDL90_INTERVAL",
+     .min_args = 0,
+     .max_args = 1,
+     .help_string = "AT+GDL90_INTERVAL=<milliseconds>\r\n\tWi-Fi GDL90 periodic report interval: 100-3000 ms "
+                    "in 100 ms steps (default 1000). Affects heartbeat, ownship and traffic, not UAT uplinks or "
+                    "Bluetooth. Slow heartbeats may cause EFBs to disconnect.\r\n\tAT+GDL90_INTERVAL?\r\n\tQuery the interval.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGDL90IntervalCallback, comms_manager)},
     {.command = "BOOT_USB_UF2",
      .min_args = 0,
      .max_args = 1,

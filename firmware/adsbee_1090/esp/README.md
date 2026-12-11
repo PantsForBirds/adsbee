@@ -65,7 +65,7 @@ The ESP32 firmware in `combined.uf2` runs on both modules used on ADSBee 1090 ha
 
 The ESP32-S3 supports these 3.3 V sensors on GPIO 48 (IOB, SDA) and GPIO 47 (IOC, SCL):
 
-- BMP280 or BME280: CSB high, SDO low, I2C address `0x76`.
+- BMP280 or BME280: CSB high, SDO low for `0x76`, or SDO high for `0x77`.
 - BMP581: CSB high, SDO low for `0x46`, or SDO high for `0x47`.
 
 Pressure and temperature are used; BME280 humidity is not. Enable the sensor with `AT+BAROMETER=1,1013.25`; the
@@ -76,3 +76,11 @@ The barometer and W5500 Ethernet share GPIO 47/48. Ethernet is skipped while the
 sensor enable state reboots the ESP32 if Ethernet is configured, so the pins are released before either peripheral
 starts. Pressure altitude is used only for the GNSS-source ownship altitude in GDL90; missing or older-than-3-second
 samples remain unavailable, and tracked-aircraft altitude is unchanged.
+
+## Wi-Fi GDL90 reports
+
+Set the Wi-Fi access-point report interval in Settings → Reporting or with
+`AT+GDL90_INTERVAL=<milliseconds>` (100–3000 in 100 ms steps, default 1000). Save with
+`AT+SETTINGS=SAVE`. The interval applies to heartbeat, ownship and traffic, not UAT uplinks,
+Bluetooth, WAN feeds or serial output. Some EFBs may disconnect if heartbeat reports are too slow;
+longer intervals also make traffic positions less timely. Faster intervals increase load.

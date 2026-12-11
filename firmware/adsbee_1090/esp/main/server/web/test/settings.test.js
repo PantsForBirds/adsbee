@@ -46,7 +46,7 @@ const { SettingsEngine, SETTINGS_SCHEMA_1090, parseIPv6 } = require('../settings
 // IPv4 mode and five addresses, then IPv6 mode, addr/prefix and three addresses; and BLE_OUTPUT (0.10.0-rc2).
 const DUMP = 'SETTINGS={"ASTERIX_SAC_SIC":[0,0],"AUTO_UPDATE":[0],"BAUD_RATE":[115207,9600],"BAROMETER":[0,1013.25],"BIAS_TEE_ENABLE":[0,0],"BLE_OUTPUT":["OFF","OFF"],"ETHERNET":[1],"ETHERNET_IP":["STATIC","192.168.1.50","255.255.255.0","192.168.1.1","1.1.1.1","",' +
     '"STATIC","2001:db8:1::50/64","fe80::1","2001:4860:4860::8888",""],"ESP32_ENABLE":[1],' +
-    '"FEED_ENABLE":[1],"FILTER_ALTITUDE_FT":["OFF",0,10000],"FILTER_DISTANCE_NM":[0,100.0],"SWARM":[0,"https://adsbee.aero",""],"GNSS":[0,"NONE",0],"HOSTNAME":["test-bee"],"IP_MODE":["DUAL"],"LED_ENABLE":[1],"LOG_LEVEL":["WARNINGS"],' +
+    '"FEED_ENABLE":[1],"FILTER_ALTITUDE_FT":["OFF",0,10000],"FILTER_DISTANCE_NM":[0,100.0],"GDL90_TARGET":["BROADCAST"],"GDL90_INTERVAL":[1000],"SWARM":[0,"https://adsbee.aero",""],"GNSS":[0,"NONE",0],"HOSTNAME":["test-bee"],"IP_MODE":["DUAL"],"LED_ENABLE":[1],"LOG_LEVEL":["WARNINGS"],' +
     '"MAVLINK_ID":[1,156],"NTP_SERVER":["pool.ntp.org"],"PROTOCOL_OUT":["NONE","NONE","NONE"],"REMOTE_ID":[0,7,"0x00"],' +
     '"REMOTE_ID_TX":[0,7,"",1,2,"","0x0000"],"RX_ENABLE":[1,1],' +
     '"RX_POSITION":["LOWEST","OK",37.000000,-122.000000,-50,125,317.7,74,"000000"],"SUBG_ENABLE":["1"],"SUBG_MODE":["ADSL_RX_868_2"],' +
@@ -124,6 +124,63 @@ test('BMP280/BME280 settings are grouped with a live readout and preserve empty 
     });
     assert.deepStrictEqual(entry.build({ enabled: true, reference_hpa: 1013.25 }), ['AT+BAROMETER=1,1013.25']);
     assert.deepStrictEqual(entry.fields.map(f => f.type), ['bool', 'float', 'display']);
+});
+
+test('GDL90 target saves a valid EFB address and restores broadcast when cleared', async () => {
+    let target = 'BROADCAST';
+    const t = makeTransport(cmd => {
+        if (cmd === 'AT+SETTINGS?JSON') return [DUMP.replace('"GDL90_TARGET":["BROADCAST"]', `"GDL90_TARGET":["${target}"]`)];
+        if (cmd.startsWith('AT+GDL90_TARGET=')) { target = cmd.split('=')[1]; return []; }
+        if (cmd === 'AT+SETTINGS=SAVE') return [];
+        throw new Error(`unexpected ${cmd}`);
+    });
+    const engine = makeEngine(t);
+    await engine.refresh();
+    assert.strictEqual(input('GDL90_TARGET', 'ip').value, '');
+
+    input('GDL90_TARGET', 'ip').value = '192.168.4.2';
+    await engine.save();
+    assert.deepStrictEqual(t.sent.slice(1, 3), ['AT+GDL90_TARGET=192.168.4.2', 'AT+SETTINGS=SAVE']);
+    assert.strictEqual(input('GDL90_TARGET', 'ip').value, '192.168.4.2');
+
+    input('GDL90_TARGET', 'ip').value = '192.168.4.999';
+    const before = t.sent.length;
+    await engine.save();
+    assert.strictEqual(t.sent.length, before);
+    assert.match(document.getElementById('settings-error-GDL90_TARGET-ip').textContent, /address/);
+
+    input('GDL90_TARGET', 'ip').value = '';
+    await engine.save();
+    assert.deepStrictEqual(t.sent.slice(before, before + 2), ['AT+GDL90_TARGET=BROADCAST', 'AT+SETTINGS=SAVE']);
+    assert.strictEqual(input('GDL90_TARGET', 'ip').value, '');
+});
+
+test('GDL90 target can load from an individual query on older firmware', async () => {
+    const entry = SETTINGS_SCHEMA_1090.find(e => e.cmd === 'GDL90_TARGET');
+    assert.deepStrictEqual(entry.parse(['GDL90_TARGET=192.168.4.2']), { ip: '192.168.4.2' });
+    assert.deepStrictEqual(entry.parse(['GDL90_TARGET=BROADCAST']), { ip: '' });
+    assert.strictEqual(entry.parse(['GDL90_TARGET=']), null);
+});
+
+test('GDL90 WiFi interval saves seconds as milliseconds and rejects invalid steps', async () => {
+    let ms = 1000;
+    const t = makeTransport(cmd => {
+        if (cmd === 'AT+SETTINGS?JSON') return [DUMP.replace('"GDL90_INTERVAL":[1000]', `"GDL90_INTERVAL":[${ms}]`)];
+        if (cmd.startsWith('AT+GDL90_INTERVAL=')) { ms = Number(cmd.split('=')[1]); return []; }
+        if (cmd === 'AT+SETTINGS=SAVE') return [];
+        throw new Error(`unexpected ${cmd}`);
+    });
+    const engine = makeEngine(t);
+    await engine.refresh();
+    assert.strictEqual(input('GDL90_INTERVAL', 'seconds').value, '1');
+    input('GDL90_INTERVAL', 'seconds').value = '0.1';
+    await engine.save();
+    assert.deepStrictEqual(t.sent.slice(1, 3), ['AT+GDL90_INTERVAL=100', 'AT+SETTINGS=SAVE']);
+    input('GDL90_INTERVAL', 'seconds').value = '0.15';
+    const before = t.sent.length;
+    await engine.save();
+    assert.strictEqual(t.sent.length, before);
+    assert.match(document.getElementById('settings-error-GDL90_INTERVAL-seconds').textContent, /0.1 second steps/);
 });
 
 test('a dump cut short is retried instead of falling back to per-setting queries', async () => {

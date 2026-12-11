@@ -16,7 +16,7 @@ enum Scope : uint8_t {
 // number), feed receiver IDs, the Remote ID UAS ID, the receiver position values, the ASTERIX SIC, the swarm token and
 // static IPv4 and IPv6 addresses.
 inline uint32_t Compute(const SettingsManager::Settings& settings, Scope scope) {
-    static_assert(kSettingsVersion == 21 && sizeof(SettingsManager::Settings) == 1972,
+    static_assert(kSettingsVersion == 23 && sizeof(SettingsManager::Settings) == 1992,
                   "Settings changed: add the new fields below, then update this check.");
     typedef SettingsManager::Settings Settings;
     const bool full = scope == kScopeFull;
@@ -133,6 +133,8 @@ inline uint32_t Compute(const SettingsManager::Settings& settings, Scope scope) 
     hasher.AddU8(settings.ble_output_mode);
     hasher.AddBool(settings.bmp280_enabled);
     hasher.AddFloat(settings.pressure_reference_hpa);
+    if (full) hasher.AddString(settings.gdl90_target_ip, sizeof(settings.gdl90_target_ip));
+    hasher.AddU16(settings.gdl90_wifi_interval_ms);
 
     return hasher.Value();
 }

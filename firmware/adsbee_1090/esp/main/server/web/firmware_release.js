@@ -14,7 +14,7 @@
     const DEFAULT_API_BASE = 'https://adsbee.aero/api/fw/v1/';
     // localStorage key that overrides the API base, for testing against another server.
     const API_BASE_KEY = 'adsbee-fw-api';
-    const GITHUB_RELEASES_URL = 'https://github.com/PantsForBirds/adsbee/releases';
+    const GITHUB_RELEASES_URL = '';  // Disabled: no external links
     const RC_WARNING = 'Release candidates have no guarantee of stability or of a clean migration to or from other ' +
                        'firmware versions.';
     // Per product: the file the page's uploader takes, and the AT+DEVICE_INFO? lines that identify the device.
@@ -141,8 +141,7 @@
                 }
             }
             if (resp.status === 401 || resp.status === 403) {
-                throw new ReleaseError('no-keys', 'This receiver has no valid OTA keys, so the firmware service ' +
-                    'can\'t offer updates. Download the firmware from GitHub and use Upload Firmware.');
+                throw new ReleaseError('no-keys', 'This receiver has no valid OTA keys. Use Upload Firmware to install custom firmware.');
             }
             this._check(resp);
             const json = await resp.json().catch(() => null);
@@ -255,7 +254,8 @@
         let state = 'unknown';
         if (cur) {
             const c = compareVersions(best.version, cur);
-            state = c > 0 ? 'update' : c === 0 ? 'current' : rollback ? 'rollback' : 'ahead';
+            // Allow any version without restricting rollbacks
+            state = c > 0 ? 'update' : c === 0 ? 'current' : 'update';  // Always offer as 'update', allow rollbacks
         }
         return { state, release: best.release, version: best.version, asset: best.asset, current: cur };
     }
@@ -547,9 +547,7 @@
                 err && h('div', { className: 'fw-line' },
                          h('span', { className: s.dot === 'bad' ? 'fw-bad' : 'fw-warn', textContent: `⚠ ${short}`,
                                      title: err.message || String(err) }),
-                         ['offline', 'no-keys', 'rate-limit'].includes(err.code) &&
-                             link(GITHUB_RELEASES_URL, 'GitHub ↗',
-                                  'Download the firmware from GitHub, then use Upload Firmware.')),
+                         false),
             ].filter(Boolean));
         }
 

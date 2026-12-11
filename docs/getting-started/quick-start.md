@@ -117,6 +117,8 @@ Here are a few apps that can be used with ADSBee 1090. If you have one that you 
 2. Join the WiFi network with your EFB device. The default password is `yummyflowers`. Your device gets an IP address on the subnet 192.168.4.X, and the ADSBee is at 192.168.4.1. The network offers no internet route, so phones and tablets can keep using cellular data for the internet. If your device says the network has no internet, choose to stay connected.
 3. Configure your electronic flight bag app to accept GDL90 traffic information on port 4000 over UDP (this is the default for most apps). You should see aircraft data streaming into the app! Some example screenshots for Avare (a free Android EFB app) are shown below.
 
+   To send GDL90 to only one connected EFB, open the web console's **Settings → Reporting → GDL90 WiFi Target**, enter the EFB's IPv4 address, and save. Leave the address blank to send to all devices connected to the ADSBee WiFi access point.
+
 !!! note
 
     ADSBee 1090 doesn’t yet support ownship position reports, but it’s on the TODO list (need to integrate a GPS module, the hardware interface is already on the PCB). For now, ADSBee 1090 works best with devices that have their own GPS which can provide ownship position data.

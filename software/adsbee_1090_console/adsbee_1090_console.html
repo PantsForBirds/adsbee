@@ -9201,6 +9201,37 @@ const SETTINGS_SCHEMA_1090 = [
     makeFilterDistanceEntry(),
     makeAsterixSacSicEntry(),
     {
+        cmd: 'GDL90_TARGET', label: 'GDL90 WiFi Target', group: 'Reporting',
+        help: 'Send GDL90 over the ADSBee WiFi access point to one connected EFB, or to all connected devices.',
+        fields: [{
+            id: 'ip', label: 'EFB IPv4 address', type: 'string', maxLen: 15,
+            note: 'Leave blank to send to all connected devices.',
+            validate: v => v === '' || /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(v)
+                ? '' : 'Enter an address like 192.168.4.2.',
+        }],
+        parse(lines) {
+            const m = lines[0] && lines[0].match(/^GDL90_TARGET=(\S+)$/);
+            return m ? this.parseJson([m[1]]) : null;
+        },
+        parseJson(raw) { return { ip: raw[0] === 'BROADCAST' ? '' : raw[0] }; },
+        build(v) { return [`AT+GDL90_TARGET=${v.ip || 'BROADCAST'}`]; },
+    },
+    {
+        cmd: 'GDL90_INTERVAL', label: 'GDL90 WiFi Interval', group: 'Reporting',
+        help: 'Interval for WiFi heartbeat, ownship and traffic reports. UAT uplinks and Bluetooth are unchanged.',
+        tip: 'Long intervals may cause an EFB to disconnect and make traffic positions less timely.',
+        fields: [{
+            id: 'seconds', label: 'Interval (seconds)', type: 'float', min: 0.1, max: 3, step: 0.1,
+            validate: v => Math.abs(v * 10 - Math.round(v * 10)) < 1e-8 ? '' : 'Use 0.1 second steps.',
+        }],
+        parse(lines) {
+            const m = lines[0] && lines[0].match(/^GDL90_INTERVAL=(\d+)$/);
+            return m ? this.parseJson([Number(m[1])]) : null;
+        },
+        parseJson(raw) { return { seconds: Number(raw[0]) / 1000 }; },
+        build(v) { return [`AT+GDL90_INTERVAL=${Math.round(v.seconds * 1000)}`]; },
+    },
+    {
         cmd: 'NTP_SERVER', label: 'NTP Server', group: 'Reporting',
         help: 'Time server for ASTERIX output when GNSS has no time. Used only while an output uses ASTERIX.',
         fields: [{ id: 'host', label: 'Host', type: 'string', maxLen: 63 }],

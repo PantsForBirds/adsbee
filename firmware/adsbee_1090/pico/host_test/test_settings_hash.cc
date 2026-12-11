@@ -70,8 +70,8 @@ TEST(SettingsHash, SameSettingsSameHashWhateverThePadding) {
 TEST(SettingsHash, DefaultSettingsHashIsPinned) {
     // Host defaults (no device info, access point channel 1). Changes only with the Settings struct or its defaults.
     Settings settings;
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0x1D8D26E7u);
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x21400E99u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0x5C1C765Au);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x60B0C023u);
 }
 
 TEST(SettingsHash, FixedPositionHashIsPinned) {
@@ -80,7 +80,7 @@ TEST(SettingsHash, FixedPositionHashIsPinned) {
     settings.rx_position.source = SettingsManager::RxPosition::kPositionSourceFixed;
     settings.rx_position.latitude_awb = 0x1A987654u;   // 37.4 deg.
     settings.rx_position.longitude_awb = 0xA92C5F93u;  // -122.1 deg.
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x5F928A9Du);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xB1A08D00u);
 }
 
 TEST(SettingsHash, StoredCRCDoesNotCount) {
@@ -119,6 +119,7 @@ static void HashesAfter(Change change, bool& fleet_changed, bool& full_changed) 
 
 TEST(SettingsHash, EverySharedSettingChangesBothHashes) {
     EXPECT_CHANGES_BOTH(s.settings_version++);
+    EXPECT_CHANGES_BOTH(s.gdl90_wifi_interval_ms = 2000);
     EXPECT_CHANGES_BOTH(s.core_network_settings.esp32_enabled = false);
     EXPECT_CHANGES_BOTH(s.core_network_settings.wifi_ap_enabled = false);
     EXPECT_CHANGES_BOTH(strcpy(s.core_network_settings.wifi_ap_password, "secret"));
@@ -202,6 +203,7 @@ TEST(SettingsHash, PerUnitSettingsChangeOnlyTheFullHash) {
     EXPECT_CHANGES_FULL_ONLY(s.feed_receiver_ids[9][7] = 0x42);
     EXPECT_CHANGES_FULL_ONLY(strcpy(s.remote_id_tx_uas_id, "SERIAL123"));
     EXPECT_CHANGES_FULL_ONLY(s.asterix_sic = 7);
+    EXPECT_CHANGES_FULL_ONLY(strcpy(s.gdl90_target_ip, "192.168.1.50"));
 }
 
 TEST(SettingsHash, ReceiverPositionCountsOnlyWhenItIsASetting) {

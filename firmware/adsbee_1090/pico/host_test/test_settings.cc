@@ -108,7 +108,7 @@ TEST(SettingsMigration, LayoutLockedSizes) {
     EXPECT_EQ(sizeof(settings_v17::Settings), 1340u);
     EXPECT_EQ(sizeof(settings_v18::Settings), 1340u);
     EXPECT_EQ(sizeof(settings_v19::Settings), 1792u);
-    EXPECT_EQ(sizeof(SettingsManager::Settings), 1972u);
+    EXPECT_EQ(sizeof(SettingsManager::Settings), 1992u);
     EXPECT_EQ(offsetof(settings_v19::Settings, swarm_token), offsetof(SettingsManager::Settings, swarm_token));
 
     EXPECT_EQ(sizeof(settings_v14::Settings), 1140u);
@@ -785,7 +785,13 @@ TEST(Settings, AutoUpdateDefaultsOffAndDumpsAfterTheNetworkLines) {
     size_t barometer = dump.find("AT+BAROMETER=0,1013.25\r\n");
     ASSERT_NE(barometer, std::string::npos);
     EXPECT_EQ(dump.find("AT+", ble_output + 1), barometer);
-    EXPECT_EQ(dump.find("AT+", barometer + 1), std::string::npos);
+    size_t gdl90_target = dump.find("AT+GDL90_TARGET=BROADCAST\r\n");
+    ASSERT_NE(gdl90_target, std::string::npos);
+    EXPECT_EQ(dump.find("AT+", barometer + 1), gdl90_target);
+    size_t gdl90_interval = dump.find("AT+GDL90_INTERVAL=1000\r\n");
+    ASSERT_NE(gdl90_interval, std::string::npos);
+    EXPECT_EQ(dump.find("AT+", gdl90_target + 1), gdl90_interval);
+    EXPECT_EQ(dump.find("AT+", gdl90_interval + 1), std::string::npos);
 
     uint8_t raw = 0x5A;
     memcpy(&manager.settings.auto_update_enabled, &raw, 1);
@@ -1577,6 +1583,51 @@ TEST(SettingsMigration, V20ToCurrentKeepsEverythingAndLeavesBLEOutputOff) {
     manager.settings = out;
     EXPECT_FALSE(manager.Sanitize());
     EXPECT_FALSE(SettingsMigrator::Migrate(blob, sizeof(settings_v20::Settings) - 1, 20, out));
+}
+
+TEST(SettingsMigration, V21AddsGDL90TargetWithEmptyDefault) {
+    SettingsManager::Settings v21;
+    v21.settings_version = 21;
+    v21.r1090_rx_enabled = false;
+    uint8_t blob[1972];
+    memcpy(blob, &v21, sizeof(blob));
+
+    SettingsManager::Settings out;
+    strcpy(out.gdl90_target_ip, "stale");
+    ASSERT_TRUE(SettingsMigrator::Migrate(blob, sizeof(blob), 21, out));
+    EXPECT_EQ(out.settings_version, kSettingsVersion);
+    EXPECT_FALSE(out.r1090_rx_enabled);
+    EXPECT_STREQ(out.gdl90_target_ip, "");
+    EXPECT_EQ(out.gdl90_wifi_interval_ms, 1000);
+    EXPECT_FALSE(SettingsMigrator::Migrate(blob, sizeof(blob) - 1, 21, out));
+}
+
+TEST(SettingsMigration, V22PreservesTargetAndDefaultsGDL90Interval) {
+    SettingsManager::Settings old;
+    old.settings_version = 22;
+    old.r1090_rx_enabled = false;
+    strcpy(old.gdl90_target_ip, "192.168.4.2");
+    uint8_t blob[1988];
+    memcpy(blob, &old, sizeof(blob));
+    SettingsManager::Settings out;
+    ASSERT_TRUE(SettingsMigrator::Migrate(blob, sizeof(blob), 22, out));
+    EXPECT_FALSE(out.r1090_rx_enabled);
+    EXPECT_STREQ(out.gdl90_target_ip, "192.168.4.2");
+    EXPECT_EQ(out.gdl90_wifi_interval_ms, 1000);
+    EXPECT_FALSE(SettingsMigrator::Migrate(blob, sizeof(blob) - 1, 22, out));
+}
+
+TEST(Settings, SanitizesInvalidGDL90Interval) {
+    SettingsManager manager;
+    for (uint16_t interval : {0, 99, 150, 3001}) {
+        manager.settings.gdl90_wifi_interval_ms = interval;
+        EXPECT_TRUE(manager.Sanitize());
+        EXPECT_EQ(manager.settings.gdl90_wifi_interval_ms, 1000);
+    }
+    manager.settings.gdl90_wifi_interval_ms = 100;
+    EXPECT_FALSE(manager.Sanitize());
+    manager.settings.gdl90_wifi_interval_ms = 3000;
+    EXPECT_FALSE(manager.Sanitize());
 }
 
 // GNSS UART baud on upgrade: a u-blox MAX-M10 (commanded to the setting) at 9600, the old default, moves to the new

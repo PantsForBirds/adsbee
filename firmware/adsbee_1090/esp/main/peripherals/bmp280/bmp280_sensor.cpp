@@ -13,7 +13,6 @@
 namespace {
 
 constexpr i2c_port_t kI2CPort = I2C_NUM_0;
-constexpr uint8_t kBMP280Address = 0x76;
 constexpr uint8_t kBMP280ID = 0x58;
 constexpr uint8_t kBME280ID = 0x60;
 constexpr uint8_t kBMP581AddressPrimary = 0x46;
@@ -21,16 +20,12 @@ constexpr uint8_t kBMP581AddressSecondary = 0x47;
 constexpr uint8_t kBMP581ID = 0x50;
 constexpr uint8_t kBMP581SecondaryID = 0x51;
 constexpr uint8_t kBMP581ChipIdRegister = 0x01;
-constexpr uint8_t kBMP581StatusRegister = 0x28;
-constexpr uint8_t kBMP581NvmReadyMask = 0x02;
-constexpr uint8_t kBMP581NvmErrorMask = 0x04;
 constexpr uint8_t kBMP581OsrConfigRegister = 0x36;
 constexpr uint8_t kBMP581OdrConfigRegister = 0x37;
 constexpr uint8_t kBMP581PressureAndTempOsr = 0x51;
-constexpr uint8_t kBMP581Odr2Hz = 0x1B;
-constexpr uint8_t kBMP581PowerModeNormal = 0x01;
-constexpr uint8_t kBMP581DeepStandbyDisable = 0x80;
-constexpr uint32_t kBMP581NvmReadyTimeoutMs = 100;
+constexpr uint8_t kBMP581Odr5HzNormal = 0x61;
+constexpr uint8_t kBMP581ResetRegister = 0x7E;
+constexpr uint8_t kBMP581ResetValue = 0xB6;
 constexpr gpio_num_t kSDAPin = GPIO_NUM_48;
 constexpr gpio_num_t kSCLPin = GPIO_NUM_47;
 constexpr uint32_t kI2CClockHz = 100000;
@@ -174,12 +169,15 @@ bool BMP280Sensor::InitializeSensor() {
     bus_initialized_ = true;
 
     uint8_t chip_id = 0;
-    if (ReadRegisterAt(kBMP280Address, 0xD0, &chip_id, 1) && (chip_id == kBMP280ID || chip_id == kBME280ID)) {
-        portENTER_CRITICAL(&readout_lock_);
-        sensor_type_ = chip_id == kBME280ID ? SensorType::kBme280 : SensorType::kBmp280;
-        portEXIT_CRITICAL(&readout_lock_);
-        sensor_address_ = kBMP280Address;
-        return InitializeBmp280();
+    const uint8_t bmp280_addresses[] = {0x76, 0x77};
+    for (uint8_t address : bmp280_addresses) {
+        if (ReadRegisterAt(address, 0xD0, &chip_id, 1) && (chip_id == kBMP280ID || chip_id == kBME280ID)) {
+            portENTER_CRITICAL(&readout_lock_);
+            sensor_type_ = chip_id == kBME280ID ? SensorType::kBme280 : SensorType::kBmp280;
+            portEXIT_CRITICAL(&readout_lock_);
+            sensor_address_ = address;
+            return InitializeBmp280();
+        }
     }
 
     const uint8_t bmp581_addresses[] = {kBMP581AddressPrimary, kBMP581AddressSecondary};
@@ -273,34 +271,21 @@ bool BMP280Sensor::ReadBmp280Sample(float& pressure_hpa, float& temperature_deg_
 }
 
 bool BMP280Sensor::InitializeBmp581() {
-    uint8_t status = 0;
-    bool nvm_ready = false;
-    for (uint32_t elapsed_ms = 0; elapsed_ms < kBMP581NvmReadyTimeoutMs; ++elapsed_ms) {
-        if (!ReadRegister(kBMP581StatusRegister, &status, 1)) return false;
-        if ((status & kBMP581NvmReadyMask) != 0) {
-            nvm_ready = (status & kBMP581NvmErrorMask) == 0;
-            break;
-        }
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
-    if (!nvm_ready) return false;
+    if (!WriteRegister(kBMP581ResetRegister, kBMP581ResetValue)) return false;
+    vTaskDelay(pdMS_TO_TICKS(10));
 
-    uint8_t odr_config = 0;
-    if (!ReadRegister(kBMP581OdrConfigRegister, &odr_config, 1)) return false;
-    odr_config = static_cast<uint8_t>((odr_config & 0x7C) | kBMP581DeepStandbyDisable);
-    if (!WriteRegister(kBMP581OdrConfigRegister, odr_config)) return false;
-    vTaskDelay(pdMS_TO_TICKS(3));
+    uint8_t chip_id = 0;
+    if (!ReadRegister(kBMP581ChipIdRegister, &chip_id, 1) ||
+        (chip_id != kBMP581ID && chip_id != kBMP581SecondaryID)) {
+        return false;
+    }
 
     uint8_t osr_config = 0;
     if (!ReadRegister(kBMP581OsrConfigRegister, &osr_config, 1)) return false;
     osr_config = static_cast<uint8_t>((osr_config & 0x80) | kBMP581PressureAndTempOsr);
     if (!WriteRegister(kBMP581OsrConfigRegister, osr_config)) return false;
 
-    if (!ReadRegister(kBMP581OdrConfigRegister, &odr_config, 1)) return false;
-    odr_config = static_cast<uint8_t>((odr_config & 0x83) | (kBMP581Odr2Hz << 2));
-    if (!WriteRegister(kBMP581OdrConfigRegister, odr_config)) return false;
-    odr_config = static_cast<uint8_t>((odr_config & 0xFC) | kBMP581PowerModeNormal);
-    if (!WriteRegister(kBMP581OdrConfigRegister, odr_config)) return false;
+    if (!WriteRegister(kBMP581OdrConfigRegister, kBMP581Odr5HzNormal)) return false;
 
     vTaskDelay(pdMS_TO_TICKS(10));
     return true;

@@ -285,9 +285,8 @@ void CommsManager::WiFiAccessPointTask(void* pvParameters) {
                         }
                     }
 
-                    if (ret < 0) {
-                        // CONSOLE_ERROR("CommsManager::WiFiAccessPointTask", "Error occurred during sending:
-                        // errno %d.", errno);
+                    if (ret < 0 && errno != ENOMEM) {
+                        // Log non-ENOMEM errors. ENOMEM is expected when WiFi buffer is full and is handled gracefully.
                         CONSOLE_ERROR("CommsManager::WiFiAccessPointTask",
                                       "Error occurred during sending: errno %d (%s). Tried %d times.", errno,
                                       strerror(errno), num_tries);

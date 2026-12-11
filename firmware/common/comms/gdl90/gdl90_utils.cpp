@@ -251,7 +251,7 @@ bool GDL90Reporter::BuildOwnshipReportData(GDL90TargetReportData& data,
                                            bool rx_position_available, int32_t baro_altitude_ft,
                                            bool baro_altitude_valid) {
     data = {};
-    memcpy(data.callsign, "ADSBEE  ", sizeof(data.callsign) - 1);
+    memcpy(data.callsign, "EZADSB  ", sizeof(data.callsign) - 1);
     data.address_type = GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
 
     bool have_position = rx_position_available && IsValidOwnshipSource(rx_position.source);
@@ -649,7 +649,7 @@ uint16_t GDL90Reporter::WriteGDL90ForeFlightIDMessage(uint8_t* to_buf, uint16_t 
         message_buf[3 + i] = (device_serial >> (8 * (7 - i))) & 0xFF;
     }
     // Device name (8 bytes) and long name (16 bytes): space-padded, truncated if longer. Matches the space-padded
-    // callsign convention used elsewhere (e.g. the ownship "ADSBEE  " callsign).
+    // callsign convention used elsewhere (e.g. the ownship "EZADSB  " callsign).
     memset(message_buf + 11, ' ', kDeviceNameLenBytes);
     for (uint16_t i = 0; i < kDeviceNameLenBytes && device_name[i] != '\0'; i++) {
         message_buf[11 + i] = static_cast<uint8_t>(device_name[i]);

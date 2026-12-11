@@ -9,6 +9,7 @@
 #include "esp_http_server.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
+#include "gdl90_report_schedule.hh"
 #include "idle_session_tracker.hh"
 #include "remote_id_guard.hh"
 #include "settings.hh"
@@ -41,7 +42,6 @@ class ADSBeeServer {
     // Interval of the aircraft dictionary update and metrics message while no RP2040 metrics arrive to trigger them.
     static const uint32_t kAircraftDictionaryUpdateFallbackIntervalMs = 1500;
     static const uint32_t kRawPacketProcessingIntervalMs = 200;
-    static const uint32_t kGDL90ReportingIntervalMs = 1000;
     static const uint32_t kAircraftJSONReportingIntervalMs = 1000;
     // Update() pass time spent on /aircraft frames, so a large report doesn't hold off draining the packet in-queues.
     static const uint32_t kAircraftJSONPassBudgetUs = 20000;
@@ -177,7 +177,7 @@ class ADSBeeServer {
      * Send a GDL90 report of all aircraft positions to connected WiFi clients.
      * @retval True if successful, false on error.
      */
-    bool ReportGDL90();
+    bool ReportGDL90(bool to_wifi, bool to_ble);
 
     /**
      * Sends a 1 Hz FLARM data port report to the Bluetooth client: GPRMC, PGRMZ and GPGGA when ownship is known, the
@@ -239,7 +239,7 @@ class ADSBeeServer {
 
     uint32_t last_raw_packet_process_timestamp_ms_ = 0;
     uint32_t last_aircraft_dictionary_update_timestamp_ms_ = 0;
-    uint32_t last_gdl90_report_timestamp_ms_ = 0;
+    GDL90ReportSchedule gdl90_schedule_;
     uint32_t last_aircraft_json_report_timestamp_ms_ = 0;
     uint32_t last_network_metrics_timestamp_ms_ = 0;
     // Aircraft JSON report in progress: the aircraft to send and the next one.

@@ -7,7 +7,7 @@
 
 // The migration chain must end at the live version. When kSettingsVersion is bumped, freeze v21 and extend the chain
 // (see settings_migration.hh).
-static_assert(kSettingsVersion == 21, "kSettingsVersion changed: freeze the previous layout and add a migration step.");
+static_assert(kSettingsVersion == 23, "kSettingsVersion changed: update the migration chain.");
 static_assert(sizeof(settings_v12::Settings) == 1088 && sizeof(settings_v14::Settings) == 1140 &&
                   sizeof(settings_v15::Settings) == 1144 && sizeof(settings_v17::Settings) == 1340 &&
                   sizeof(settings_v18::Settings) == 1340 && sizeof(settings_v19::Settings) == 1792 &&
@@ -350,7 +350,7 @@ void SettingsMigrator::MigrateV19ToV20(const settings_v19::Settings& in, setting
 void SettingsMigrator::MigrateV20ToV21(const settings_v20::Settings& in, SettingsManager::Settings& out) {
     // v21 added BLE output (off), BMP280 settings (off, 1013.25 hPa), AWB receiver coordinates, and a higher GNSS UART
     // default. The BMP280 fields extend the live layout beyond the frozen v20 blob.
-    static_assert(sizeof(out) == sizeof(in) + 8, "Unexpected v20-to-v21 Settings size.");
+    static_assert(sizeof(out) == sizeof(in) + 28, "Unexpected v20-to-current Settings size.");
     static_assert(offsetof(settings_v20::Settings, rx_position) == offsetof(SettingsManager::Settings, rx_position) &&
                       sizeof(settings_v20::RxPosition) == sizeof(SettingsManager::RxPosition),
                   "v21 must keep v20's RxPosition layout.");
@@ -457,6 +457,27 @@ bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t 
             }
             memcpy(&v20, blob, sizeof(v20));
             MigrateV20ToV21(v20, out);
+            return true;
+        }
+        case 21: {
+            constexpr size_t kV21Size = 1972;
+            static_assert(offsetof(SettingsManager::Settings, gdl90_target_ip) == kV21Size,
+                          "v21 settings prefix changed.");
+            if (blob_len < kV21Size) return false;
+            new (&out) SettingsManager::Settings();
+            memcpy(static_cast<void*>(&out), blob, kV21Size);
+            out.settings_version = kSettingsVersion;
+            return true;
+        }
+        case 22: {
+            // RC9/RC10 were installed locally, so their untagged settings must also migrate.
+            constexpr size_t kV22Size = 1988;
+            static_assert(offsetof(SettingsManager::Settings, gdl90_wifi_interval_ms) == kV22Size,
+                          "v22 settings prefix changed.");
+            if (blob_len < kV22Size) return false;
+            new (&out) SettingsManager::Settings();
+            memcpy(static_cast<void*>(&out), blob, kV22Size);
+            out.settings_version = kSettingsVersion;
             return true;
         }
         default:

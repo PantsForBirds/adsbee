@@ -19,7 +19,7 @@
 #include "pico/rand.h"
 #endif
 
-static constexpr uint32_t kSettingsVersion = 21;  // Change this when settings format changes!
+static constexpr uint32_t kSettingsVersion = 23;  // Change this when settings format changes!
 static constexpr uint32_t kDeviceInfoVersion = 2;
 
 class SettingsManager {
@@ -474,6 +474,10 @@ class SettingsManager {
         // BMP280 barometer (AT+BAROMETER). The sensor shares GPIO 47/48 with W5500 Ethernet.
         bool bmp280_enabled = false;
         float pressure_reference_hpa = 1013.25f;
+
+        // Wi-Fi AP GDL90 UDP destination; empty sends to every connected station.
+        char gdl90_target_ip[16] = "";
+        uint16_t gdl90_wifi_interval_ms = 1000;
 
         /**
          * Default constructor.
@@ -1020,9 +1024,9 @@ extern SettingsManager settings_manager;
 //      settings_migration.cpp (see the recipe at the top of settings_versions.hh).
 //   3. Update the version and the numbers below to the new layout.
 // Do not just edit the numbers. They hold on every target (host tests, RP2040, ESP32-S3, CC1312).
-static_assert(kSettingsVersion == 21,
+static_assert(kSettingsVersion == 23,
               "kSettingsVersion changed: update the Settings layout lock below to the new version's layout.");
-static_assert(sizeof(SettingsManager::Settings) == 1972,
+static_assert(sizeof(SettingsManager::Settings) == 1992,
               "Settings layout changed without a kSettingsVersion bump and a migration. See the comment above.");
 static_assert(alignof(SettingsManager::Settings) == 4, "Settings alignment changed. See the comment above.");
 static_assert(sizeof(SettingsManager::Settings::CoreNetworkSettings) == 240,
@@ -1067,5 +1071,7 @@ static_assert(offsetof(SettingsManager::Settings, wifi_sta_ipv6) == 1897, "Setti
 static_assert(offsetof(SettingsManager::Settings, ble_output_mode) == 1963, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, bmp280_enabled) == 1964, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, pressure_reference_hpa) == 1968, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, gdl90_target_ip) == 1972, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, gdl90_wifi_interval_ms) == 1988, "Settings layout changed. See above.");
 
 #endif /* SETTINGS_HH_ */

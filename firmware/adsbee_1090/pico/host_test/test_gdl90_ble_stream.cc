@@ -3,6 +3,7 @@
 
 #include "gdl90_ble_stream.hh"
 #include "gtest/gtest.h"
+#include "../../esp/main/server/gdl90_report_schedule.hh"
 
 namespace {
 
@@ -35,6 +36,22 @@ std::vector<std::vector<uint8_t>> Drain(GDL90BLEStream& stream, uint16_t max_len
 }
 
 }  // namespace
+
+TEST(GDL90Schedule, WiFiIntervalDoesNotChangeBluetoothCadence) {
+    GDL90ReportSchedule schedule;
+    auto due = schedule.Update(100, 100);
+    EXPECT_TRUE(due.wifi);
+    EXPECT_FALSE(due.ble);
+    due = schedule.Update(1000, 100);
+    EXPECT_TRUE(due.wifi);
+    EXPECT_TRUE(due.ble);
+    due = schedule.Update(2000, 3000);
+    EXPECT_FALSE(due.wifi);
+    EXPECT_TRUE(due.ble);
+    due = schedule.Update(4000, 3000);
+    EXPECT_TRUE(due.wifi);
+    EXPECT_TRUE(due.ble);
+}
 
 TEST(GDL90BLEStream, PacksWholeMessagesIntoEachPayload) {
     GDL90BLEStream stream(1024);
