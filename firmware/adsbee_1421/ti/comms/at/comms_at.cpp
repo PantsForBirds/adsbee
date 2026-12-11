@@ -559,6 +559,48 @@ CPP_AT_CALLBACK(CommsManager::ATOokThresholdCallback) {
     CPP_AT_ERROR("Operator '%c' not supported.", op);
 }
 
+CPP_AT_CALLBACK(CommsManager::ATLrRegCallback) {
+    // t-1879 bench only: LR2021 regulator (LDO / SIMO DC-DC), Semtech's host DC-DC workaround, PRAM. Not saved.
+    switch (op) {
+        case '?': {
+            uint32_t regs[4] = {0, 0, 0, 0};
+            const bool read_ok = adsbee.lr2021.ReadRegulatorRegs(regs);
+            CPP_AT_CMD_PRINTF("=%u,%u,%u,applied=%u,pram=%u,read=%u,sw=0x%08lX,freq=0x%08lX,adc=0x%08lX,path=0x%08lX,"
+                              "noise_x2=%d",
+                              static_cast<unsigned>(adsbee.lr2021.reg_mode), adsbee.lr2021.dcdc_workaround ? 1u : 0u,
+                              adsbee.lr2021.pram_enable ? 1u : 0u, adsbee.lr2021.reg_mode_ok() ? 1u : 0u,
+                              static_cast<unsigned>(adsbee.lr2021.pram_state()), read_ok ? 1u : 0u,
+                              (unsigned long)regs[0], (unsigned long)regs[1], (unsigned long)regs[2],
+                              (unsigned long)regs[3], adsbee.lr2021.noise_half_dbm());
+            CPP_AT_SILENT_SUCCESS();
+            break;
+        }
+        case '=': {
+            unsigned simo = 0, workaround = 0, pram = 0;
+            if (!CPP_AT_HAS_ARG(0)) {
+                CPP_AT_ERROR("Need <simo 0|2>[,<workaround 0|1>[,<pram 0|1>]].");
+            }
+            CPP_AT_TRY_ARG2NUM(0, simo);
+            if (CPP_AT_HAS_ARG(1)) {
+                CPP_AT_TRY_ARG2NUM(1, workaround);
+            }
+            if (CPP_AT_HAS_ARG(2)) {
+                CPP_AT_TRY_ARG2NUM(2, pram);
+            }
+            if ((simo != 0 && simo != 2) || workaround > 1 || pram > 1) {
+                CPP_AT_ERROR("simo is 0 (LDO) or 2 (SIMO); workaround and pram are 0 or 1.");
+            }
+            adsbee.lr2021.reg_mode = simo == 2 ? LR2021::kSimoNormal : LR2021::kSimoOff;
+            adsbee.lr2021.dcdc_workaround = workaround == 1;
+            adsbee.lr2021.pram_enable = pram == 1;
+            adsbee.SetR1090PreambleMode(adsbee.GetR1090PreambleMode());  // Re-applies the receiver config.
+            CPP_AT_SUCCESS();
+            break;
+        }
+    }
+    CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
 CPP_AT_CALLBACK(CommsManager::ATR1090RxBoostCallback) {
     switch (op) {
         case '?': {
@@ -1775,6 +1817,13 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .help_string = "AT+OOK_THR=<dB [-138..-11] | OFF>\r\n\tBench (t-1860): override the LR2021 OOK detection threshold "
                     "(datasheet 22.1); not saved.\r\n\tAT+OOK_THR?\r\n\tOverride, chip default, final, noise, PRAM state.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATOokThresholdCallback, comms_manager)},
+    {.command = "LR_REG",
+     .min_args = 0,
+     .max_args = 3,
+     .help_string = "AT+LR_REG=<simo 0|2>[,<workaround 0|1>[,<pram 0|1>]]\r\n\tBench (t-1879): LR2021 on its LDOs (0) or "
+                    "SIMO DC-DC (2), Semtech's host DC-DC workaround, Semtech's PRAM; not saved.\r\n\tAT+LR_REG?\r\n\t"
+                    "Choice, whether it applied, PRAM state, regulator registers, noise.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATLrRegCallback, comms_manager)},
     {.command = "R1090_RX_BOOST",
      .min_args = 0,
      .max_args = 1,

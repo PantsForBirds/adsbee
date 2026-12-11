@@ -295,6 +295,40 @@ bool LR2021::LoadSemtechPram() {
 #endif
 }
 
+// t-1879: Semtech's host-side DC-DC workaround, as in their lr20xx driver before v2.0.2 (lr20xx_workarounds_dcdc_reset
+// and lr20xx_workarounds_dcdc_configure, Clear BSD), which the PRAM replaced: switcher edge strengths and switching
+// frequency for sub-GHz receive on the SIMO. Registers only, so it can live beside another patch in the PRAM slot.
+bool LR2021::DcdcWorkaroundSetFrequency(uint32_t dcdc_freq_hz, uint32_t rf_freq_hz) {
+    // The ROM takes the switching frequency (Hz * 2^20 / 1e6) into account when the RF frequency is next set.
+    const uint32_t freq_lf = static_cast<uint32_t>((static_cast<uint64_t>(dcdc_freq_hz) * 1048576u) / 1000000u);
+    return WriteRegMem32(kDcdcFreqLfAddr, &freq_lf, 1) && SetRfFrequency(rf_freq_hz);
+}
+
+bool LR2021::DcdcWorkaroundReset(uint32_t rf_freq_hz) {
+    return WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherRiseMask, 15u << 20) &&
+           WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherFallMask, 15u << 16) &&
+           DcdcWorkaroundSetFrequency(2800000, rf_freq_hz);
+}
+
+bool LR2021::DcdcWorkaroundConfigure(uint32_t rf_freq_hz) {
+    uint32_t adc_ctrl = 0;
+    uint32_t rx_path = 0;
+    if (!ReadRegMem32(kDcdcAdcCtrlAddr, &adc_ctrl, 1) || !ReadRegMem32(kDcdcRxPathAddr, &rx_path, 1)) {
+        return false;
+    }
+    const uint32_t ana_dec = (adc_ctrl >> 8) & 0x7;
+    const bool is_rx_hf = (rx_path & 0x3) == 1;
+    const bool soft_edges = !is_rx_hf && (ana_dec == 1 || ana_dec == 2);
+    return WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherRiseMask, (soft_edges ? 11u : 15u) << 20) &&
+           WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherFallMask, (soft_edges ? 13u : 15u) << 16) &&
+           DcdcWorkaroundSetFrequency(ana_dec == 1 ? 4300000 : 2800000, rf_freq_hz);
+}
+
+bool LR2021::ReadRegulatorRegs(uint32_t regs_out[4]) {
+    return ReadRegMem32(kDcdcSwitcherAddr, &regs_out[0], 1) && ReadRegMem32(kDcdcFreqLfAddr, &regs_out[1], 1) &&
+           ReadRegMem32(kDcdcAdcCtrlAddr, &regs_out[2], 1) && ReadRegMem32(kDcdcRxPathAddr, &regs_out[3], 1);
+}
+
 int16_t LR2021::DecodeOokThreshold(uint32_t reg) {
     int field = static_cast<int>((reg & kOokThresholdRegMask) >> 20);  // 7-bit two's complement
     if (field >= 64) {
@@ -341,7 +375,19 @@ void LR2021::MeasureNoise() {
 
 bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_t agc_gain, uint8_t rx_boost) {
     const bool df17_mode = IsOokDF17PreambleMode(preamble_mode);
-    LoadSemtechPram();  // t-1860 bench (no-op unless built with LR2021_SEMTECH_PRAM). Reception works without it.
+    // t-1879 bench: the PRAM is lost with every reset, so leaving it out here turns it off.
+    if (pram_enable) {
+        LoadSemtechPram();  // No-op unless built with LR2021_SEMTECH_PRAM. Reception works without it.
+    } else if (pram_state_ == PramState::kLoaded) {
+        pram_state_ = PramState::kNotLoaded;
+    }
+    // t-1879: regulator choice (datasheet 6.3.18: only in Standby RC, where Init() leaves the chip). The reset in
+    // Init() puts it back on the LDOs, so SIMO_OFF needs no command.
+    reg_mode_ok_ = true;
+    if (reg_mode != SimoUsage::kSimoOff && !SetRegMode(reg_mode)) {
+        reg_mode_ok_ = false;
+        return SequenceStepFailed("LR2021::SetOokADSB", "SetRegMode");
+    }
     // The caller (ADSBee::ApplyReceiverConfig) guarantees the chip is in a clean kStdbyRC state via
     // a fresh Init() before this runs, so the config commands below execute from standby.
     if (!SetRfFrequency(1090e6)) {
@@ -360,12 +406,18 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
     if (!SetPacketType(PacketType::kPktOok)) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetPacketType");
     }
+    if (dcdc_workaround && !DcdcWorkaroundReset(1090e6)) {
+        return SequenceStepFailed("LR2021::SetOokADSB", "DcdcWorkaroundReset");
+    }
     if (!SetOokModulationParams(2e6,                                // 2Mbps bitrate
                                 OokPulseShape::kOokPulseShapeNone,  // No pulse shaping
                                 OokRxBw::kOokRxBw3076kHz            // 3.076MHz Rx bandwidth
 
                                 )) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetOokModulationParams");
+    }
+    if (dcdc_workaround && !DcdcWorkaroundConfigure(1090e6)) {
+        return SequenceStepFailed("LR2021::SetOokADSB", "DcdcWorkaroundConfigure");
     }
     // t-1860: the chip computes the OOK detection threshold here (datasheet 22.1); keep it for the report.
     if (!ReadOokThresholdDb(&ook_threshold_default_db_)) {
