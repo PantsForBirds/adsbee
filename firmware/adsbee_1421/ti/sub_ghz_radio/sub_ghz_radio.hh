@@ -147,6 +147,12 @@ public:
 #endif  // ADSBEE_DEBUG_BUILD
 
     /**
+     * t-1909 bench: instantaneous RSSI of the running receive command, without retuning or stopping it (all builds).
+     * @retval RSSI in dBm, or RF_GET_RSSI_ERROR_VAL (-128) if no RX command is running.
+     */
+    int8_t ReadLiveRssiDbm() { return rf_handle_ == nullptr ? (int8_t)-128 : RF_getRssi(rf_handle_); }
+
+    /**
      * Retunes the synthesizer to the requested frequency and restarts packet RX so instantaneous RSSI
      * can be polled with ReadRssiDbm(). Suspends normal reception until StopRssiScan() is called.
      * Debug builds only.

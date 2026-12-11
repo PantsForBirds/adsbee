@@ -25,6 +25,8 @@
 #include DeviceFamily_constructPath(inc/hw_types.h)
 #include DeviceFamily_constructPath(inc/hw_memmap.h)
 #include DeviceFamily_constructPath(inc/hw_fcfg1.h)
+#include DeviceFamily_constructPath(inc/hw_aon_pmctl.h)  // t-1909 bench
+#include DeviceFamily_constructPath(inc/hw_ccfg.h)        // t-1909 bench
 /* clang-format on */
 
 #ifdef HARDWARE_UNIT_TESTS
@@ -686,6 +688,65 @@ CPP_AT_CALLBACK(CommsManager::ATLrScanCallback) {
     if (!adsbee.Init()) {  // Back to 1090 MHz reception.
         CPP_AT_ERROR("Failed to restore normal reception.");
     }
+    CPP_AT_SUCCESS();
+}
+
+CPP_AT_CALLBACK(CommsManager::ATSubgRssiCallback) {
+    // t-1909 bench only: CC1314 in-band RSSI of the running sub-GHz receiver (UAT 978 / ADS-L 868.x, no retune), and
+    // the CC1314 regulator state: AON_PMCTL PWRCTL (bit0 DCDC_EN = DC-DC in recharge, bit2 DCDC_ACTIVE = DC-DC in
+    // active mode) and CCFG MODE_CONF (bit 27 DCDC_RECHARGE, bit 26 DCDC_ACTIVE; 0 = DC-DC used).
+    // AT+SUBG_RSSI=<samples 1..20000>[,<spacing_us 50..10000>]
+    if (op != '=' && op != '?') {
+        CPP_AT_ERROR("Operator '%c' not supported.", op);
+    }
+    uint32_t n = 2000, spacing_us = 250;
+    if (op == '=') {
+        if (CPP_AT_HAS_ARG(0)) CPP_AT_TRY_ARG2NUM(0, n);
+        if (CPP_AT_HAS_ARG(1)) CPP_AT_TRY_ARG2NUM(1, spacing_us);
+        if (n < 1 || n > 20000 || spacing_us < 50 || spacing_us > 10000) {
+            CPP_AT_ERROR("Need samples 1..20000 and spacing 50..10000 us.");
+        }
+    } else {
+        n = 0;
+    }
+    uint32_t hist[96] = {0};  // -140..-45 dBm in 1 dB bins.
+    uint32_t valid = 0, invalid = 0, below = 0, above = 0;
+    int32_t sum = 0;
+    int rmin = 127, rmax = -128;
+    for (uint32_t i = 0; i < n; i++) {
+        int8_t r = subg_radio.ReadLiveRssiDbm();
+        if (r == -128) {
+            invalid++;
+        } else {
+            valid++;
+            sum += r;
+            if (r < rmin) rmin = r;
+            if (r > rmax) rmax = r;
+            if (r < -140) below++;
+            else if (r > -45) above++;
+            else hist[r + 140]++;
+        }
+        if ((i & 255) == 0) adsbee.FeedWatchdog();
+        sleep_us_blocking(spacing_us);
+    }
+    auto pct = [&](uint32_t p) -> int {
+        if (valid == 0) return 0;
+        uint32_t target = (valid * p + 99) / 100, acc = below;
+        if (acc >= target) return -141;
+        for (int b = 0; b < 96; b++) {
+            acc += hist[b];
+            if (acc >= target) return b - 140;
+        }
+        return -44;
+    };
+    uint32_t pwrctl = HWREG(AON_PMCTL_BASE + AON_PMCTL_O_PWRCTL);
+    uint32_t mode_conf = HWREG(CCFG_BASE + CCFG_O_MODE_CONF);
+    CPP_AT_CMD_PRINTF("=n=%lu,valid=%lu,invalid=%lu,mean_x10=%ld,p10=%d,p50=%d,p90=%d,min=%d,max=%d,pwrctl=0x%08lX,"
+                      "mode_conf=0x%08lX,subg_mode=%d",
+                      (unsigned long)n, (unsigned long)valid, (unsigned long)invalid,
+                      valid ? (long)((sum * 10) / (int32_t)valid) : 0L, pct(10), pct(50), pct(90), valid ? rmin : 0,
+                      valid ? rmax : 0, (unsigned long)pwrctl, (unsigned long)mode_conf,
+                      (int)settings_manager.settings.subg_mode);
     CPP_AT_SUCCESS();
 }
 
@@ -1899,6 +1960,12 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "(default): every downlink format, -90 to 0 dBm. DF17: DF17 frames only.\r\n\t"
                     "AT+R1090_PREAMBLE?\r\n\tQuery the current preamble mode.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATR1090PreambleCallback, comms_manager)},
+    {.command = "SUBG_RSSI",
+     .min_args = 0,
+     .max_args = 2,
+     .help_string = "AT+SUBG_RSSI=<samples>[,<spacing_us>]\r\n\tBench (t-1909): CC1314 RSSI of the running sub-GHz "
+                    "receiver (no retune): mean/p10/p50/p90, plus PWRCTL and CCFG MODE_CONF (DC-DC state).",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATSubgRssiCallback, comms_manager)},
     {.command = "OOK_THR",
      .min_args = 0,
      .max_args = 1,

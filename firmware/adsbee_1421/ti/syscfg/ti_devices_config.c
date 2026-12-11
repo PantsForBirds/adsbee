@@ -19,11 +19,17 @@
 // Power settings
 //#####################################
 
+#ifdef T1909_CC1314_DCDC_OFF
+// t-1909 BENCH ONLY (variant E): CC1314 DC/DC not used in active mode nor during recharge: VDDR from the GLDO.
+#define SET_CCFG_MODE_CONF_DCDC_RECHARGE                0x1
+#define SET_CCFG_MODE_CONF_DCDC_ACTIVE                  0x1
+#else
 // Use the DC/DC during recharge in powerdown
 #define SET_CCFG_MODE_CONF_DCDC_RECHARGE                0x0
 
 // Use the DC/DC during active mode
 #define SET_CCFG_MODE_CONF_DCDC_ACTIVE                  0x0
+#endif
 
 
 //#####################################
