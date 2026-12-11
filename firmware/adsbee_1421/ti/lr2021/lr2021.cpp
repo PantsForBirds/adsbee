@@ -361,7 +361,25 @@ bool LR2021::ApplyRegulatorChoice() {
     // Regulator choice (datasheet 6.3.18: only in Standby RC, where Init() leaves the chip). The reset in Init()
     // puts it back on the LDOs, so SIMO_OFF needs no command.
     reg_mode_ok_ = reg_mode == SimoUsage::kSimoOff || SetRegMode(reg_mode);
+    if (reg_mode_ok_ && reg_calibrate_mask != 0) {
+        reg_mode_ok_ = CalibrateBlocks(reg_calibrate_mask);
+    }
     return reg_mode_ok_;
+}
+
+bool LR2021::CalibrateBlocks(uint8_t blocks) {
+    // Datasheet table 6-28: PA_OFF 0x40, MU 0x20, AAF 0x08, PLL 0x04, HF_RC 0x02, LF_RC 0x01. Ends in Standby RC.
+    BusLock bus(this);
+    uint8_t tx_buf[3] = {0, 0, blocks};
+    uint8_t rx_buf[3] = {0, 0, 0};
+    PackU16(tx_buf, kOpcodeCalibrate);
+    if (!BeginTransaction()) {
+        return false;
+    }
+    SPITransfer(tx_buf, rx_buf, sizeof(tx_buf));
+    EndTransaction();
+    ParseStat(static_cast<uint16_t>(rx_buf[0] << 8) | rx_buf[1]);
+    return last_stat_.command_status == CommandStatus::kOk;
 }
 
 bool LR2021::ReadRegulatorRegs(uint32_t regs_out[4]) {
