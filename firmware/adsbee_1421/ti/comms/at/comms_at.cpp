@@ -601,6 +601,65 @@ CPP_AT_CALLBACK(CommsManager::ATLrRegCallback) {
     CPP_AT_ERROR("Operator '%c' not supported.", op);
 }
 
+CPP_AT_CALLBACK(CommsManager::ATLrScanCallback) {
+    // t-1879 bench only: LR2021 noise floor against frequency on the 1090 path (3 MHz OOK bandwidth, AGC), with the
+    // regulator choice of AT+LR_REG: looks for DC-DC spurs. Blocks the main loop; reception restarts afterwards.
+    if (op != '=' || !(CPP_AT_HAS_ARG(0) && CPP_AT_HAS_ARG(1) && CPP_AT_HAS_ARG(2))) {
+        CPP_AT_ERROR("AT+LR_SCAN=<start_kHz>,<stop_kHz>,<step_kHz>[,<samples 8..255>]");
+    }
+    uint32_t start_khz = 0, stop_khz = 0, step_khz = 0;
+    unsigned samples = 64;
+    CPP_AT_TRY_ARG2NUM(0, start_khz);
+    CPP_AT_TRY_ARG2NUM(1, stop_khz);
+    CPP_AT_TRY_ARG2NUM(2, step_khz);
+    if (CPP_AT_HAS_ARG(3)) {
+        CPP_AT_TRY_ARG2NUM(3, samples);
+    }
+    if (start_khz < 400000 || stop_khz > 1200000 || stop_khz < start_khz || step_khz == 0 ||
+        (stop_khz - start_khz) / step_khz > 400 || samples < 8 || samples > 255) {
+        CPP_AT_ERROR("Range 400000..1200000 kHz, at most 401 points, 8..255 samples.");
+    }
+    if (!adsbee.LR2021IsEnabled()) {
+        CPP_AT_ERROR("LR2021 interface disabled (AT+LR_ENABLE=0).");
+    }
+    static uint16_t v[255];
+    for (uint32_t f = start_khz; f <= stop_khz; f += step_khz) {
+        adsbee.FeedWatchdog();
+        if (!adsbee.lr2021.StartRssiScan(/*use_hf_path=*/false, f * 1000u)) {
+            CPP_AT_PRINTF("+LR_SCAN %lu,FAIL\r\n", (unsigned long)f);
+            continue;
+        }
+        sleep_ms_blocking(3);  // RX and AGC settle.
+        unsigned n = 0;
+        uint32_t sum = 0;
+        for (unsigned i = 0; i < samples; i++) {
+            LR2021::RssiInstRsp rsp;
+            if (adsbee.lr2021.GetRssiInst(&rsp)) {
+                v[n++] = rsp.rssi;  // Power (dBm) = -rssi / 2.
+                sum += rsp.rssi;
+            }
+        }
+        if (n == 0) {
+            CPP_AT_PRINTF("+LR_SCAN %lu,NONE\r\n", (unsigned long)f);
+            continue;
+        }
+        for (unsigned i = 1; i < n; i++) {  // Insertion sort, n <= 255.
+            for (unsigned j = i; j > 0 && v[j - 1] > v[j]; j--) {
+                const uint16_t t = v[j];
+                v[j] = v[j - 1];
+                v[j - 1] = t;
+            }
+        }
+        // kHz, median, strongest, weakest (half dBm, negative), mean of the raw values x10.
+        CPP_AT_PRINTF("+LR_SCAN %lu,%d,%d,%d,%lu\r\n", (unsigned long)f, -static_cast<int>(v[n / 2]),
+                      -static_cast<int>(v[0]), -static_cast<int>(v[n - 1]), (unsigned long)(sum * 10 / n));
+    }
+    if (!adsbee.Init()) {  // Back to 1090 MHz reception.
+        CPP_AT_ERROR("Failed to restore normal reception.");
+    }
+    CPP_AT_SUCCESS();
+}
+
 CPP_AT_CALLBACK(CommsManager::ATR1090RxBoostCallback) {
     switch (op) {
         case '?': {
@@ -1824,6 +1883,12 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "SIMO DC-DC (2), Semtech's host DC-DC workaround, Semtech's PRAM; not saved.\r\n\tAT+LR_REG?\r\n\t"
                     "Choice, whether it applied, PRAM state, regulator registers, noise.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATLrRegCallback, comms_manager)},
+    {.command = "LR_SCAN",
+     .min_args = 3,
+     .max_args = 4,
+     .help_string = "AT+LR_SCAN=<start_kHz>,<stop_kHz>,<step_kHz>[,<samples>]\r\n\tBench (t-1879): LR2021 noise floor "
+                    "against frequency on the 1090 path with the AT+LR_REG regulator choice.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATLrScanCallback, comms_manager)},
     {.command = "R1090_RX_BOOST",
      .min_args = 0,
      .max_args = 1,

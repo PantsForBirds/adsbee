@@ -1214,7 +1214,7 @@ class LR2021 {
     /** Semtech's pre-PRAM host workaround for sub-GHz sensitivity on the SIMO (registers only). */
     bool dcdc_workaround = false;
     /** Load Semtech's PRAM (only in an image built with LR2021_SEMTECH_PRAM). */
-    bool pram_enable = true;
+    bool pram_enable = false;
     bool reg_mode_ok() const { return reg_mode_ok_; }
     /** Switcher (0xF20024), DC-DC frequency word (0x80004C), ADC control (0xF40200), RX path (0xF40430). */
     bool ReadRegulatorRegs(uint32_t regs_out[4]);
@@ -1357,6 +1357,7 @@ class LR2021 {
     bool DcdcWorkaroundSetFrequency(uint32_t dcdc_freq_hz, uint32_t rf_freq_hz);
     bool DcdcWorkaroundReset(uint32_t rf_freq_hz);
     bool DcdcWorkaroundConfigure(uint32_t rf_freq_hz);
+    bool ApplyRegulatorChoice();
     bool reg_mode_ok_ = true;
     static int16_t DecodeOokThreshold(uint32_t reg);
     bool ReadOokThresholdDb(int16_t* db_out);

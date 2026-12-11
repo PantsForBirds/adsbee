@@ -324,6 +324,19 @@ bool LR2021::DcdcWorkaroundConfigure(uint32_t rf_freq_hz) {
            DcdcWorkaroundSetFrequency(ana_dec == 1 ? 4300000 : 2800000, rf_freq_hz);
 }
 
+bool LR2021::ApplyRegulatorChoice() {
+    // t-1879 bench: the PRAM is lost with every reset, so leaving it out here turns it off.
+    if (pram_enable) {
+        LoadSemtechPram();  // No-op unless built with LR2021_SEMTECH_PRAM. Reception works without it.
+    } else if (pram_state_ == PramState::kLoaded) {
+        pram_state_ = PramState::kNotLoaded;
+    }
+    // Regulator choice (datasheet 6.3.18: only in Standby RC, where Init() leaves the chip). The reset in Init()
+    // puts it back on the LDOs, so SIMO_OFF needs no command.
+    reg_mode_ok_ = reg_mode == SimoUsage::kSimoOff || SetRegMode(reg_mode);
+    return reg_mode_ok_;
+}
+
 bool LR2021::ReadRegulatorRegs(uint32_t regs_out[4]) {
     return ReadRegMem32(kDcdcSwitcherAddr, &regs_out[0], 1) && ReadRegMem32(kDcdcFreqLfAddr, &regs_out[1], 1) &&
            ReadRegMem32(kDcdcAdcCtrlAddr, &regs_out[2], 1) && ReadRegMem32(kDcdcRxPathAddr, &regs_out[3], 1);
@@ -375,17 +388,7 @@ void LR2021::MeasureNoise() {
 
 bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_t agc_gain, uint8_t rx_boost) {
     const bool df17_mode = IsOokDF17PreambleMode(preamble_mode);
-    // t-1879 bench: the PRAM is lost with every reset, so leaving it out here turns it off.
-    if (pram_enable) {
-        LoadSemtechPram();  // No-op unless built with LR2021_SEMTECH_PRAM. Reception works without it.
-    } else if (pram_state_ == PramState::kLoaded) {
-        pram_state_ = PramState::kNotLoaded;
-    }
-    // t-1879: regulator choice (datasheet 6.3.18: only in Standby RC, where Init() leaves the chip). The reset in
-    // Init() puts it back on the LDOs, so SIMO_OFF needs no command.
-    reg_mode_ok_ = true;
-    if (reg_mode != SimoUsage::kSimoOff && !SetRegMode(reg_mode)) {
-        reg_mode_ok_ = false;
+    if (!ApplyRegulatorChoice()) {  // t-1879 bench: PRAM gate and LDO / SIMO, first thing after the reset.
         return SequenceStepFailed("LR2021::SetOokADSB", "SetRegMode");
     }
     // The caller (ADSBee::ApplyReceiverConfig) guarantees the chip is in a clean kStdbyRC state via
@@ -643,6 +646,9 @@ bool LR2021::StartRssiScan(bool use_hf_path, uint32_t freq_hz) {
         CONSOLE_ERROR("LR2021::StartRssiScan", "Error during Init.");
         return false;
     }
+    if (!ApplyRegulatorChoice()) {  // t-1879 bench
+        return SequenceStepFailed("LR2021::StartRssiScan", "SetRegMode");
+    }
     if (!SetRfFrequency(freq_hz)) {
         return SequenceStepFailed("LR2021::StartRssiScan", "SetRfFrequency");
     }
@@ -661,11 +667,17 @@ bool LR2021::StartRssiScan(bool use_hf_path, uint32_t freq_hz) {
     if (!SetPacketType(PacketType::kPktOok)) {
         return SequenceStepFailed("LR2021::StartRssiScan", "SetPacketType");
     }
+    if (dcdc_workaround && !DcdcWorkaroundReset(freq_hz)) {  // t-1879 bench
+        return SequenceStepFailed("LR2021::StartRssiScan", "DcdcWorkaroundReset");
+    }
     if (!SetOokModulationParams(2e6,                                // 2Mbps bitrate
                                 OokPulseShape::kOokPulseShapeNone,  // No pulse shaping
                                 OokRxBw::kOokRxBw3076kHz            // 3.076MHz Rx bandwidth
                                 )) {
         return SequenceStepFailed("LR2021::StartRssiScan", "SetOokModulationParams");
+    }
+    if (dcdc_workaround && !DcdcWorkaroundConfigure(freq_hz)) {  // t-1879 bench
+        return SequenceStepFailed("LR2021::StartRssiScan", "DcdcWorkaroundConfigure");
     }
     // Auto AGC so GetRssiInst tracks the input power across its full range.
     if (!SetAgcGainManual(0)) {
