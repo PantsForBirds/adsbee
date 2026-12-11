@@ -1211,8 +1211,11 @@ class LR2021 {
     // ---- t-1879 bench: regulator choice, applied by the next SetOokADSB (each one follows a chip reset) ----
     /** kSimoOff = LDOs (today), kSimoNormal = SIMO DC-DC (datasheet 6.3.18). */
     SimoUsage reg_mode = kSimoOff;
-    /** Semtech's pre-PRAM host workaround for sub-GHz sensitivity on the SIMO (registers only). */
-    bool dcdc_workaround = false;
+    /**
+     * Host-side DC-DC settings for sub-GHz receive on the SIMO (registers only): 0 = none, 1 = Semtech's driver
+     * workaround from before the PRAM (v1.x), 2 = what PRAM 0x0316 writes on the LF path (t-1884 disassembly).
+     */
+    uint8_t dcdc_workaround = 0;
     /** Load Semtech's PRAM (only in an image built with LR2021_SEMTECH_PRAM). */
     bool pram_enable = false;
     bool reg_mode_ok() const { return reg_mode_ok_; }
@@ -1357,6 +1360,8 @@ class LR2021 {
     bool DcdcWorkaroundSetFrequency(uint32_t dcdc_freq_hz, uint32_t rf_freq_hz);
     bool DcdcWorkaroundReset(uint32_t rf_freq_hz);
     bool DcdcWorkaroundConfigure(uint32_t rf_freq_hz);
+    bool DcdcWorkaroundRxStarted();
+    static constexpr uint32_t kDcdcSwitcherRxBit = 1u << 13;  // PRAM 0x0316 clears it for LF receive.
     bool ApplyRegulatorChoice();
     bool reg_mode_ok_ = true;
     static int16_t DecodeOokThreshold(uint32_t reg);

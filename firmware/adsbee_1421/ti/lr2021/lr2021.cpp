@@ -305,6 +305,9 @@ bool LR2021::DcdcWorkaroundSetFrequency(uint32_t dcdc_freq_hz, uint32_t rf_freq_
 }
 
 bool LR2021::DcdcWorkaroundReset(uint32_t rf_freq_hz) {
+    if (dcdc_workaround != 1) {
+        return true;  // Only the v1.x driver workaround has a step after SetPacketType.
+    }
     return WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherRiseMask, 15u << 20) &&
            WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherFallMask, 15u << 16) &&
            DcdcWorkaroundSetFrequency(2800000, rf_freq_hz);
@@ -318,10 +321,26 @@ bool LR2021::DcdcWorkaroundConfigure(uint32_t rf_freq_hz) {
     }
     const uint32_t ana_dec = (adc_ctrl >> 8) & 0x7;
     const bool is_rx_hf = (rx_path & 0x3) == 1;
+    if (dcdc_workaround == 2) {
+        // As PRAM 0x0316 (function 0x1012C4): rise 13 on the LF path from 720 MHz up (8 below, 15 on HF), fall left
+        // alone, and half the v1.x switching frequency word from 720 MHz up.
+        const uint32_t rise = is_rx_hf ? 15u : (rf_freq_hz >= 720000000u ? 13u : 8u);
+        uint32_t freq_lf = ana_dec == 1 ? 0x44CCCCu : 0x2CCCCCu;
+        if (rf_freq_hz >= 720000000u) {
+            freq_lf = ana_dec == 1 ? 0x226666u : 0x166666u;
+        }
+        return WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherRiseMask, rise << 20) &&
+               WriteRegMem32(kDcdcFreqLfAddr, &freq_lf, 1) && SetRfFrequency(rf_freq_hz);
+    }
     const bool soft_edges = !is_rx_hf && (ana_dec == 1 || ana_dec == 2);
     return WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherRiseMask, (soft_edges ? 11u : 15u) << 20) &&
            WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherFallMask, (soft_edges ? 13u : 15u) << 16) &&
            DcdcWorkaroundSetFrequency(ana_dec == 1 ? 4300000 : 2800000, rf_freq_hz);
+}
+
+bool LR2021::DcdcWorkaroundRxStarted() {
+    // PRAM 0x0316 clears this bit around the start of receive on the LF path (and sets it again at the end).
+    return dcdc_workaround != 2 || WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherRxBit, 0);
 }
 
 bool LR2021::ApplyRegulatorChoice() {
@@ -544,6 +563,9 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
     if (!CheckLastCommandStatus("LR2021::SetOokADSB")) {
         return false;
     }
+    if (!DcdcWorkaroundRxStarted()) {  // t-1879 bench
+        return SequenceStepFailed("LR2021::SetOokADSB", "DcdcWorkaroundRxStarted");
+    }
     // t-1860 bench report: the threshold the receiver runs with, and its noise level.
     if (!ReadOokThresholdDb(&ook_threshold_final_db_)) {
         ook_threshold_final_db_ = 0;
@@ -690,6 +712,9 @@ bool LR2021::StartRssiScan(bool use_hf_path, uint32_t freq_hz) {
     // Check SetRxAdv's status, then verify the chip entered RX so callers don't poll RSSI in standby.
     if (!CheckLastCommandStatus("LR2021::StartRssiScan")) {
         return false;
+    }
+    if (!DcdcWorkaroundRxStarted()) {  // t-1879 bench
+        return SequenceStepFailed("LR2021::StartRssiScan", "DcdcWorkaroundRxStarted");
     }
     if (last_stat_.chip_mode != ChipMode::kRx) {
         CONSOLE_ERROR("LR2021::StartRssiScan", "Chip did not enter RX: chip_mode=0x%x (expected kRx=0x%x).",
