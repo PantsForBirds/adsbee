@@ -321,6 +321,11 @@ bool LR2021::DcdcWorkaroundConfigure(uint32_t rf_freq_hz) {
     }
     const uint32_t ana_dec = (adc_ctrl >> 8) & 0x7;
     const bool is_rx_hf = (rx_path & 0x3) == 1;
+    if (dcdc_workaround == 3) {
+        return WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherRiseMask, (dcdc_custom_rise & 0xFu) << 20) &&
+               WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherFallMask, (dcdc_custom_fall & 0xFu) << 16) &&
+               DcdcWorkaroundSetFrequency(static_cast<uint32_t>(dcdc_custom_freq_khz) * 1000u, rf_freq_hz);
+    }
     if (dcdc_workaround == 2) {
         // As PRAM 0x0316 (function 0x1012C4): rise 13 on the LF path from 720 MHz up (8 below, 15 on HF), fall left
         // alone, and half the v1.x switching frequency word from 720 MHz up.
@@ -340,6 +345,9 @@ bool LR2021::DcdcWorkaroundConfigure(uint32_t rf_freq_hz) {
 
 bool LR2021::DcdcWorkaroundRxStarted() {
     // PRAM 0x0316 clears this bit around the start of receive on the LF path (and sets it again at the end).
+    if (dcdc_workaround == 3) {
+        return WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherRxBit, dcdc_custom_rx_bit ? kDcdcSwitcherRxBit : 0);
+    }
     return dcdc_workaround != 2 || WriteRegMemMask32(kDcdcSwitcherAddr, kDcdcSwitcherRxBit, 0);
 }
 
