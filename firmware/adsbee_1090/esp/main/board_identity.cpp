@@ -13,9 +13,6 @@ void BoardIdentity::Detect() {
     SettingsManager::DeviceInfo device_info;
     memcpy(device_info.part_code, object_dictionary.device_identity.part_code,
            SettingsManager::DeviceInfo::kPartCodeLen);
-    // Keep nothing of the OTA keys (as SwarmManager::GetIdentity() does).
-    object_dictionary.device_identity_valid = false;
-    memset(&object_dictionary.device_identity, 0, sizeof(object_dictionary.device_identity));
     if (!device_info.PartCodeIsValid()) {
         CONSOLE_WARNING("BoardIdentity::Detect", "No valid part code from the RP2040: board unknown.");
         return;
