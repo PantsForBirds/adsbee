@@ -1223,6 +1223,9 @@ class LR2021 {
     bool dcdc_custom_rx_bit = true;
     /** Load Semtech's PRAM (only in an image built with LR2021_SEMTECH_PRAM). */
     bool pram_enable = false;
+    /** Calibrate (0x0122) blocks to run right after SetRegMode, 0 = none. 0x6F = all (Semtech's RAL after TCXO start). */
+    uint8_t reg_calibrate_mask = 0;
+    bool CalibrateBlocks(uint8_t blocks);
     bool reg_mode_ok() const { return reg_mode_ok_; }
     /** Switcher (0xF20024), DC-DC frequency word (0x80004C), ADC control (0xF40200), RX path (0xF40430). */
     bool ReadRegulatorRegs(uint32_t regs_out[4]);
