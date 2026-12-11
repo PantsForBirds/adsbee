@@ -436,10 +436,8 @@ class LR2021 {
     };
 
     enum SimoUsage : uint8_t {
-        kSimoOff = 0,
-        kSimoAll = 1,
-        kSimoAuto = 2,
-        kSimoVdcc = 3,
+        kSimoOff = 0,     // LDOs for VDCC and VPAX (reset default)
+        kSimoNormal = 2,  // SIMO DC-DC for VDCC, and for VPAX in TX (datasheet rev 2.2; 1 and 3 are RFU)
     };
 
     /// Resolution unit shared by all four ramp-time fields in SetRegModeAdv.
@@ -1199,7 +1197,8 @@ class LR2021 {
         kNotBuilt = 0,     // Image built without LR2021_SEMTECH_PRAM.
         kLoaded = 1,       // Written, enabled, magic + version read back.
         kOffOtherRom = 2,  // GetVersion is not the ROM the patch was benched on: latched off, never retried.
-        kOffLoadFailed = 3 // A write, the enable or the read-back failed: latched off, never retried.
+        kOffLoadFailed = 3, // A write, the enable or the read-back failed: latched off, never retried.
+        kNotLoaded = 4      // t-1879: built in, but switched off at run time (pram_enable).
     };
     /**
      * Loads Semtech's PRAM (lr2021_semtech_pram.hh) after a reset, gated on ROM 0x0118 like #512's patch. Reception
@@ -1209,6 +1208,17 @@ class LR2021 {
     PramState pram_state() const { return pram_state_; }
     uint16_t chip_version() const { return chip_version_; }
     uint32_t pram_marker_version() const { return pram_marker_version_; }
+    // ---- t-1879 bench: regulator choice, applied by the next SetOokADSB (each one follows a chip reset) ----
+    /** kSimoOff = LDOs (today), kSimoNormal = SIMO DC-DC (datasheet 6.3.18). */
+    SimoUsage reg_mode = kSimoOff;
+    /** Semtech's pre-PRAM host workaround for sub-GHz sensitivity on the SIMO (registers only). */
+    bool dcdc_workaround = false;
+    /** Load Semtech's PRAM (only in an image built with LR2021_SEMTECH_PRAM). */
+    bool pram_enable = true;
+    bool reg_mode_ok() const { return reg_mode_ok_; }
+    /** Switcher (0xF20024), DC-DC frequency word (0x80004C), ADC control (0xF40200), RX path (0xF40430). */
+    bool ReadRegulatorRegs(uint32_t regs_out[4]);
+
     /** 0 = no override (the chip's own value), else the OOK detection threshold in dB (datasheet 22.1). */
     int16_t ook_threshold_override_db = 0;
     /** Threshold register field decoded to dB: after SetOokModulationParams, and after SetRxAdv (final). */
@@ -1337,6 +1347,17 @@ class LR2021 {
     static constexpr uint32_t kOokThresholdRegAddr = 0x00F30E14;  // lr20xx_workarounds.c, datasheet 22.1.
     static constexpr uint32_t kOokThresholdRegMask = 0x7Fu << 20;
     static constexpr int kOokThresholdRegOffsetDb = 10 + 64;     // Field = threshold dB + 74 (7-bit two's complement).
+    // t-1879: Semtech's DC-DC workaround registers (lr20xx_workarounds.c before driver v2.0.2).
+    static constexpr uint32_t kDcdcAdcCtrlAddr = 0x00F40200;   // bits 10:8 = analog decimation
+    static constexpr uint32_t kDcdcRxPathAddr = 0x00F40430;    // bits 1:0 == 1: HF path
+    static constexpr uint32_t kDcdcSwitcherAddr = 0x00F20024;  // bits 23:20 rise, 19:16 fall
+    static constexpr uint32_t kDcdcSwitcherRiseMask = 0xFu << 20;
+    static constexpr uint32_t kDcdcSwitcherFallMask = 0xFu << 16;
+    static constexpr uint32_t kDcdcFreqLfAddr = 0x0080004C;
+    bool DcdcWorkaroundSetFrequency(uint32_t dcdc_freq_hz, uint32_t rf_freq_hz);
+    bool DcdcWorkaroundReset(uint32_t rf_freq_hz);
+    bool DcdcWorkaroundConfigure(uint32_t rf_freq_hz);
+    bool reg_mode_ok_ = true;
     static int16_t DecodeOokThreshold(uint32_t reg);
     bool ReadOokThresholdDb(int16_t* db_out);
     void MeasureNoise();
