@@ -214,8 +214,8 @@ bool AutoUpdateManager::Enabled() { return settings_manager.settings.auto_update
 bool AutoUpdateManager::Online() { return comms_manager.HasIP(); }
 
 bool AutoUpdateManager::GetIdentity(Identity& identity) {
-    if (!object_dictionary.device_identity_valid &&
-        !object_dictionary.RequestSCCommand(ObjectDictionary::SCCommandRequest{
+    object_dictionary.device_identity_valid = false;
+    if (!object_dictionary.RequestSCCommand(ObjectDictionary::SCCommandRequest{
             .command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
             .addr = ObjectDictionary::Address::kAddrDeviceIdentity,
             .offset = 0,
