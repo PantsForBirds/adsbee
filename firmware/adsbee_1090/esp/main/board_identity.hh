@@ -5,19 +5,13 @@
 #include "settings.hh"
 
 /**
- * Which ADSBee 1090 family board this is, from the part code in the RP2040's device info. Read once at boot. The same
- * ESP32 image runs on every board of the family; board-specific behaviour checks these at run time (see also
- * HardwareCapabilities for the PSRAM check).
+ * Which ADSBee 1090 family board this is, from the part code in the RP2040's device info. Set when the device identity
+ * arrives over SPI (ObjectDictionary::SetBytes), which adsbee_server.Init() waits for: valid once Init() has returned,
+ * unknown before. The same ESP32 image runs on every board of the family; board-specific behaviour checks these at run
+ * time (see also HardwareCapabilities for the PSRAM check).
  */
 class BoardIdentity {
    public:
-    /**
-     * Asks the RP2040 for the device identity (one SPI request, the one the auto-updater uses) and keeps only the part
-     * number, revision and serial number; the OTA keys are wiped. Call once from app_main(), after adsbee_server.Init()
-     * (the SPI link) and before the main loop. Without an answer the board is unknown and IsWinglet() stays false.
-     */
-    static void Detect();
-
     // True if the RP2040 sent a valid part code.
     static bool IsKnown() { return part_number_ != 0; }
     static uint32_t PartNumber() { return part_number_; }
@@ -31,6 +25,11 @@ class BoardIdentity {
     static bool IsWinglet() { return part_number_ == SettingsManager::DeviceInfo::kPNADSBeeWinglet; }
 
    private:
+    friend class ObjectDictionary;
+    // From ObjectDictionary::SetBytes() (SPI task) when the device identity is complete. The ESP32 asks for it once, in
+    // adsbee_server.Init(). An invalid part code leaves the board unknown (IsWinglet() false).
+    static void Store(const char* part_code);
+
     static uint32_t part_number_;
     static char part_rev_;
     static uint64_t serial_number_;
