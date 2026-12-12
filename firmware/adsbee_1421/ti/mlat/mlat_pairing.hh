@@ -135,6 +135,17 @@ class MlatPairer {
     bool HasYoungEdge(uint64_t now_ticks) const {
         return num_pending_ > 0 && now_ticks - pending_[num_pending_ - 1] < kHereTicks;
     }
+    // Ticks until no pending edge is young (0: none is).
+    uint64_t YoungEdgeTicksLeft(uint64_t now_ticks) const {
+        return HasYoungEdge(now_ticks) ? kHereTicks - (now_ticks - pending_[num_pending_ - 1]) : 0;
+    }
+
+    // When the level request is due and the newest sync edge is newest_edge_age ticks old: ticks to hold it back so
+    // the edge's packet is surely in the read (0: send it now). The answer comes up to ~125 us after the request, and
+    // the level may already count the packet of an edge that was younger at the request: that read is not stamped.
+    static uint32_t RequestHoldTicks(uint32_t newest_edge_age) {
+        return newest_edge_age < kHereTicks ? kHereTicks - newest_edge_age : 0;
+    }
 
     // Packets of a read that is never paired (IRQ-paced chain, FIFO overflow).
     void CountUnpaired(uint16_t num_packets) { counters_.unstamped_unpaired += num_packets; }

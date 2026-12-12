@@ -48,6 +48,7 @@ target_sources(host_test PRIVATE
     test_led_blink_args.cc
     test_lr2021_drain_state.cc
     test_lr2021_ook_adsb.cc
+    test_lr2021_rssi_levels.cc
     test_lr2021_status_tracker.cc
     test_lr2021_sync_bus.cc
     test_m10_receiver.cc

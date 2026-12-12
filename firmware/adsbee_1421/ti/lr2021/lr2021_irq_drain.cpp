@@ -8,7 +8,8 @@
 //   LR_IRQ edge (GPIO HWI) ─ claim drain, post ReadRxFifo(2+154) DMA into a staging slot
 //   SPI completion (SWI)   ─ mark slot filled, arm BUSY-fall interrupt, raise NSS
 //   LR_BUSY falls (GPIO HWI) ─ post the next frame: GetAndClearFifoIrqFlags (2 frames, overflow
-//                              check on the readback) -> GetAndClearIrq (2 frames)
+//                              check on the readback; with the signal level patch the readback also
+//                              carries the levels of the read's packets, into the slot) -> GetAndClearIrq (2 frames)
 //   final SWI              ─ drop to kIdle, or restart into the other slot if the line is still high
 //
 // The chain also takes over a loop drain: parked between frames (HandleIrqLine), or to run the clear tail after
@@ -44,8 +45,11 @@
 
 #include <ti/drivers/dpl/HwiP.h>
 
+#include <cstring>
+
 #include "hal.hh"
 #include "lr2021.hh"
+#include "mlat/mlat_capture.hh"
 #include "mlat/mlat_clear_dma.hh"
 
 // Minimal Stat validation for ISR context: command-status field (bits 11:9) must be CMD_OK / CMD_DAT.
@@ -53,6 +57,38 @@
 static inline bool ChainStatOk(const uint8_t* rx) {
     uint8_t cs = (static_cast<uint16_t>((rx[0] << 8) | rx[1]) >> 9) & 0x7;
     return cs == LR2021::CommandStatus::kOk || cs == LR2021::CommandStatus::kDat;
+}
+
+bool LR2021::FifoReadFromLevelAnswer() {
+    // BUSY-fall HWI after the MLAT sweep's level answer. Posts the FIFO read when nothing needs the loop first: a good
+    // answer, whole packets, BUSY low, no sync edge latched (HandleBusyFall clears it first) and a FIFO not full (the
+    // loop schedules the resync). Otherwise the loop parses the answer.
+    if (!async_ok_ || !ChainStatOk(async_rx_buf_) || abort_requested_ || sync_bus_.owned() || IsBusy() ||
+        mlat_capture::PinHigh() || mlat_clear_dma::Armed()) {
+        return false;
+    }
+    const uint16_t level = UnpackU16(async_rx_buf_ + 2);
+    const uint16_t read_len = level - level % kOokFifoPacketLenBytes;
+    if (level >= kRxFifoMaxDepthBytes || read_len == 0) {
+        return false;
+    }
+    drain_fifo_full_ = false;
+    drain_fifo_level_ = read_len;
+    // The FIFO read reuses the buffer, so keep the signal levels that came with the level.
+    drain_rssi_valid_ = rssi_patch_loaded_;
+    if (rssi_patch_loaded_) {
+        drain_rssi_count_ = async_rx_buf_[4];
+        memcpy(drain_rssi_levels_, async_rx_buf_ + 5, drain_rssi_num_levels_);
+        const uint16_t want = read_len / kOokFifoPacketLenBytes + kRssiExtraLevels;
+        rssi_next_num_levels_ =
+            static_cast<uint8_t>(want < kRssiMinLevels ? kRssiMinLevels : (want > kRssiRingLen ? kRssiRingLen : want));
+    }
+    PackU16(async_tx_buf_, kOpcodeReadRxFifo);
+    if (!PostAsyncFrame(async_tx_buf_, 2u + read_len)) {
+        return false;  // async_rx_buf_ is untouched: the loop parses the answer again.
+    }
+    drain_state_ = DrainState::kFifoRead;
+    return true;
 }
 
 void LR2021::ArmBusyInterrupt() {
@@ -63,7 +99,16 @@ void LR2021::ArmBusyInterrupt() {
 
 void LR2021::DisarmBusyInterrupt() { GPIO_disableInt(config_.gpio_busy); }
 
+void LR2021::EndChainRssiWait() {
+    const uint8_t i = chain_rssi_slot_;
+    if (i < kNumIrqDrainSlots) {
+        irq_slots_[i].rssi_pending = false;
+        chain_rssi_slot_ = kNumIrqDrainSlots;
+    }
+}
+
 void LR2021::AbortChainFromIsr() {
+    EndChainRssiWait();  // The read is parsed without levels.
     DisarmBusyInterrupt();
     drain_state_ = DrainState::kIdle;
     SetNSS(true);  // Harmless if tri-stated.
@@ -84,7 +129,12 @@ bool LR2021::PostChainFrame() {
             next = DrainState::kChainClearFifo;
             break;
         case DrainState::kChainClearFifoRspWait:
-            posted = PostAsyncFrame(nullptr, 4, chain_rx_scratch_);  // 2 (stat) + rx/tx flags.
+            if (chain_rssi_slot_ < kNumIrqDrainSlots) {
+                // 2 (stat) + rx/tx flags + the packet count and levels the patch adds.
+                posted = PostAsyncFrame(nullptr, kRssiFifoFlagsRspLen, irq_slots_[chain_rssi_slot_].rssi_rsp);
+            } else {
+                posted = PostAsyncFrame(nullptr, 4, chain_rx_scratch_);  // 2 (stat) + rx/tx flags.
+            }
             next = DrainState::kChainClearFifoRsp;
             break;
         case DrainState::kChainIrqCmdWait:
@@ -216,8 +266,9 @@ void LR2021::RetrySkippedEdge() {
 }
 
 void LR2021::HandleBusyFall() {
-    // GPIO HWI (0xC0): fires only while armed: a chain frame is pending (post it), or the loop drain's FIFO read
-    // ended with MLAT on (arm the uDMA clear).
+    // GPIO HWI (0xC0): fires only while armed: a chain frame is pending (post it), the MLAT sweep waits to post its
+    // level request, its request was processed (post the answer) or its answer ended (post the FIFO read), or the
+    // loop drain's FIFO read ended with MLAT on (arm the uDMA clear).
     DisarmBusyInterrupt();
     if (abort_requested_) {
         AbortChainFromIsr();
@@ -232,6 +283,45 @@ void LR2021::HandleBusyFall() {
             PostChainFrame();
             break;
         default:
+            if (level_request_on_busy_fall_) {
+                level_request_on_busy_fall_ = false;
+                TryLevelRequest();
+                break;
+            }
+            if (level_answer_on_busy_fall_) {
+                // The MLAT sweep's GetRxFifoLevel request was processed: post its answer frame.
+                level_answer_on_busy_fall_ = false;
+                if (drain_state_ == DrainState::kLevelRspWait && spi_handle_ != nullptr && !sync_bus_.owned()) {
+                    PostLevelAnswer();
+                }
+                break;
+            }
+            if (level_answer_done_on_busy_fall_) {
+                // The MLAT sweep's level answer ended: post the FIFO read, or hand the answer to the loop with the
+                // bus left to the uDMA clear.
+                level_answer_done_on_busy_fall_ = false;
+                if (drain_state_ != DrainState::kLevelRsp) {
+                    break;
+                }
+                mlat_clear_dma::Disarm();  // After a clear started below: it has ended (BUSY fell).
+                if (mlat_capture::PinHigh() && level_clears_ < kMaxLevelClears && !abort_requested_ &&
+                    !sync_bus_.owned()) {
+                    // An edge came while the uDMA clear was off: its clear goes first (the uDMA starts it at once),
+                    // then the FIFO read from the BUSY fall that ends the clear.
+                    level_clears_++;
+                    level_answer_done_on_busy_fall_ = true;
+                    ArmBusyInterrupt();
+                    mlat_clear_dma::Arm();
+                    break;
+                }
+                if (!FifoReadFromLevelAnswer()) {
+                    async_done_ = true;
+                    if (!abort_requested_ && !sync_bus_.owned()) {
+                        mlat_clear_dma::Arm();
+                    }
+                }
+                break;
+            }
             if (mlat_arm_on_busy_fall_) {
                 // The loop drain's FIFO read ended and BUSY fell: the bus is free until the next frame.
                 mlat_arm_on_busy_fall_ = false;
@@ -260,6 +350,12 @@ void LR2021::HandleChainFrameComplete() {
                 return;
             }
             slot.len = kIrqDrainThresholdBytes;
+            slot.rssi_valid = false;
+            if (chain_rssi_ok()) {
+                // The next frame pair brings this read's levels: the thread waits for them.
+                slot.rssi_pending = true;
+                chain_rssi_slot_ = irq_slot_fill_idx_;
+            }
             slot.filled = true;  // Written last; the thread reads filled before len/buf.
             irq_slot_fill_idx_ = (irq_slot_fill_idx_ + 1) % kNumIrqDrainSlots;
             next_wait = DrainState::kChainClearFifoWait;
@@ -269,15 +365,21 @@ void LR2021::HandleChainFrameComplete() {
             // Stat in an opcode frame reflects the previous command (the FIFO read): already validated.
             next_wait = DrainState::kChainClearFifoRspWait;
             break;
-        case DrainState::kChainClearFifoRsp:
+        case DrainState::kChainClearFifoRsp: {
             // GetAndClearFifoIrqFlags readback: the only place the FIFO overflow sub-flag is
             // observable on the chain path. Single-byte inspection, within the SWI budget.
-            if (!async_ok_ || !ChainStatOk(chain_rx_scratch_)) {
+            const uint8_t rssi_slot = chain_rssi_slot_;
+            const uint8_t* rsp = rssi_slot < kNumIrqDrainSlots ? irq_slots_[rssi_slot].rssi_rsp : chain_rx_scratch_;
+            if (!async_ok_ || !ChainStatOk(rsp)) {
                 irq_chain_errors = irq_chain_errors + 1;
                 AbortChainFromIsr();
                 return;
             }
-            if (chain_rx_scratch_[2] & kFifoIrqFlagsResyncMask) {
+            if (rssi_slot < kNumIrqDrainSlots) {
+                irq_slots_[rssi_slot].rssi_valid = true;
+                EndChainRssiWait();
+            }
+            if (rsp[2] & kFifoIrqFlagsResyncMask) {
                 // Full/Overflow/Underflow may have torn the stream. The chain never reads the FIFO
                 // level, so the Full sub-flag is its only fullness signal (256 B is not a whole number of
                 // packets: chain reads alone strand the last partial packet of a full FIFO). Flag for the
@@ -287,6 +389,7 @@ void LR2021::HandleChainFrameComplete() {
             }
             next_wait = DrainState::kChainIrqCmdWait;
             break;
+        }
         case DrainState::kChainIrqCmd:
             next_wait = DrainState::kChainIrqRspWait;
             break;
@@ -329,11 +432,12 @@ void LR2021::HandleChainFrameComplete() {
 
 LR2021::IrqDrainSlot* LR2021::NextFilledSlot() {
     IrqDrainSlot& slot = irq_slots_[irq_slot_parse_idx_];
-    return slot.filled ? &slot : nullptr;
+    return slot.filled && !slot.rssi_pending ? &slot : nullptr;
 }
 
 void LR2021::ReleaseSlot() {
     ParseStat(UnpackU16(irq_slots_[irq_slot_parse_idx_].buf));
+    irq_slots_[irq_slot_parse_idx_].rssi_valid = false;
     irq_slots_[irq_slot_parse_idx_].filled = false;
     irq_slot_parse_idx_ = (irq_slot_parse_idx_ + 1) % kNumIrqDrainSlots;
 }

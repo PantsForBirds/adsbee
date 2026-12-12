@@ -1,4 +1,5 @@
 #include "lr2021.hh"
+#include "lr2021_rssi_patch.hh"
 #include "mlat/mlat_clear_dma.hh"
 
 #include <ti/drivers/dpl/HwiP.h>
@@ -36,8 +37,16 @@ bool LR2021::Init() {
     async_in_flight_ = false;
     kept_read_pending_ = false;
     skipped_edge_pending_ = false;
+    level_request_timed_ = false;
+    level_irq_paced_ = false;
+    level_answer_on_busy_fall_ = false;
+    level_answer_done_on_busy_fall_ = false;
+    level_request_on_busy_fall_ = false;
+    EndChainRssiWait();  // A slot the chain left waiting for its levels is parsed without them.
     sync_done_ = false;
     fifo_overflow_pending = false;  // Init reboots the chip below, which clears the FIFO anyway.
+    rssi_patch_loaded_ = false;     // The reset drops the patch RAM.
+    drain_rssi_valid_ = false;
     memset(async_tx_buf_, 0, sizeof(async_tx_buf_));  // [2..] must clock zeros during FIFO reads.
     // IRQ chain TX buffers: static contents, pre-packed once so the ISR-side chain never packs bytes.
     // Filled staging slots are deliberately preserved across re-inits -- the thread parses them on its
@@ -168,6 +177,7 @@ bool LR2021::AcquireBus() {
         if (acquired) {
             return true;
         }
+        level_request_timed_ = false;  // A sweep waiting to send its timed level request sends it now.
         ServiceRxDrain();
     }
 }
@@ -235,8 +245,101 @@ void LR2021::DelayUs(uint32_t us) {
     }
 }
 
+bool LR2021::LoadRssiPatch() {
+    constexpr uint32_t kPatchRamAddr = 0x801000;
+    constexpr uint32_t kPatchMarkerAddr = 0x800FF8;  // The patch's install routine copies its header here.
+    constexpr size_t kNumWords = sizeof(kLR2021RssiPatchWords) / sizeof(kLR2021RssiPatchWords[0]);
+    rssi_patch_loaded_ = false;
+    chain_rssi_ok_ = false;
+    rssi_next_num_levels_ = kRssiRingLen;
+    if (rssi_patch_state_ == RssiPatchState::kOffOtherRom || rssi_patch_state_ == RssiPatchState::kOffLoadFailed) {
+        return false;  // Latched off: never retried.
+    }
+    VersionRsp version;
+    if (!GetVersion(&version)) {
+        rssi_patch_state_ = RssiPatchState::kOffLoadFailed;
+        CONSOLE_WARNING("LR2021::LoadRssiPatch", "GetVersion failed; no per-packet signal level.");
+        return false;
+    }
+    chip_version_ = static_cast<uint16_t>(version.major << 8 | version.minor);
+    if (chip_version_ != kRssiPatchRomVersion) {
+        rssi_patch_state_ = RssiPatchState::kOffOtherRom;
+        CONSOLE_INFO("LR2021::LoadRssiPatch", "LR2021 version 0x%04X; no per-packet signal level.", chip_version_);
+        return false;
+    }
+    bool ok = true;
+    for (size_t i = 0; ok && i < kNumWords; i += kMaxBlockWords) {
+        const size_t n = (kNumWords - i < kMaxBlockWords) ? kNumWords - i : kMaxBlockWords;
+        ok = WriteRegMem32(kPatchRamAddr + 4 * i, kLR2021RssiPatchWords + i, n);
+    }
+    if (ok) {
+        BusLock bus(this);
+        uint8_t tx_buf[3] = {0, 0, 0};
+        uint8_t rx_buf[3];
+        PackU16(tx_buf, kOpcodeApplyPatchRam);
+        ok = BeginTransaction();
+        if (ok) {
+            SPITransfer(tx_buf, rx_buf, sizeof(tx_buf));
+            EndTransaction();
+        }
+    }
+    uint32_t marker[2] = {0, 0};
+    if (!ok || !ReadRegMem32(kPatchMarkerAddr, marker, 2) || marker[0] != kLR2021RssiPatchWords[0] ||
+        marker[1] != kLR2021RssiPatchWords[1]) {
+        rssi_patch_state_ = RssiPatchState::kOffLoadFailed;
+        CONSOLE_WARNING("LR2021::LoadRssiPatch", "Patch did not install; no per-packet signal level.");
+        return false;
+    }
+    rssi_patch_loaded_ = true;
+    rssi_patch_state_ = RssiPatchState::kLoaded;
+    chain_rssi_ok_ = CheckChainRssiReply();
+    if (!chain_rssi_ok_) {
+        CONSOLE_WARNING("LR2021::LoadRssiPatch", "GetAndClearFifoIrqFlags carries no levels; chain reads get none.");
+    }
+    return true;
+}
+
+bool LR2021::CheckChainRssiReply() {
+    // Writes a known count and ring into the patch's state, reads the extended GetAndClearFifoIrqFlags answer, and
+    // puts the state back to a fresh install's (count 0). In standby: no packet can change the state meanwhile.
+    constexpr uint32_t kStateAddr = 0x807F00;  // rssi.S STATE: +0 count, +4 ring[32].
+    constexpr uint8_t kCount = 0xA5;
+    uint32_t state[9] = {kCount};
+    for (uint8_t j = 0; j < 32; j++) {
+        state[1 + j / 4] |= static_cast<uint32_t>(0x40 + j) << (8 * (j % 4));
+    }
+    if (!WriteRegMem32(kStateAddr, state, 9)) {
+        return false;
+    }
+    uint8_t rsp[kRssiFifoFlagsRspLen] = {};
+    bool ok;
+    {
+        BusLock bus(this);
+        uint8_t tx_buf[2];
+        uint8_t rx_buf[2];
+        PackU16(tx_buf, kOpcodeGetAndClearFifoIrqFlags);
+        ok = BeginTransaction();
+        if (ok) {
+            SPITransfer(tx_buf, rx_buf, sizeof(tx_buf));
+            EndTransaction();
+            ok = BeginTransaction();
+        }
+        if (ok) {
+            SPITransfer(nullptr, rsp, sizeof(rsp));
+            EndTransaction();
+        }
+    }
+    ok = ok && rsp[4] == kCount;
+    for (uint8_t k = 0; ok && k < kRssiRingLen; k++) {
+        ok = rsp[5 + k] == 0x40 + ((kCount - 1 - k) & 31);
+    }
+    const uint32_t zeros[9] = {};
+    return WriteRegMem32(kStateAddr, zeros, 9) && ok;
+}
+
 bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_t agc_gain, uint8_t rx_boost) {
     const bool df17_mode = IsOokDF17PreambleMode(preamble_mode);
+    LoadRssiPatch();  // Reception works without it: packets then carry no signal level.
     // The caller (ADSBee::ApplyReceiverConfig) guarantees the chip is in a clean kStdbyRC state via
     // a fresh Init() before this runs, so the config commands below execute from standby.
     if (!SetRfFrequency(1090e6)) {

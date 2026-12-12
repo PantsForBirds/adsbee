@@ -21,7 +21,6 @@ ALLOCATE_CONTROL_TABLE_ENTRY(dmaGPT0AAltControlTableEntry, (UDMA_CHAN_TIMER0_A +
 namespace mlat_capture {
 
 static constexpr uint32_t kCaptureIoid = IOID_13;  // LR2021 DIO5.
-static constexpr uint32_t kCounterMask = 0x00FFFFFF;
 // The uDMA fills the two ring halves in turn (ping-pong); Read() hands a finished half back.
 static constexpr uint16_t kHalfLen = kRingLen / 2;
 
@@ -116,6 +115,12 @@ bool ClockIsCrystal() { return OSCClockSourceGet(OSC_SRC_CLK_HF) == OSC_XOSC_HF;
 uint32_t Counter() { return HWREG(GPT0_BASE + GPT_O_TAV) & kCounterMask; }
 
 bool PinHigh() { return (HWREG(GPIO_BASE + GPIO_O_DIN31_0) >> kCaptureIoid) & 1; }
+
+uint32_t NewestCaptureAge() {
+    const uint16_t head = Head();
+    const uint32_t newest = ring[(head + kRingLen - 1) & (kRingLen - 1)];
+    return (Counter() - newest) & kCounterMask;
+}
 
 uint16_t Read(uint32_t* out, bool* overrun) {
     *overrun = false;

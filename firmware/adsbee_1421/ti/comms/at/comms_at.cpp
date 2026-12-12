@@ -619,7 +619,7 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
                 (unsigned long)mlat_clear_dma::counters().wait_timeouts);
             CPP_AT_PRINTF(
                 ",two_bit_found=%lu,fixed_es_1bit=%lu,fixed_es_2bit=%lu,fixed_ap_1bit=%lu,fixed_ap_2bit=%lu,"
-                "fixes_rejected=%lu,fixes_skipped=%lu\r\n",
+                "fixes_rejected=%lu,fixes_skipped=%lu,",
                 (unsigned long)packet_decoder.two_bit_fixed_count,
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionExtendedSquitter1Bit),
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionExtendedSquitter2Bit),
@@ -627,6 +627,15 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionAddressParity2Bit),
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionRejected),
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionSkipped));
+            static const char* const kRssiPatchStateStrs[] = {"NOT_TRIED", "LOADED", "OFF_OTHER_ROM", "OFF_LOAD_FAILED"};
+            CPP_AT_PRINTF(
+                "lr_version=0x%04X,rssi_patch=%s,chain_rssi=%s,rssi_missing=%lu,rssi_chain=%lu,rssi_realigns=%lu,"
+                "mlat_timed_sweeps=%lu,mlat_timed_requests=%lu,mlat_timed_late=%lu,mlat_held_requests=%lu\r\n",
+                adsbee.lr2021.chip_version(), kRssiPatchStateStrs[static_cast<uint8_t>(adsbee.lr2021.rssi_patch_state())],
+                adsbee.lr2021.chain_rssi_ok() ? "OK" : "OFF", (unsigned long)adsbee.lr2021_rssi_missing_count,
+                (unsigned long)adsbee.lr2021_rssi_chain_count, (unsigned long)adsbee.lr2021_rssi_levels().realign_count,
+                (unsigned long)adsbee.mlat_timed_sweeps, (unsigned long)adsbee.lr2021.mlat_timed_requests,
+                (unsigned long)adsbee.lr2021.mlat_timed_late, (unsigned long)adsbee.lr2021.mlat_held_requests);
             CPP_AT_SILENT_SUCCESS();
             break;
         }
@@ -638,6 +647,9 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
                 CPP_AT_ERROR("Failed to reset LR2021 Rx stats.");
             }
             adsbee.lr2021_fifo_full_count = 0;
+            adsbee.lr2021_rssi_missing_count = 0;
+            adsbee.lr2021_rssi_chain_count = 0;
+            adsbee.lr2021_rssi_levels().realign_count = 0;
             adsbee.ResetMlatCounters();
             packet_decoder.raw_queue_overflow_count = 0;
             packet_decoder.bitflips_fixed_count = 0;
@@ -1776,7 +1788,15 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "/ run between sweep frames / that did not end in time); two_bit_found = extended squitters "
                     "with a two bit fix, before the track check; fixed_* = frames accepted after a one or two bit "
                     "fix (es = extended squitter, ap = address parity reply); fixes_rejected = fixes turned down "
-                    "by the track checks; fixes_skipped = searches skipped under load or over the 250/s limit."
+                    "by the track checks; fixes_skipped = searches skipped under load or over the 250/s limit; "
+                    "lr_version = LR2021 GetVersion; rssi_patch = per-packet signal level patch LOADED, or why not "
+                    "(OFF_OTHER_ROM, OFF_LOAD_FAILED: off until reboot); chain_rssi = OK when IRQ-paced chain reads get "
+                    "their levels from the GetAndClearFifoIrqFlags answer; rssi_missing = packets read without a "
+                    "signal level; rssi_chain = chain read packets with a level; rssi_realigns = signal level "
+                    "packet counts lined up again; mlat_timed_sweeps = sweeps started under a young sync edge, with a "
+                    "timed level request; mlat_timed_requests / mlat_timed_late = those requests the timer "
+                    "sent / left to the main loop; mlat_held_requests = level requests timed again for a sync edge "
+                    "too young when the request was due."
                     "\r\n\tAT+RX_STATS=RESET\r\n\t"
                     "Reset all Rx stats counters.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATRxStatsCallback, comms_manager)},

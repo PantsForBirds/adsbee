@@ -65,6 +65,7 @@ TEST(AircraftJSON, ModeSAircraftAllFields) {
     ac.system_design_assurance = static_cast<ADSBTypes::SystemDesignAssurance>(2);
     ac.adsb_version = 2;
     ac.last_message_signal_strength_dbm = -75;
+    ac.WriteBitFlag(ModeSAircraft::kBitFlagSignalStrengthValid, true);
     ac.num_frames_received = 15;
 
     // Set validity flags.
@@ -119,6 +120,7 @@ TEST(AircraftJSON, ModeSAircraftPartialFields) {
     ModeSAircraft ac;
     ac.icao_address = 0x123456;
     ac.last_message_signal_strength_dbm = -80;
+    ac.WriteBitFlag(ModeSAircraft::kBitFlagSignalStrengthValid, true);
 
     int16_t len = WriteAircraftJSONModeSAircraftStr(buf, ac);
     ASSERT_GT(len, 0);
@@ -147,6 +149,43 @@ TEST(AircraftJSON, ModeSAircraftPartialFields) {
     EXPECT_TRUE(HasJSONKey(json, "nic"));
     EXPECT_TRUE(HasJSONKey(json, "rssi"));
     EXPECT_TRUE(HasJSONKey(json, "messages"));
+}
+
+TEST(AircraftJSON, ModeSAircraftSignalStrength) {
+    char buf[kAircraftJSONMessageStrMaxLen];
+    ModeSAircraft ac;
+    ac.icao_address = 0x123456;
+    RawModeSPacket raw;
+    auto json = [&]() {
+        int16_t len = WriteAircraftJSONModeSAircraftStr(buf, ac);
+        return std::string(buf, len > 0 ? len : 0);
+    };
+
+    // No reading yet: no rssi key.
+    raw.sigs_dbm = INT16_MIN;
+    ac.RecordSignalStrength(raw);
+    EXPECT_FALSE(HasJSONKey(json(), "rssi"));
+    EXPECT_FALSE(HasJSONKey(json(), "rssi_sat"));
+
+    raw.sigs_dbm = -70;
+    ac.RecordSignalStrength(raw);
+    EXPECT_EQ(GetJSONValue(json(), "rssi"), "-70");
+    EXPECT_FALSE(HasJSONKey(json(), "rssi_sat"));
+
+    // A saturated reading is marked; a packet without a reading keeps it.
+    raw.sigs_dbm = -53;
+    raw.flags = RawModeSPacket::kFlagSigsSaturated;
+    ac.RecordSignalStrength(raw);
+    raw.sigs_dbm = INT16_MIN;
+    raw.flags = 0;
+    ac.RecordSignalStrength(raw);
+    EXPECT_EQ(GetJSONValue(json(), "rssi"), "-53");
+    EXPECT_EQ(GetJSONValue(json(), "rssi_sat"), "true");
+
+    raw.sigs_dbm = -60;
+    ac.RecordSignalStrength(raw);
+    EXPECT_EQ(GetJSONValue(json(), "rssi"), "-60");
+    EXPECT_FALSE(HasJSONKey(json(), "rssi_sat"));
 }
 
 TEST(AircraftJSON, ModeSAircraftAddressTypes) {

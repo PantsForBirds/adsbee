@@ -218,10 +218,17 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
                   aircraft.system_design_assurance, aircraft.adsb_version);
     n = n < max ? n : max;
 
-    // rssi and message count (always present)
-    // "messages" is the total since the aircraft was first seen (readsb semantics).
-    n += snprintf(buf + n, max - n, ",\"rssi\":%d,\"messages\":%lu", aircraft.last_message_signal_strength_dbm,
-                  (unsigned long)aircraft.num_frames_received);
+    // rssi only once a message had a reading; rssi_sat: the reading was the receiver's saturation level, the signal
+    // was at least that strong. "messages" is the total since the aircraft was first seen (readsb semantics).
+    if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagSignalStrengthValid)) {
+        n += snprintf(buf + n, max - n, ",\"rssi\":%d", aircraft.last_message_signal_strength_dbm);
+        n = n < max ? n : max;
+        if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagSignalStrengthSaturated)) {
+            n += snprintf(buf + n, max - n, ",\"rssi_sat\":true");
+            n = n < max ? n : max;
+        }
+    }
+    n += snprintf(buf + n, max - n, ",\"messages\":%lu", (unsigned long)aircraft.num_frames_received);
     n = n < max ? n : max;
 
     // alert / spi (only when set)

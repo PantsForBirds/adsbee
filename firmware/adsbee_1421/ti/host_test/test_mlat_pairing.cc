@@ -189,10 +189,44 @@ TEST_F(PairTest, YoungEdgeHoldsTheSweepBack) {
     pairer.AddEdge(edge);
     EXPECT_TRUE(pairer.HasYoungEdge(edge + 20 * kUs));
     EXPECT_TRUE(pairer.HasYoungEdge(edge + 144 * kUs));
+    EXPECT_EQ(pairer.YoungEdgeTicksLeft(edge + 20 * kUs), 125 * kUs);
+    EXPECT_EQ(pairer.YoungEdgeTicksLeft(edge + 145 * kUs), 0u);
     // From here a sweep's level request finds the packet surely in the read.
     EXPECT_FALSE(pairer.HasYoungEdge(edge + 145 * kUs));
     ASSERT_EQ(Read(edge + 145 * kUs, 1), 1);
     EXPECT_EQ(stamps[0], edge);
+}
+
+TEST_F(PairTest, EdgeJustBeforeTheRequestLeavesTheReadUnstamped) {
+    // Bench, 4400/s: the request went 35 us after an edge the sweep's start had not seen, the answer 115 us after the
+    // request, and the level already counted that edge's packet. Held until the edge is kHereTicks old, both pair.
+    const uint64_t e1 = 10000 * kUs, e2 = e1 + 227 * kUs;
+    MlatPairer::Sweep sweep;
+    sweep.level_request_ticks = e2 + 35 * kUs;
+    sweep.level_answer_ticks = sweep.level_request_ticks + 115 * kUs;
+    pairer.AddEdge(e1);
+    pairer.AddEdge(e2);
+    EXPECT_EQ(pairer.Pair(sweep, 2, sweep.level_answer_ticks, stamps, stamped), 0);
+    EXPECT_EQ(pairer.counters().unstamped_more_packets, 2u);
+
+    MlatPairer held;
+    const uint64_t e3 = e2 + 5000 * kUs, e4 = e3 + 227 * kUs;
+    held.AddEdge(e3);
+    held.AddEdge(e4);
+    const uint32_t hold = MlatPairer::RequestHoldTicks(35 * kUs);
+    EXPECT_EQ(hold, 110 * kUs);
+    sweep.level_request_ticks = e4 + 35 * kUs + hold;
+    sweep.level_answer_ticks = sweep.level_request_ticks + 115 * kUs;
+    ASSERT_EQ(held.Pair(sweep, 2, sweep.level_answer_ticks, stamps, stamped), 2);
+    EXPECT_EQ(stamps[0], e3);
+    EXPECT_EQ(stamps[1], e4);
+}
+
+TEST(MlatPairer, RequestHoldTicks) {
+    EXPECT_EQ(MlatPairer::RequestHoldTicks(0), MlatPairer::kHereTicks);
+    EXPECT_EQ(MlatPairer::RequestHoldTicks(MlatPairer::kHereTicks - 1), 1u);
+    EXPECT_EQ(MlatPairer::RequestHoldTicks(MlatPairer::kHereTicks), 0u);
+    EXPECT_EQ(MlatPairer::RequestHoldTicks(0xFFFFFF), 0u);
 }
 
 TEST_F(PairTest, PendingQueueOverflowDropsEverything) {
