@@ -49,9 +49,6 @@ void AutoUpdateManager::Update() {
             delete updater_;
             updater_ = nullptr;
             xSemaphoreGive(updater_mutex_);
-            // The OTA keys are only kept while the feature is on.
-            object_dictionary.device_identity_valid = false;
-            memset(&object_dictionary.device_identity, 0, sizeof(object_dictionary.device_identity));
             low_memory_ = false;
         }
         return;
@@ -214,22 +211,7 @@ bool AutoUpdateManager::Enabled() { return settings_manager.settings.auto_update
 bool AutoUpdateManager::Online() { return comms_manager.HasIP(); }
 
 bool AutoUpdateManager::GetIdentity(Identity& identity) {
-    object_dictionary.device_identity_valid = false;
-    if (!object_dictionary.RequestSCCommand(ObjectDictionary::SCCommandRequest{
-            .command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
-            .addr = ObjectDictionary::Address::kAddrDeviceIdentity,
-            .offset = 0,
-            .len = sizeof(SettingsManager::DeviceIdentity)})) {
-        return false;
-    }
-    uint32_t start_ms = NowMs();
-    while (!object_dictionary.device_identity_valid) {
-        if (NowMs() - start_ms > kIdentityTimeoutMs) {
-            CONSOLE_ERROR("AutoUpdateManager::GetIdentity", "No device identity from the RP2040.");
-            return false;
-        }
-        vTaskDelay(pdMS_TO_TICKS(50));
-    }
+    if (!object_dictionary.device_identity_valid) return false;  // Requested in adsbee_server.Init().
     const SettingsManager::DeviceIdentity& id = object_dictionary.device_identity;
     snprintf(identity.unique_id, sizeof(identity.unique_id), "%02X%02X%02X%02X%02X%02X%02X%02X", id.unique_id[0],
              id.unique_id[1], id.unique_id[2], id.unique_id[3], id.unique_id[4], id.unique_id[5], id.unique_id[6],

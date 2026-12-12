@@ -240,6 +240,13 @@ bool ADSBeeServer::Init() {
         return false;
     }
 
+    // Device identity for BoardIdentity, auto-update and swarm. Requests are served in order, so the settings callback
+    // below also means it arrived.
+    object_dictionary.RequestSCCommand(
+        ObjectDictionary::SCCommandRequest{.command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
+                                           .addr = ObjectDictionary::Address::kAddrDeviceIdentity,
+                                           .offset = 0,
+                                           .len = sizeof(SettingsManager::DeviceIdentity)});
     object_dictionary.RequestSCCommand(ObjectDictionary::SCCommandRequestWithCallback{
         .request =
             ObjectDictionary::SCCommandRequest{.command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
