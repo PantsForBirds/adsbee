@@ -240,24 +240,18 @@ bool ADSBeeServer::Init() {
         return false;
     }
 
-    object_dictionary.RequestSCCommand(
-        ObjectDictionary::SCCommandRequest{.command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
-                                           .addr = ObjectDictionary::Address::kAddrSettingsData,
-                                           .offset = 0,
-                                           .len = sizeof(SettingsManager::Settings)});  // Require ack.
-    // The RP2040 serves requests in order: the identity completing means the settings arrived too.
     object_dictionary.RequestSCCommand(ObjectDictionary::SCCommandRequestWithCallback{
         .request =
             ObjectDictionary::SCCommandRequest{.command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
-                                               .addr = ObjectDictionary::Address::kAddrDeviceIdentity,
+                                               .addr = ObjectDictionary::Address::kAddrSettingsData,
                                                .offset = 0,
-                                               .len = sizeof(SettingsManager::DeviceIdentity)},
+                                               .len = sizeof(SettingsManager::Settings)},
         .complete_callback =
             [settings_read_semaphore]() {
                 CONSOLE_INFO("ADSBeeServer::Init", "Settings data read from Pico.");
                 xSemaphoreGive(settings_read_semaphore);
             },
-    });
+    });  // Require ack.
 
     // Wait for the callback to complete. If the RP2040 runs firmware with a different Settings layout, it rejects this
     // request (length mismatch) and it never completes. Continuing without settings isn't safe (defaults would bring up

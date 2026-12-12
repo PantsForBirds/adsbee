@@ -12,9 +12,9 @@
 class BoardIdentity {
    public:
     /**
-     * Reads the device identity adsbee_server.Init() got from the RP2040 and keeps only the part number, revision and
-     * serial number. Call once from app_main(), after adsbee_server.Init() and before the main loop. Without a valid
-     * part code the board is unknown and IsWinglet() stays false.
+     * Asks the RP2040 for the device identity (one SPI request, the one the auto-updater uses) and keeps only the part
+     * number, revision and serial number; the OTA keys are wiped. Call once from app_main(), after adsbee_server.Init()
+     * (the SPI link) and before the main loop. Without an answer the board is unknown and IsWinglet() stays false.
      */
     static void Detect();
 
