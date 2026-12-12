@@ -4,12 +4,12 @@
 #ifdef ON_ESP32
 #include "adsbee_server.hh"
 #include "auto_update_manager.hh"
-#include "board_identity.hh"  // BoardIdentity::Store() for kAddrDeviceIdentity.
+#include "board_identity.hh"
 #include "cpu_utils.hh"
 #include "device_info.hh"
 #include "esp32_firmware_check.hh"
-#include "esp32_mlat_sync.hh"
 #include "esp_app_desc.h"
+#include "esp32_mlat_sync.hh"
 #include "esp_system.h"
 #include "network_time.hh"
 #include "pico.hh"               // pico_ll.ForceBlinkNetworkLED() for kAddrLEDBlink.

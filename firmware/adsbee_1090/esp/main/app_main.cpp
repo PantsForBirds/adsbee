@@ -100,7 +100,7 @@ extern "C" void app_main(void) {
     xTaskCreate(device_status_update_task, "DeviceStatusUpdate", kDeviceStatusUpdateTaskStackSizeBytes, NULL,
                 kDeviceStatusUpdateTaskPriority, NULL);
     esp32_mlat_sync.Init();  // Before the RP2040 starts sending sync pulses.
-    adsbee_server.Init();    // Returns with the board identity from the RP2040 (BoardIdentity).
+    adsbee_server.Init();    // Also sets BoardIdentity.
     if (BoardIdentity::IsWinglet()) Winglet::Start();
     HeapDiagnostics::Mark("init_done");
 

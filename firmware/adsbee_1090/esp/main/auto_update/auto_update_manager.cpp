@@ -211,7 +211,7 @@ bool AutoUpdateManager::Enabled() { return settings_manager.settings.auto_update
 bool AutoUpdateManager::Online() { return comms_manager.HasIP(); }
 
 bool AutoUpdateManager::GetIdentity(Identity& identity) {
-    if (!object_dictionary.device_identity_valid) return false;  // adsbee_server.Init() got it at boot.
+    if (!object_dictionary.device_identity_valid) return false;  // Requested in adsbee_server.Init().
     const SettingsManager::DeviceIdentity& id = object_dictionary.device_identity;
     snprintf(identity.unique_id, sizeof(identity.unique_id), "%02X%02X%02X%02X%02X%02X%02X%02X", id.unique_id[0],
              id.unique_id[1], id.unique_id[2], id.unique_id[3], id.unique_id[4], id.unique_id[5], id.unique_id[6],

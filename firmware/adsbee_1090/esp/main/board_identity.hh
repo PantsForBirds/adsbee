@@ -5,10 +5,9 @@
 #include "settings.hh"
 
 /**
- * Which ADSBee 1090 family board this is, from the part code in the RP2040's device info. Set when the device identity
- * arrives over SPI (ObjectDictionary::SetBytes), which adsbee_server.Init() waits for: valid once Init() has returned,
- * unknown before. The same ESP32 image runs on every board of the family; board-specific behaviour checks these at run
- * time (see also HardwareCapabilities for the PSRAM check).
+ * Which ADSBee 1090 family board this is, from the part code in the RP2040's device info. Valid once
+ * adsbee_server.Init() has returned. The same ESP32 image runs on every board of the family; board-specific behaviour
+ * checks these at run time (see also HardwareCapabilities for the PSRAM check).
  */
 class BoardIdentity {
    public:
@@ -26,8 +25,7 @@ class BoardIdentity {
 
    private:
     friend class ObjectDictionary;
-    // From ObjectDictionary::SetBytes() (SPI task) when the device identity is complete. The ESP32 asks for it once, in
-    // adsbee_server.Init(). An invalid part code leaves the board unknown (IsWinglet() false).
+    // Called by ObjectDictionary::SetBytes() when the device identity arrives. An invalid part code leaves it unknown.
     static void Store(const char* part_code);
 
     static uint32_t part_number_;

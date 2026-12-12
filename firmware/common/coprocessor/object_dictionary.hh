@@ -472,8 +472,7 @@ class ObjectDictionary {
     SemaphoreHandle_t network_console_rx_queue_mutex = xSemaphoreCreateMutex();
     CompositeDeviceStatus composite_device_status = {};
     ESP32DeviceStatus device_status = {};
-    // Filled by the RP2040 when requested (kAddrDeviceIdentity): once, in adsbee_server.Init(), and kept for the
-    // uptime.
+    // Filled by the RP2040 when requested (kAddrDeviceIdentity).
     SettingsManager::DeviceIdentity device_identity = {};
     volatile bool device_identity_valid = false;
 #elif defined(ON_TI)
