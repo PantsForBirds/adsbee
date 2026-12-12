@@ -116,6 +116,7 @@ extern "C" void app_main(void) {
     while (1) {
         adsbee_server.Update();
         esp32_mlat_sync.Update();  // Logs for the SPI task's sync pulse handler.
+        if (BoardIdentity::IsWinglet()) Winglet::Update();
 
         // Yield to the idle task to avoid a watchdog trigger. Note: Delay must be >= 10ms since 100Hz tick is typical.
         vTaskDelay(1);  // Delay 1 tick (10ms).
