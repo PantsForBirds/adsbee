@@ -37,6 +37,7 @@ idf_component_register(
         "remote_id"
         "server"
         "target_test"
+        "winglet"
     INCLUDE_DIRS
         "."
         "${COMMON_DIR}"
@@ -71,6 +72,7 @@ idf_component_register(
         "remote_id"
         "server"
         "target_test"
+        "winglet"
     # EMBED_FILES keeps the file at its exact length, which is what the server sends. EMBED_TXTFILES would append a
     # NUL terminator that then reached the browser.
     EMBED_FILES
