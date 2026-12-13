@@ -203,6 +203,7 @@ mavlink_adsb_vehicle_t UATAircraftToMAVLINKADSBVehicleMessage(const UATAircraft 
 
     return adsb_vehicle_msg;
 }
+
 mavlink_adsb_vehicle_t ADSLAircraftToMAVLINKADSBVehicleMessage(const ADSLAircraft &aircraft) {
     uint16_t flags = 0;
     if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) flags |= ADSB_FLAGS_VALID_COORDS;
