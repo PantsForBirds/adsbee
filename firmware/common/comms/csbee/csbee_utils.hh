@@ -235,6 +235,111 @@ inline int16_t WriteCSBeeUATAircraftMessageStr(char message_buf[], const UATAirc
     return num_chars + crc_num_chars;
 }
 
+/**
+ * Copies a text field for a CSBee sentence: commas and characters outside printable ASCII become '_'.
+ * @param[out] dst Buffer of at least dst_len bytes; always NUL terminated.
+ * @param[in] src Source string, read up to src_max_len characters or its NUL.
+ */
+inline void CopyCSBeeTextField(char dst[], size_t dst_len, const char* src, size_t src_max_len) {
+    size_t i = 0;
+    for (; i + 1 < dst_len && i < src_max_len && src[i] != '\0'; i++) {
+        char c = src[i];
+        dst[i] = (c < 0x20 || c > 0x7E || c == ',') ? '_' : c;
+    }
+    dst[i] = '\0';
+}
+
+/**
+ * Appends the CRC and line ending to a CSBee sentence body.
+ * @param[in,out] message_buf Buffer of kCSBeeMessageStrMaxLen bytes holding the body.
+ * @param[in] num_chars Body length as returned by snprintf.
+ * @retval Sentence length, negative on an encoding error, or kCSBeeMessageStrMaxLen if the body was truncated.
+ */
+inline int16_t AppendCSBeeCRC(char message_buf[], int num_chars) {
+    if (num_chars < 0) return num_chars;
+    if (num_chars >= kCSBeeMessageStrMaxLen - kCRCMaxNumChars - kEOLNumChars - 1) return kCSBeeMessageStrMaxLen;
+    uint16_t crc = CalculateCRC16((uint8_t*)message_buf, num_chars);
+    return num_chars + snprintf(message_buf + num_chars, kCRCMaxNumChars + kEOLNumChars + 1, "%X\r\n", crc);
+}
+
+/**
+ * Writes an ADS-L sender as a CSBee #R sentence (SRC = ADSL). String buffer must be of length kCSBeeMessageStrMaxLen.
+ * @retval Number of characters written, negative on an encoding error, or kCSBeeMessageStrMaxLen if truncated.
+ */
+inline int16_t WriteCSBeeADSLAircraftMessageStr(char message_buf[], const ADSLAircraft& aircraft) {
+    // #R:ADDR,SRC,ADDR_TYPE,FLAGS,ID,ID_TYPE,TYPE,ECAT,LAT,LON,GNSS_ALT,HEIGHT,HEIGHT_REF,DIR,SPEED,GNSS_VRATE,STATUS,
+    //    EMERG,NICNAC,VERSION,OP_ID,OP_LAT,OP_LON,OP_ALT,SIGS,SIGQ,FPS,CRC\r\n
+    // NICNAC as in #A and #U; ADS-L has no barometric integrity (NIC_baro 0).
+    uint16_t nicnac = ((aircraft.source_integrity_level & 0b11) << 14) | ((aircraft.vertical_accuracy & 0b11) << 12) |
+                      ((aircraft.GetNACp() & 0b1111) << 8) | ((aircraft.velocity_accuracy & 0b111) << 5) |
+                      (aircraft.GetNIC() & 0b1111);
+
+    char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
+    FormatAWBDeg(lat_str, sizeof(lat_str), aircraft.latitude_awb, 5);
+    FormatAWBDeg(lon_str, sizeof(lon_str), aircraft.longitude_awb, 5);
+
+    int num_chars = snprintf(message_buf, kCSBeeMessageStrMaxLen,
+                             "#R:%06lX,ADSL,%u,%lX,,,%u,%d,%s,%s,%ld,,,%.0f,%ld,%ld,%u,%u,%X,%u,,,,,%d,%d,%u,",
+                             (unsigned long)(aircraft.address & 0xFFFFFF),  // ADDR
+                             aircraft.address_mapping,                      // ADDR_TYPE
+                             (unsigned long)aircraft.flags,                 // FLAGS
+                             aircraft.category,                             // TYPE
+                             aircraft.GetEmitterCategory(),                 // ECAT
+                             lat_str, lon_str,                              // LAT, LON
+                             (long)aircraft.gnss_altitude_ft,               // GNSS_ALT
+                             aircraft.direction_deg,                        // DIR
+                             (long)aircraft.speed_kts,                      // SPEED
+                             (long)aircraft.gnss_vertical_rate_fpm,         // GNSS_VRATE
+                             aircraft.flight_state,                         // STATUS
+                             aircraft.emergency,                            // EMERG
+                             nicnac,                                        // NICNAC
+                             aircraft.protocol_version,                     // VERSION
+                             aircraft.last_message_signal_strength_dbm,     // SIGS
+                             aircraft.last_message_signal_quality_bits,     // SIGQ
+                             aircraft.metrics.valid_frames);                // FPS
+    return AppendCSBeeCRC(message_buf, num_chars);
+}
+
+/**
+ * Writes a Remote ID drone as a CSBee #R sentence (SRC = RID). String buffer must be of length kCSBeeMessageStrMaxLen.
+ * @retval Number of characters written, negative on an encoding error, or kCSBeeMessageStrMaxLen if truncated.
+ */
+inline int16_t WriteCSBeeRemoteIDAircraftMessageStr(char message_buf[], const RemoteIDAircraft& aircraft) {
+    char id_str[RemoteIDAircraft::kIDLenChars + 1], operator_id_str[RemoteIDAircraft::kIDLenChars + 1];
+    CopyCSBeeTextField(id_str, sizeof(id_str), aircraft.uas_id, RemoteIDAircraft::kIDLenChars);
+    CopyCSBeeTextField(operator_id_str, sizeof(operator_id_str), aircraft.operator_id, RemoteIDAircraft::kIDLenChars);
+
+    char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
+    FormatAWBDeg(lat_str, sizeof(lat_str), aircraft.latitude_awb, 5);
+    FormatAWBDeg(lon_str, sizeof(lon_str), aircraft.longitude_awb, 5);
+    char op_lat_str[kAWBDegStrMaxLen], op_lon_str[kAWBDegStrMaxLen];
+    FormatAWBDeg(op_lat_str, sizeof(op_lat_str), aircraft.operator_latitude_awb, 5);
+    FormatAWBDeg(op_lon_str, sizeof(op_lon_str), aircraft.operator_longitude_awb, 5);
+
+    int num_chars = snprintf(message_buf, kCSBeeMessageStrMaxLen,
+                             "#R:%06lX,RID,,%lX,%s,%u,%u,%d,%s,%s,%ld,%ld,%u,%.0f,%ld,%ld,%u,,,,%s,%s,%s,%ld,%d,,%u,",
+                             (unsigned long)(aircraft.address & 0xFFFFFF),     // ADDR
+                             (unsigned long)aircraft.flags,                    // FLAGS
+                             id_str,                                           // ID
+                             aircraft.uas_id_type,                             // ID_TYPE
+                             aircraft.ua_type,                                 // TYPE
+                             ADSBTypes::kEmitterCategoryUnmannedAerialVehicle,  // ECAT
+                             lat_str, lon_str,                                 // LAT, LON
+                             (long)aircraft.gnss_altitude_ft,                  // GNSS_ALT
+                             (long)aircraft.height_above_takeoff_ft,           // HEIGHT
+                             aircraft.height_type,                             // HEIGHT_REF
+                             aircraft.direction_deg,                           // DIR
+                             (long)aircraft.speed_kts,                         // SPEED
+                             (long)aircraft.gnss_vertical_rate_fpm,            // GNSS_VRATE
+                             aircraft.operational_status,                      // STATUS
+                             operator_id_str,                                  // OP_ID
+                             op_lat_str, op_lon_str,                           // OP_LAT, OP_LON
+                             (long)aircraft.operator_altitude_geo_ft,          // OP_ALT
+                             aircraft.last_message_signal_strength_dbm,        // SIGS
+                             aircraft.metrics.valid_frames);                   // FPS
+    return AppendCSBeeCRC(message_buf, num_chars);
+}
+
 inline int16_t WriteCSBeeStatisticsMessageStr(char message_buf[], uint16_t sdps, uint16_t raw_sfps, uint16_t sfps,
                                               uint16_t raw_esfps, uint16_t esfps, uint16_t raw_uatfps, uint16_t uatfps,
                                               uint16_t num_aircraft, uint32_t tscal, uint32_t uptime) {

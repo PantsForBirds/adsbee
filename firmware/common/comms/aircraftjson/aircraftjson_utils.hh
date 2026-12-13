@@ -479,6 +479,19 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
     int16_t n = 0;
     const int16_t max = kAircraftJSONMessageStrMaxLen;
 
+    // IDs are broadcast text: '"', '\\' and characters outside printable ASCII become '_' so the line stays valid JSON.
+    auto copy_id = [](char* dst, const char* src) {
+        size_t i = 0;
+        for (; i < RemoteIDAircraft::kIDLenChars && src[i] != '\0'; i++) {
+            char c = src[i];
+            dst[i] = (c < 0x20 || c > 0x7E || c == '"' || c == '\\') ? '_' : c;
+        }
+        dst[i] = '\0';
+    };
+    char uas_id[RemoteIDAircraft::kIDLenChars + 1], operator_id[RemoteIDAircraft::kIDLenChars + 1];
+    copy_id(uas_id, aircraft.uas_id);
+    copy_id(operator_id, aircraft.operator_id);
+
     // hex: MAC-derived 24-bit address, '~' prefix marks it as non-ICAO / self-assigned.
     n += snprintf(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
@@ -493,8 +506,8 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
     n = n < max ? n : max;
 
     // Use the UAS serial / registration as the "flight" label so it shows in generic aircraft lists.
-    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid) && aircraft.uas_id[0] != '\0') {
-        n += snprintf(buf + n, max - n, ",\"flight\":\"%s\"", aircraft.uas_id);
+    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid) && uas_id[0] != '\0') {
+        n += snprintf(buf + n, max - n, ",\"flight\":\"%s\"", uas_id);
         n = n < max ? n : max;
     }
 
@@ -544,12 +557,12 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
 
     // Remote-ID-specific fields for a richer UI.
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid)) {
-        n += snprintf(buf + n, max - n, ",\"rid_uas_id\":\"%s\",\"rid_id_type\":%u,\"rid_ua_type\":%u", aircraft.uas_id,
+        n += snprintf(buf + n, max - n, ",\"rid_uas_id\":\"%s\",\"rid_id_type\":%u,\"rid_ua_type\":%u", uas_id,
                       aircraft.uas_id_type, aircraft.ua_type);
         n = n < max ? n : max;
     }
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagOperatorIDValid)) {
-        n += snprintf(buf + n, max - n, ",\"rid_operator_id\":\"%s\"", aircraft.operator_id);
+        n += snprintf(buf + n, max - n, ",\"rid_operator_id\":\"%s\"", operator_id);
         n = n < max ? n : max;
     }
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagOperatorPositionValid)) {
