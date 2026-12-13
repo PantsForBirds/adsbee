@@ -245,9 +245,9 @@ TEST(CSBeeUtils, CSBeeStatisticsMessage) {
     printf("%s\r\n", message_view.data());
     std::string_view token = GetNextToken(&message_view);
 
-    // Version 4 adds #R (ADS-L and Remote ID); the datasheets' CSBee Protocol Version History must list it.
-    EXPECT_EQ(kCSBeeProtocolVersion, 4);
-    EXPECT_EQ(token.compare("#S:4"), 0);  // Start of statistics message with the protocol version.
+    // Version 3 (with #R) as in the datasheets' CSBee Protocol Version History.
+    EXPECT_EQ(kCSBeeProtocolVersion, 3);
+    EXPECT_EQ(token.compare("#S:3"), 0);  // Start of statistics message with the protocol version.
     EXPECT_EQ(GetNextToken().compare("10"), 0);      // sdps
     EXPECT_EQ(GetNextToken().compare("20"), 0);      // raw_sfps
     EXPECT_EQ(GetNextToken().compare("18"), 0);      // sfps

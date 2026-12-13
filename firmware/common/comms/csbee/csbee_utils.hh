@@ -4,8 +4,9 @@
 #include "stdio.h"
 
 // CSBee protocol version reported in #S; the datasheets' "CSBee Protocol Version History" lists what each one changed.
-// 3: is_non_transponder (#A), UAT address qualifier (#U), is_utc_coupled (#U). 4: ADS-L and Remote ID Message (#R).
-const uint16_t kCSBeeProtocolVersion = 4;
+// 3: is_non_transponder (#A), UAT address qualifier (#U), is_utc_coupled (#U), ADS-L and Remote ID Message (#R).
+// Firmware before #R wrote the version 3 format but reported 2, so no device ever reported 3 without #R.
+const uint16_t kCSBeeProtocolVersion = 3;
 
 const uint16_t kCSBeeMessageStrMaxLen = 200;
 const uint16_t kCRCMaxNumChars = 4;  // 16 bits = 4 hex characters.
