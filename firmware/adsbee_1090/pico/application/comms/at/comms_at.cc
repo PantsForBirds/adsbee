@@ -2912,7 +2912,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
          "[EXPERIMENTAL] Remote ID is not yet a stable part of the system; its settings and behavior may change in "
          "future firmware.\r\n\t"
          "AT+REMOTE_ID=<enabled>[,<transports [BT4 BT5_LR WIFI_BEACON] joined with +, ALL or NONE>]\r\n\t"
-         "Enable/disable Broadcast Remote ID (drone) reception on the ESP32, e.g. AT+REMOTE_ID=1,BT4+BT5_LR.\r\n\t"
+         "Enable/disable Broadcast Remote ID (drone) reception on the ESP32, e.g. AT+REMOTE_ID=1,BT4+BT5_LR. Drones are "
+         "reported in CSBEE (#R), MAVLINK, GDL90, AIRCRAFT_JSON and ASTERIX.\r\n\t"
          "BT4 = Bluetooth 4 legacy, BT5_LR = Bluetooth 5 Long Range, WIFI_BEACON = WiFi beacon (default ALL).\r\n\t"
          "On hardware whose ESP32 has no PSRAM (see AT+DEVICE_INFO?), Remote ID can't run with WiFi AP or WiFi Station "
          "enabled, and with Ethernet enabled only its Bluetooth transports run; with PSRAM it runs alongside them (the "
@@ -2962,7 +2963,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .help_string = "AT+SUBG_MODE=<mode [UAT_RX ADSL_RX_868_2 ADSL_RX_868_4]>\r\n\tSet the Sub-GHz receiver protocol mode. "
                     "UAT_RX receives 978MHz UAT ADS-B and ground uplink messages. ADSL_RX_868_2 and ADSL_RX_868_4 receive "
                     "ADS-L on 868.2 or 868.4 MHz (senders alternate between the two, so one channel hears about half "
-                    "of their messages). Takes effect immediately; persist with AT+SETTINGS=SAVE.\r\n\t"
+                    "of their messages). ADS-L senders are reported in CSBEE (#R), MAVLINK, GDL90, AIRCRAFT_JSON and "
+                    "ASTERIX. Takes effect immediately; persist with AT+SETTINGS=SAVE.\r\n\t"
                     "AT+SUBG_MODE?\r\n\tQuery the current mode.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATSubGModeCallback, comms_manager)},
     {.command = "SUBG_FLASH",

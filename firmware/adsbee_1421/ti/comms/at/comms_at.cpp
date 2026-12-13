@@ -1817,7 +1817,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .help_string = "AT+SUBG_MODE=<mode [UAT_RX UAT_RX_NO_UPLINK ADSL_RX_868_2 ADSL_RX_868_4]>\r\n\tSet the Sub-GHz "
                     "receiver protocol mode. UAT_RX receives 978MHz UAT ADS-B and ground uplink messages; "
                     "UAT_RX_NO_UPLINK receives ADS-B only (uplink sync word disabled at the RF core). ADSL_RX_868_2 and "
-                    "ADSL_RX_868_4 receive ADS-L on 868.2 or 868.4 MHz. Takes effect immediately; persist with "
+                    "ADSL_RX_868_4 receive ADS-L on 868.2 or 868.4 MHz; ADS-L senders are reported in CSBEE (#R), "
+                    "MAVLINK, GDL90, AIRCRAFT_JSON and ASTERIX. Takes effect immediately; persist with "
                     "AT+SETTINGS=SAVE.\r\n\tAT+SUBG_MODE?\r\n\tQuery the current mode.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATSubGRxModeCallback, comms_manager)},
 #ifdef HARDWARE_UNIT_TESTS

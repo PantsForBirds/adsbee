@@ -229,6 +229,20 @@ Static IPv4 works with `AT+IP_MODE=IPV4` and `DUAL`, static IPv6 with `IPV6` and
 
 The ADSBee 1090 is intended to interface easily with external modules via UART! Both the USB connector (CONSOLE) and UART output can be used to report received aircraft data in a variety of formats, including MAVLINK1, MAVLINK2, GDL90, Mode S Beast, and CSBEE. Of these protocols, CSBEE is the easiest to decode from scratch, and is also the most information rich.
 
+What each output protocol carries (ADS-L needs `AT+SUBG_MODE=ADSL_RX_868_2` or `ADSL_RX_868_4`; Remote ID needs `AT+REMOTE_ID`):
+
+| Protocol | Mode S / ADS-B | UAT | ADS-L | Remote ID |
+|---|---|---|---|---|
+| CSBEE | `#A` | `#U` | `#R`, source `ADSL` | `#R`, source `RID` |
+| MAVLINK1, MAVLINK2 | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE`, emitter type UAV |
+| GDL90 | Traffic Report | Traffic Report | Traffic Report, with a position | Traffic Report, with a position |
+| AIRCRAFT_JSON | Yes | Yes | `type` `adsl` | `type` `remote_id` |
+| ASTERIX | CAT021, with a position | CAT021, with a position | CAT021 service 5, with a position | CAT021 service 6, with a position |
+| RAW | `#MDS` | `#UAT` | `#ADL` | No |
+| BEAST | Yes | Yes, except `BEAST_NO_UAT` | No | Network feeds that accept Remote ID frames |
+
+The [datasheet](https://github.com/PantsForBirds/adsbee/blob/main/word/exports/datasheet_adsbee_1090.pdf) describes every field. Remote ID drones are heard by the ESP32, which passes their positions to the USB and UART outputs up to once per second and their IDs every 10 s.
+
 ### Connect a Device via UART
 
 1. Connect to the [CLI](#connect-to-cli).
