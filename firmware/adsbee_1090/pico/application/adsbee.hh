@@ -20,6 +20,7 @@
 #include "spi_coprocessor.hh"
 #include "sync_pulse_service.hh"
 #include "stdint.h"
+#include "tl_duty_learner.hh"
 #include "tl_learner.hh"
 
 class ADSBee {
@@ -42,6 +43,9 @@ class ADSBee {
         1000;  // [mV] Starting value for simulated annealing temperature when learning triger level. This corresponds
                // to the maximum value that the trigger level could be moved (up or down) when exploring a neighbor
                // state.
+
+    static constexpr uint16_t kTLDutyReadsPerSample =
+        32;  // Comparator output reads per between-frame duty sample (about 2.5us, taken with each noise floor sample).
 
     static constexpr uint16_t kADCReadySpinLimit =
         200;  // Max iterations to wait for a foreign ADC conversion (~2us) to finish before starting the RSSI read.
@@ -261,6 +265,24 @@ class ADSBee {
      * Trigger level learning state, for AT+TL_OFFSET? while learning.
      */
     const TLLearner &GetTLLearner() const { return tl_learner_; }
+
+    /**
+     * Duty-target trigger level learning state, for AT+TL_OFFSET? while learning.
+     */
+    const TLDutyLearner &GetTLDutyLearner() const { return tl_duty_learner_; }
+
+    /**
+     * Start learning the trigger level offset from the comparator's between-frame duty (see TLDutyLearner): the
+     * lowest offset in [tl_min_mv, tl_max_mv] whose between-frame HI fraction is at most target_permille. Takes
+     * about half a minute. Stops the annealing learner if it runs.
+     */
+    void StartTLDutyLearning(uint16_t target_permille, int tl_min_mv, int tl_max_mv);
+
+    /**
+     * Comparator HI fraction between frames over the last full second, in permille, and the reads it came from.
+     */
+    uint16_t GetComparatorDutyPermille() const { return comparator_duty_permille_; }
+    uint32_t GetComparatorDutySamples() const { return comparator_duty_last_samples_; }
 
     /**
      * Return the value of the low Minimum Trigger Level threshold in milliVolts.
@@ -602,6 +624,12 @@ class ADSBee {
     uint16_t tl_adc_counts_ = 0;
 
     TLLearner tl_learner_;
+    TLDutyLearner tl_duty_learner_;
+    // Between-frame comparator reads (UpdateNoiseFloor(), main loop): this second's counts and the last second's duty.
+    uint32_t comparator_duty_samples_ = 0;
+    uint32_t comparator_duty_hi_samples_ = 0;
+    uint32_t comparator_duty_last_samples_ = 0;
+    uint16_t comparator_duty_permille_ = 0;
 
     volatile uint64_t mlat_counter_wraps_ = 0;  // Written by the SysTick wrap handler.
 

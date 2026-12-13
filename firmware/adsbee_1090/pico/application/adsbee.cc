@@ -784,8 +784,9 @@ bool ADSBee::SetTLOffsetMilliVolts(int tl_offset_mv) {
         return false;
     }
     tl_offset_mv_ = tl_offset_mv;
-    if (tl_learner_.IsActive()) {
+    if (tl_learner_.IsActive() || tl_duty_learner_.IsActive()) {
         tl_learner_.Stop();
+        tl_duty_learner_.Stop();
         CONSOLE_INFO("ADSBee::SetTLOffsetMilliVolts", "Trigger level learning stopped.");
     }
 
@@ -794,10 +795,20 @@ bool ADSBee::SetTLOffsetMilliVolts(int tl_offset_mv) {
 
 void ADSBee::StartTLLearning(uint16_t tl_learning_num_cycles, uint16_t tl_learning_start_temperature_mv,
                              int tl_min_mv, int tl_max_mv) {
+    tl_duty_learner_.Stop();
     tl_offset_mv_ = tl_learner_.Start(tl_offset_mv_, {.num_cycles = tl_learning_num_cycles,
                                                       .start_temperature_mv = tl_learning_start_temperature_mv,
                                                       .min_offset_mv = MAX(tl_min_mv, kTLOffsetMinMV),
                                                       .max_offset_mv = MIN(tl_max_mv, kTLOffsetMaxMV)});
+}
+
+void ADSBee::StartTLDutyLearning(uint16_t target_permille, int tl_min_mv, int tl_max_mv) {
+    tl_learner_.Stop();
+    TLDutyLearner::Config config;
+    config.target_permille = target_permille;
+    config.min_offset_mv = MAX(tl_min_mv, kTLOffsetMinMV);
+    config.max_offset_mv = MIN(tl_max_mv, kTLOffsetMaxMV);
+    tl_offset_mv_ = tl_duty_learner_.Start(config);
 }
 
 /** Private Functions **/
@@ -1118,6 +1129,13 @@ void ADSBee::UpdateNoiseFloor() {
     }
 
     CPUMonitor::WorkScope work;
+    // Between-frame comparator duty (for the duty-target TL learner and AT+TL_OFFSET?): a short burst of reads of the
+    // comparator output, under the same guards as the RSSI sample.
+    uint32_t hi = 0;
+    for (uint16_t i = 0; i < kTLDutyReadsPerSample; i++) hi += (sio_hw->gpio_in >> config_.pulses_pin) & 1u;
+    comparator_duty_samples_ += kTLDutyReadsPerSample;
+    comparator_duty_hi_samples_ += hi;
+
     int32_t sample_mv = ReadSignalStrengthMilliVoltsBlocking();
 
     // Discard the sample if a demodulation began during the conversion: the RSSI line was rising and the ISR's
@@ -1155,6 +1173,22 @@ void ADSBee::UpdateNoiseFloor() {
 }
 
 void ADSBee::UpdateTLLearning(uint32_t valid_frames) {
+    // Close this second's comparator duty window.
+    uint32_t samples = comparator_duty_samples_, hi_samples = comparator_duty_hi_samples_;
+    comparator_duty_samples_ = 0;
+    comparator_duty_hi_samples_ = 0;
+    comparator_duty_last_samples_ = samples;
+    comparator_duty_permille_ = samples > 0 ? static_cast<uint16_t>(static_cast<uint64_t>(hi_samples) * 1000u / samples) : 0;
+    if (tl_duty_learner_.IsActive()) {
+        tl_offset_mv_ = tl_duty_learner_.Update(samples, hi_samples);
+        if (!tl_duty_learner_.IsActive()) {
+            CONSOLE_INFO("ADSBee::UpdateTLLearning",
+                         "Trigger level duty learning done: offset %d mV (HI %u permille at the last step). Use "
+                         "AT+SETTINGS=SAVE to keep it.",
+                         tl_offset_mv_, tl_duty_learner_.GetLastDutyPermille());
+        }
+        return;
+    }
     if (!tl_learner_.IsActive()) return;
     tl_offset_mv_ = tl_learner_.Update(valid_frames, get_rand_32(), get_rand_32());
     if (!tl_learner_.IsActive()) {
