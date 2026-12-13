@@ -237,7 +237,7 @@ What each output protocol carries (ADS-L needs `AT+SUBG_MODE=ADSL_RX_868_2` or `
 | MAVLINK1, MAVLINK2 | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE`, emitter type UAV |
 | GDL90 | Traffic Report | Traffic Report | Traffic Report, with a position | Traffic Report, with a position |
 | AIRCRAFT_JSON | Yes | Yes | `type` `adsl` | `type` `remote_id` |
-| ASTERIX | CAT021, with a position | CAT021, with a position | CAT021 service 5, with a position | CAT021 service 6, with a position |
+| ASTERIX | CAT021, ADS-B with a position | CAT021, with a position | CAT021 service 5, with a position | CAT021 service 6, with a position |
 | RAW | `#MDS` | `#UAT` | `#ADL` | No |
 | BEAST | Yes | Yes, except `BEAST_NO_UAT` | No | Network feeds that accept Remote ID frames |
 
