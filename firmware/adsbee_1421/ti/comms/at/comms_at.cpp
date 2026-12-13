@@ -7,6 +7,7 @@
 #include "adsbee.hh"
 #include "ccfg_bootloader_flash.hh"
 #include "comms.hh"
+#include "csbee_utils.hh"  // kCSBeeProtocolVersion for AT+PROTOCOL_OUT help
 #include "geo_utils.hh"
 #include "gnss/gnss_at.hh"
 #include "gnss_receiver.hh"
@@ -756,6 +757,7 @@ CPP_AT_HELP_CALLBACK(CommsManager::ATProtocolOutHelpCallback) {
     for (uint16_t protocol = 0; protocol < SettingsManager::ReportingProtocol::kNumProtocols; protocol++) {
         CPP_AT_PRINTF("\t\t%s ", SettingsManager::kReportingProtocolStrs[protocol]);
     }
+    CPP_AT_PRINTF("\r\n\tCSBEE writes CSBee protocol version %u (#A, #U, #R, #S).", kCSBeeProtocolVersion);
     CPP_AT_PRINTF("\r\n\tQuery the reporting protocol used on all interfaces:\r\n");
     CPP_AT_PRINTF("\tAT+PROTOCOL_OUT?\r\n\tPROTOCOL_OUT=<iface>,<protocol>\r\n\t...\r\n");
 }
