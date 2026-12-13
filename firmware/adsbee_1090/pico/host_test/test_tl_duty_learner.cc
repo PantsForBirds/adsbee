@@ -69,11 +69,11 @@ TEST(TLDutyLearner, NoisyBoardLandsAtTargetDuty) {
 }
 
 TEST(TLDutyLearner, QuietBoardStopsAtFloor) {
-    // Rev G board on a quiet bench: 15 % would be ~265 mV, below the 400 mV floor.
+    // Rev G board on a quiet bench: 15 % would be ~265 mV, below the 450 mV floor.
     TLDutyLearner::Config config;
     TLDutyLearner learner;
     LearnRun run = RunLearning(learner, config, 208, 7, Normal);
-    EXPECT_EQ(run.result_mv, 400);
+    EXPECT_EQ(run.result_mv, 450);
     EXPECT_EQ(learner.GetStep(), 1);  // Only the floor was judged.
     EXPECT_LE(run.seconds, 3);
 }
@@ -120,12 +120,12 @@ TEST(TLDutyLearner, SettleSecondIsNotCounted) {
     // A huge HI count in the settle second must not move the judgment.
     TLDutyLearner::Config config;
     TLDutyLearner learner;
-    EXPECT_EQ(learner.Start(config), 400);
-    EXPECT_EQ(learner.Update(32000, 32000), 400);  // Settle second: ignored.
-    EXPECT_EQ(learner.Update(32000, 0), 400);      // Measured 1 of 2.
-    EXPECT_EQ(learner.Update(32000, 0), 400);      // Judged: meets the target at the floor.
+    EXPECT_EQ(learner.Start(config), 450);
+    EXPECT_EQ(learner.Update(32000, 32000), 450);  // Settle second: ignored.
+    EXPECT_EQ(learner.Update(32000, 0), 450);      // Measured 1 of 2.
+    EXPECT_EQ(learner.Update(32000, 0), 450);      // Judged: meets the target at the floor.
     EXPECT_FALSE(learner.IsActive());
-    EXPECT_EQ(learner.GetResultOffsetMV(), 400);
+    EXPECT_EQ(learner.GetResultOffsetMV(), 450);
     EXPECT_EQ(learner.GetLastDutyPermille(), 0);
 }
 

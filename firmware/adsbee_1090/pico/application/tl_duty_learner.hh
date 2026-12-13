@@ -19,7 +19,7 @@ class TLDutyLearner {
    public:
     struct Config {
         uint16_t target_permille = 150;  // Between-frame comparator HI fraction to stay at or below (15.0 %).
-        int min_offset_mv = 400;         // Never lower: a quiet unit stops here.
+        int min_offset_mv = 450;         // Never lower: a quiet unit stops here (rev G bench: +1.4 dB vs 600, no strong-frame cost).
         int max_offset_mv = 900;         // Never higher: a very noisy unit stops here.
         uint16_t resolution_mv = 10;     // Bisection ends when the bracket is this narrow.
         uint16_t settle_seconds = 1;     // Per candidate, not counted.

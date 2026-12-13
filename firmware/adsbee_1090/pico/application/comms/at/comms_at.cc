@@ -3033,7 +3033,7 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .help_string = "Set minimum trigger level offset (trigger level distance above noise floor) for RF power "
                     "detector.\r\n\tAT+TL_OFFSET=<tl_offset_mv>\r\n"
                     "\tLearn it from received traffic (about 20 minutes).\r\n\tAT+TL_OFFSET=LEARN\r\n"
-                    "\tLearn it from the comparator's between-frame duty (about 30 s; default 150 permille, 400-900 "
+                    "\tLearn it from the comparator's between-frame duty (about 30 s; default 150 permille, 450-900 "
                     "mV).\r\n\tAT+TL_OFFSET=LEARN_DUTY[,<target_permille>[,<min_mv>,<max_mv>]]\r\n"
                     "\tQuery with the between-frame HI fraction over the last second.\r\n\tAT+TL_OFFSET?DUTY\r\n"
                     "\tQuery trigger level offset.\r\n\tAT+TL_OFFSET?\r\n\t+TL_OFFSET=<tl_offset_mv>.",
