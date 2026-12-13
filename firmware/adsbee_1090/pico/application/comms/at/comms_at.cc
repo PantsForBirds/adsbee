@@ -2651,7 +2651,182 @@ CPP_AT_CALLBACK(CommsManager::ATWiFiSTANetworkCallback) {
     CPP_AT_ERROR("Operator '%c' not supported.", op);
 }
 
+#ifdef ADSBEE_LAB_T2083
+#include "hardware/adc.h"
+#include "hardware/pwm.h"
+#include "hardware/sync.h"
+#include "hardware/structs/sio.h"
+#include "hardware/structs/timer.h"
+// Lab t2083 (comparator floor study). Shared 3 kB buffer for raw bits / window counts.
+static constexpr uint32_t kLabBufWords = 768;
+static uint32_t lab_buf[kLabBufWords];
+
+// AT+LABDUTY=<ms>: core 0 polls the comparator output with interrupts off. #LDUTY,<reads>,<hi>,<rises>,<us>.
+CPP_AT_CALLBACK(ATLabDutyCallback) {
+    if (op != '=' || !CPP_AT_HAS_ARG(0)) CPP_AT_ERROR("AT+LABDUTY=<ms>");
+    uint32_t ms;
+    CPP_AT_TRY_ARG2NUM(0, ms);
+    if (ms < 1 || ms > 200) CPP_AT_ERROR("ms 1-200.");
+    const uint32_t shift = bsp.r1090_pulses_pin;
+    uint32_t reads = 0, hi = 0, rises = 0, prev = 1;
+    uint32_t irq = save_and_disable_interrupts();
+    uint32_t t0 = timer_hw->timerawl, us = ms * 1000, elapsed = 0;
+    while ((elapsed = timer_hw->timerawl - t0) < us) {
+        for (uint16_t k = 0; k < 32; k++) {
+            uint32_t v = (sio_hw->gpio_in >> shift) & 1;
+            hi += v;
+            rises += v & ~prev;
+            prev = v;
+        }
+        reads += 32;
+    }
+    restore_interrupts(irq);
+    CPP_AT_PRINTF("#LDUTY,%lu,%lu,%lu,%lu\r\n", (unsigned long)reads, (unsigned long)hi, (unsigned long)rises,
+                  (unsigned long)elapsed);
+    CPP_AT_SUCCESS();
+}
+
+static void LabPrintBuf(const char* tag, uint32_t words) {
+    char line[32 * 8 + 1];
+    for (uint32_t i = 0; i < words; i += 32) {
+        uint16_t pos = 0;
+        for (uint32_t j = i; j < words && j < i + 32; j++)
+            pos += snprintf(line + pos, sizeof(line) - pos, "%08lx", (unsigned long)lab_buf[j]);
+        CPP_AT_PRINTF("%s,%lu,%s\r\n", tag, (unsigned long)i, line);
+    }
+}
+
+// AT+LABRAW=<words>: comparator output bits, 32 reads per word, MSB first. #LRAW,<words>,<us> then #LRW lines.
+CPP_AT_CALLBACK(ATLabRawCallback) {
+    if (op != '=' || !CPP_AT_HAS_ARG(0)) CPP_AT_ERROR("AT+LABRAW=<words>");
+    uint32_t words;
+    CPP_AT_TRY_ARG2NUM(0, words);
+    if (words < 1 || words > kLabBufWords) CPP_AT_ERROR("words 1-%lu.", (unsigned long)kLabBufWords);
+    const uint32_t shift = bsp.r1090_pulses_pin;
+    uint32_t irq = save_and_disable_interrupts();
+    uint32_t t0 = timer_hw->timerawl;
+    for (uint32_t i = 0; i < words; i++) {
+        uint32_t w = 0;
+        for (uint16_t k = 0; k < 32; k++) w = (w << 1) | ((sio_hw->gpio_in >> shift) & 1);
+        lab_buf[i] = w;
+    }
+    uint32_t elapsed = timer_hw->timerawl - t0;
+    restore_interrupts(irq);
+    CPP_AT_PRINTF("#LRAW,%lu,%lu\r\n", (unsigned long)words, (unsigned long)elapsed);
+    LabPrintBuf("#LRW", words);
+    CPP_AT_SUCCESS();
+}
+
+// AT+LABWIN=<windows>,<reads_per_window/32>: HI read count per window (16 bit each, two per word), for the duty's
+// low-frequency spectrum. #LWIN,<windows>,<reads_per_window>,<us> then #LWW lines (word = win[2i]<<16 | win[2i+1]).
+CPP_AT_CALLBACK(ATLabWinCallback) {
+    if (op != '=' || !CPP_AT_HAS_ARG(1)) CPP_AT_ERROR("AT+LABWIN=<windows>,<reads/32>");
+    uint32_t windows, r32;
+    CPP_AT_TRY_ARG2NUM(0, windows);
+    CPP_AT_TRY_ARG2NUM(1, r32);
+    if (windows < 2 || windows > 2 * kLabBufWords || (windows & 1)) CPP_AT_ERROR("windows 2-%lu even.", (unsigned long)(2 * kLabBufWords));
+    if (r32 < 1 || r32 > 2047) CPP_AT_ERROR("reads/32 1-2047.");
+    const uint32_t shift = bsp.r1090_pulses_pin;
+    uint16_t* win = reinterpret_cast<uint16_t*>(lab_buf);
+    uint32_t irq = save_and_disable_interrupts();
+    uint32_t t0 = timer_hw->timerawl;
+    for (uint32_t i = 0; i < windows; i++) {
+        uint32_t hi = 0;
+        for (uint32_t j = 0; j < r32; j++) {
+            for (uint16_t k = 0; k < 32; k++) hi += (sio_hw->gpio_in >> shift) & 1;
+        }
+        win[i] = hi > 0xFFFF ? 0xFFFF : hi;
+    }
+    uint32_t elapsed = timer_hw->timerawl - t0;
+    restore_interrupts(irq);
+    for (uint32_t i = 0; i < windows / 2; i++) {
+        uint16_t a = win[2 * i], b = win[2 * i + 1];
+        lab_buf[i] = ((uint32_t)a << 16) | b;
+    }
+    CPP_AT_PRINTF("#LWIN,%lu,%lu,%lu\r\n", (unsigned long)windows, (unsigned long)(r32 * 32), (unsigned long)elapsed);
+    LabPrintBuf("#LWW", windows / 2);
+    CPP_AT_SUCCESS();
+}
+
+// AT+LABADC=<input 0-3 or 9=rssi,8=tl>,<n>: n back-to-back ADC conversions with interrupts off (~2 us each).
+// #LADC,<input>,<n>,<sum>,<sumsq>,<min>,<max>,<us> in counts; AT+LABADC=..,..,1 also dumps up to 1536 samples.
+CPP_AT_CALLBACK(ATLabADCCallback) {
+    if (op != '=' || !CPP_AT_HAS_ARG(1)) CPP_AT_ERROR("AT+LABADC=<input|8=tl|9=rssi>,<n>[,<dump>]");
+    uint32_t input, n, dump = 0;
+    CPP_AT_TRY_ARG2NUM(0, input);
+    CPP_AT_TRY_ARG2NUM(1, n);
+    if (CPP_AT_HAS_ARG(2)) CPP_AT_TRY_ARG2NUM(2, dump);
+    if (input == 8) input = bsp.r1090_tl_adc_input;
+    if (input == 9) input = bsp.r1090_rssi_adc_input;
+    if (input > 4 || n < 1 || n > 1000000) CPP_AT_ERROR("bad args");
+    uint16_t* s = reinterpret_cast<uint16_t*>(lab_buf);
+    uint64_t sum = 0, sumsq = 0;
+    uint32_t mn = 0xFFFF, mx = 0;
+    uint32_t irq = save_and_disable_interrupts();
+    while (!(adc_hw->cs & ADC_CS_READY_BITS)) tight_loop_contents();
+    adc_select_input(input);
+    uint32_t t0 = timer_hw->timerawl;
+    for (uint32_t i = 0; i < n; i++) {
+        hw_set_bits(&adc_hw->cs, ADC_CS_START_ONCE_BITS);
+        while (!(adc_hw->cs & ADC_CS_READY_BITS)) tight_loop_contents();
+        uint32_t v = adc_hw->result;
+        sum += v;
+        sumsq += v * v;
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
+        if (i < 2 * kLabBufWords) s[i] = v;
+    }
+    uint32_t elapsed = timer_hw->timerawl - t0;
+    restore_interrupts(irq);
+    CPP_AT_PRINTF("#LADC,%lu,%lu,%llu,%llu,%lu,%lu,%lu\r\n", (unsigned long)input, (unsigned long)n,
+                  (unsigned long long)sum, (unsigned long long)sumsq, (unsigned long)mn, (unsigned long)mx,
+                  (unsigned long)elapsed);
+    if (dump) {
+        uint32_t m = n < 2 * kLabBufWords ? n : 2 * kLabBufWords;
+        for (uint32_t i = 0; i < m / 2; i++) lab_buf[i] = ((uint32_t)s[2 * i] << 16) | s[2 * i + 1];
+        LabPrintBuf("#LAW", m / 2);
+    }
+    CPP_AT_SUCCESS();
+}
+
+// AT+LABTL=<wrap>,<clkdiv_int>,<abs_mv>,<dither_counts>,<nf_freeze>: TL PWM knobs. AT+LABTL? prints them.
+CPP_AT_CALLBACK(ATLabTLCallback) {
+    if (op == '?') {
+        CPP_AT_PRINTF("#LTL,%u,%lu,%d,%u,%lu,%u,%d,%d\r\n", adsbee.lab_tl_wrap,
+                      (unsigned long)((pwm_hw->slice[adsbee.LabTLPWMSlice()].div >> 4)), adsbee.lab_tl_abs_mv,
+                      adsbee.lab_tl_dither, (unsigned long)adsbee.lab_nf_freeze, adsbee.LabTLPWMCount(),
+                      adsbee.GetNoiseFloorMilliVolts(), adsbee.GetTLOffsetMilliVolts());
+        CPP_AT_SUCCESS();
+    }
+    if (op != '=' || !CPP_AT_HAS_ARG(4)) CPP_AT_ERROR("AT+LABTL=<wrap>,<div>,<abs_mv>,<dither>,<nf_freeze>");
+    uint32_t wrap, div, dither, freeze;
+    int32_t abs_mv;
+    CPP_AT_TRY_ARG2NUM(0, wrap);
+    CPP_AT_TRY_ARG2NUM(1, div);
+    CPP_AT_TRY_ARG2NUM(2, abs_mv);
+    CPP_AT_TRY_ARG2NUM(3, dither);
+    CPP_AT_TRY_ARG2NUM(4, freeze);
+    if (wrap < 16 || wrap > 65535 || div < 1 || div > 255) CPP_AT_ERROR("wrap 16-65535, div 1-255");
+    uint16_t slice = adsbee.LabTLPWMSlice();
+    pwm_set_clkdiv_int_frac(slice, div, 0);
+    pwm_set_wrap(slice, wrap);
+    adsbee.lab_tl_wrap = wrap;
+    adsbee.lab_tl_abs_mv = abs_mv;
+    adsbee.lab_tl_dither = dither;
+    adsbee.lab_nf_freeze = freeze;
+    adsbee.LabApplyTL();
+    CPP_AT_SUCCESS();
+}
+#endif  // ADSBEE_LAB_T2083
+
 const CppAT::ATCommandDef_t at_command_list[] = {
+#ifdef ADSBEE_LAB_T2083
+    {.command = "LABDUTY", .min_args = 1, .max_args = 1, .help_string = "Lab: AT+LABDUTY=<ms>", .callback = ATLabDutyCallback},
+    {.command = "LABRAW", .min_args = 1, .max_args = 1, .help_string = "Lab: AT+LABRAW=<words>", .callback = ATLabRawCallback},
+    {.command = "LABWIN", .min_args = 2, .max_args = 2, .help_string = "Lab: AT+LABWIN=<windows>,<reads/32>", .callback = ATLabWinCallback},
+    {.command = "LABADC", .min_args = 2, .max_args = 3, .help_string = "Lab: AT+LABADC=<in>,<n>[,<dump>]", .callback = ATLabADCCallback},
+    {.command = "LABTL", .min_args = 0, .max_args = 5, .help_string = "Lab: AT+LABTL=<wrap>,<div>,<abs_mv>,<dither>,<freeze>", .callback = ATLabTLCallback},
+#endif
     {.command = "ASTERIX_SAC_SIC",
      .min_args = 0,
      .max_args = 2,

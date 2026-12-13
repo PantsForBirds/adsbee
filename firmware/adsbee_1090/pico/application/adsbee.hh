@@ -31,6 +31,16 @@ class ADSBee {
     static constexpr uint16_t kRawRemoteIDPacketQueueDepth = 16;
 
     static constexpr uint16_t kTLMaxPWMCount = 5000;  // Clock is 125MHz, shoot for 25kHz PWM.
+#ifdef ADSBEE_LAB_T2083
+    // Lab t2083: TL PWM wrap (resolution/frequency), absolute TL override (0 = off), dither amplitude in counts.
+    uint16_t lab_tl_wrap = kTLMaxPWMCount;
+    int lab_tl_abs_mv = 0;
+    uint16_t lab_tl_dither = 0;
+    uint32_t lab_nf_freeze = 0;  // 1: stop updating the noise floor estimate.
+    void LabApplyTL();
+    uint16_t LabTLPWMSlice() const { return tl_pwm_slice_; }
+    uint16_t LabTLPWMCount() const { return tl_pwm_count_; }
+#endif
     static constexpr int kVDDMV = 3300;               // [mV] Voltage of positive supply rail.
     static constexpr int kTLOffsetMaxMV = 2000;       // [mV]
     static constexpr int kTLOffsetMinMV = 0;          // [mV]

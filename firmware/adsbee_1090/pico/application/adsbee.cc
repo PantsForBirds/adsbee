@@ -1086,6 +1086,18 @@ void ADSBee::Update1090LED() {
     }
 }
 
+#ifdef ADSBEE_LAB_T2083
+void ADSBee::LabApplyTL() {
+    int tl_mv = lab_tl_abs_mv > 0 ? lab_tl_abs_mv : noise_floor_mv_ + tl_offset_mv_;
+    int32_t count = tl_mv * (int32_t)lab_tl_wrap / kVDDMV;
+    if (lab_tl_dither) count += (int32_t)(get_rand_32() % (2u * lab_tl_dither + 1)) - lab_tl_dither;
+    if (count < 0) count = 0;
+    if (count > lab_tl_wrap) count = lab_tl_wrap;
+    tl_pwm_count_ = count;
+    pwm_set_chan_level(tl_pwm_slice_, tl_pwm_chan_, tl_pwm_count_);
+}
+#endif
+
 void ADSBee::UpdateNoiseFloor() {
     // Periodically sample the RSSI line between packets and low-pass filter it to approximate the noise floor.
     uint32_t timestamp_ms = get_time_since_boot_ms();
@@ -1096,8 +1108,13 @@ void ADSBee::UpdateNoiseFloor() {
 
     // Refresh the trigger level PWM duty cycle every pass, even when the sample below gets skipped, so that a change
     // to the TL offset always takes effect promptly.
+#ifdef ADSBEE_LAB_T2083
+    LabApplyTL();
+    if (lab_nf_freeze) return;
+#else
     tl_pwm_count_ = (noise_floor_mv_ + tl_offset_mv_) * kTLMaxPWMCount / kVDDMV;
     pwm_set_chan_level(tl_pwm_slice_, tl_pwm_chan_, tl_pwm_count_);
+#endif
 
     // Snapshot the demod begin timestamp before checking the demod pins so that a demodulation starting anywhere
     // between here and the end of the ADC conversion is caught by the comparison after the sample.
