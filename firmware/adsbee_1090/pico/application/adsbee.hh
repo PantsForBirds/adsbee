@@ -20,7 +20,6 @@
 #include "spi_coprocessor.hh"
 #include "sync_pulse_service.hh"
 #include "stdint.h"
-#include "tl_duty_learner.hh"
 #include "tl_learner.hh"
 
 class ADSBee {
@@ -36,13 +35,6 @@ class ADSBee {
     static constexpr int kTLOffsetMaxMV = 2000;       // [mV]
     static constexpr int kTLOffsetMinMV = 0;          // [mV]
     static constexpr uint32_t kStatusLEDOnMs = 1;
-
-    static constexpr uint16_t kTLLearningNumCycles =
-        60;  // Number of simulated annealing cycles for learning trigger level (20 s each, see TLLearner).
-    static constexpr uint16_t kTLLearningStartTemperatureMV =
-        1000;  // [mV] Starting value for simulated annealing temperature when learning triger level. This corresponds
-               // to the maximum value that the trigger level could be moved (up or down) when exploring a neighbor
-               // state.
 
     static constexpr uint16_t kTLDutyReadsPerSample =
         32;  // Comparator output reads per between-frame duty sample (about 2.5us, taken with each noise floor sample).
@@ -255,28 +247,16 @@ class ADSBee {
     int GetNoiseFloorMilliVolts();
 
     /**
-     * Get the current temperature used in learning trigger level (simulated annealing). A temperature of 0 means
-     * learning has completed.
-     * @retval Current temperature used for simulated annealing, in milliVolts.
-     */
-    uint16_t GetTLLearningTemperatureMV() { return tl_learner_.GetTemperatureMV(); }
-
-    /**
      * Trigger level learning state, for AT+TL_OFFSET? while learning.
      */
     const TLLearner &GetTLLearner() const { return tl_learner_; }
 
     /**
-     * Duty-target trigger level learning state, for AT+TL_OFFSET? while learning.
+     * Start learning the trigger level offset from the comparator's between-frame duty (see TLLearner): the lowest
+     * offset in [tl_min_mv, tl_max_mv] whose between-frame HI fraction is at most target_permille. Takes 3-30 s.
+     * Setting an offset stops learning; the learned offset is applied but not saved.
      */
-    const TLDutyLearner &GetTLDutyLearner() const { return tl_duty_learner_; }
-
-    /**
-     * Start learning the trigger level offset from the comparator's between-frame duty (see TLDutyLearner): the
-     * lowest offset in [tl_min_mv, tl_max_mv] whose between-frame HI fraction is at most target_permille. Takes
-     * about half a minute. Stops the annealing learner if it runs.
-     */
-    void StartTLDutyLearning(uint16_t target_permille, int tl_min_mv, int tl_max_mv);
+    void StartTLLearning(uint16_t target_permille, int tl_min_mv, int tl_max_mv);
 
     /**
      * Comparator HI fraction between frames over the last full second, in permille, and the reads it came from.
@@ -507,22 +487,6 @@ class ADSBee {
         return true;
     }
 
-    /**
-     * Start learning the trigger level through Simulated Annealing. Will begin kTLLearningNumCycles annealing cycles
-     * (about 20 minutes in all). Can be provided with maximum and minimum
-     * trigger level bounds to allow a narrower search.
-     * @param[in] tl_learning_num_cycles Number of cycles to use while annealing trigger level (sets the amount that the
-     * annealing temperature is decreased each cycle). Optional, defaults to kTLLearningNumCycles.
-     * @param[in] tl_learning_start_temperature_mv Annealing temperature to start with, in mV.
-     * @param[in] tl_min_mv Minimum trigger level to use while learning, in milliVolts. Optional, defaults to full scale
-     * (kTLMinMV).
-     * @param[in] tl_max_mv Maximum trigger level to use while learning, in milliVolts. Optional, defaults to full scale
-     * (kTLMaxMV).
-     */
-    void StartTLLearning(uint16_t tl_learning_num_cycles = kTLLearningNumCycles,
-                         uint16_t tl_learning_start_temperature_mv = kTLLearningStartTemperatureMV,
-                         int tl_min_mv = kTLOffsetMinMV, int tl_max_mv = kTLOffsetMaxMV);
-
     // Raw packet intake queues.
     PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue = PFBQueue<RawSubGHzPacket>(
         {.buf_len_num_elements = kRawSubGHzPacketQueueDepth, .buffer = raw_uat_adsb_packet_queue_buffer_});
@@ -548,7 +512,7 @@ class ADSBee {
     void Update1090LED();
     void UpdateNoiseFloor();
     void UpdateRxPosition();
-    void UpdateTLLearning(uint32_t valid_frames);
+    void UpdateTLLearning();
 
     ADSBeeConfig config_;
 
@@ -624,7 +588,6 @@ class ADSBee {
     uint16_t tl_adc_counts_ = 0;
 
     TLLearner tl_learner_;
-    TLDutyLearner tl_duty_learner_;
     // Between-frame comparator reads (UpdateNoiseFloor(), main loop): this second's counts and the last second's duty.
     uint32_t comparator_duty_samples_ = 0;
     uint32_t comparator_duty_hi_samples_ = 0;

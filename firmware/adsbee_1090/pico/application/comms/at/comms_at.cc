@@ -2392,12 +2392,12 @@ CPP_AT_CALLBACK(CommsManager::ATTLReadCallback) {
  * AT+TL_OFFSET Callback
  * AT+TL_OFFSET=<tl_offset_mv>
  *  tl_offset_mv = Trigger Level Offset, in milliVolts.
- * AT+TL_OFFSET=LEARN
- *  Learn the offset from the number of valid frames received (about 20 minutes). Setting an offset stops learning.
+ * AT+TL_OFFSET=LEARN[,<target_permille>[,<min_mv>,<max_mv>]]
+ *  Learn the offset: the lowest one in [min_mv, max_mv] (default 450-900) whose between-frame comparator HI fraction
+ *  is at most target_permille (default 150), 3-30 s. Applied, not saved. Setting an offset stops learning.
  * AT+TL_OFFSET?
- * +TL_OFFSET=<tl_offset_mv>mV (<dBm> dBm)[,LEARNING,<cycle>/<num_cycles>,<best_offset_mv>mV]
- * AT+TL_OFFSET=LEARN_DUTY[,<target_permille>[,<min_mv>,<max_mv>]]
- * +TL_OFFSET=<tl_offset_mv>mV (<dBm> dBm),LEARNING_DUTY,<step>,<last_duty_permille>,<target_permille>
+ * +TL_OFFSET=<tl_offset_mv>mV (<dBm> dBm)[,LEARNING,<step>,<last_duty_permille>,<target_permille>]
+ * AT+TL_OFFSET?DUTY
  * +TL_OFFSET=<tl_offset_mv>mV (<dBm> dBm),DUTY,<duty_permille>   (not learning: between-frame HI over the last second)
  */
 CPP_AT_CALLBACK(CommsManager::ATTLSetCallback) {
@@ -2406,16 +2406,11 @@ CPP_AT_CALLBACK(CommsManager::ATTLSetCallback) {
             // AT+TL_SET value query.
             int tl_mv = adsbee.GetTLOffsetMilliVolts();
             const TLLearner &learner = adsbee.GetTLLearner();
-            const TLDutyLearner &duty_learner = adsbee.GetTLDutyLearner();
             if (learner.IsActive()) {
-                // Offset being tried, then learning progress and the best offset so far.
-                CPP_AT_CMD_PRINTF("=%dmV (%d dBm),LEARNING,%u/%u,%dmV\r\n", tl_mv, adsbee.AD8313MilliVoltsTodBm(tl_mv),
-                                  learner.GetCycle(), learner.GetNumCycles(), learner.GetAcceptedOffsetMV());
-            } else if (duty_learner.IsActive()) {
                 // Offset being tried, candidates judged so far, the last one's HI fraction and the target (permille).
-                CPP_AT_CMD_PRINTF("=%dmV (%d dBm),LEARNING_DUTY,%u,%u,%u\r\n", tl_mv,
-                                  adsbee.AD8313MilliVoltsTodBm(tl_mv), duty_learner.GetStep(),
-                                  duty_learner.GetLastDutyPermille(), duty_learner.GetConfig().target_permille);
+                CPP_AT_CMD_PRINTF("=%dmV (%d dBm),LEARNING,%u,%u,%u\r\n", tl_mv, adsbee.AD8313MilliVoltsTodBm(tl_mv),
+                                  learner.GetStep(), learner.GetLastDutyPermille(),
+                                  learner.GetConfig().target_permille);
             } else if (CPP_AT_HAS_ARG(0) && args[0].compare("DUTY") == 0) {
                 CPP_AT_CMD_PRINTF("=%dmV (%d dBm),DUTY,%u\r\n", tl_mv, adsbee.AD8313MilliVoltsTodBm(tl_mv),
                                   adsbee.GetComparatorDutyPermille());
@@ -2429,11 +2424,8 @@ CPP_AT_CALLBACK(CommsManager::ATTLSetCallback) {
             // Attempt setting LO TL value, in milliVolts, if first argument is not blank.
             if (CPP_AT_HAS_ARG(0)) {
                 if (args[0].compare("LEARN") == 0) {
-                    // Starting a new trigger level learning session.
-                    adsbee.StartTLLearning();
-                } else if (args[0].compare("LEARN_DUTY") == 0) {
-                    // Duty-target learning: lowest offset in [min, max] with the between-frame HI fraction <= target.
-                    TLDutyLearner::Config defaults;
+                    // Lowest offset in [min, max] with the between-frame HI fraction <= target.
+                    TLLearner::Config defaults;
                     uint16_t target_permille = defaults.target_permille;
                     int min_mv = defaults.min_offset_mv, max_mv = defaults.max_offset_mv;
                     if (CPP_AT_HAS_ARG(1)) CPP_AT_TRY_ARG2NUM(1, target_permille);
@@ -2444,7 +2436,7 @@ CPP_AT_CALLBACK(CommsManager::ATTLSetCallback) {
                         CPP_AT_ERROR("Need %d <= min_mv <= max_mv <= %d.", ADSBee::kTLOffsetMinMV,
                                      ADSBee::kTLOffsetMaxMV);
                     }
-                    adsbee.StartTLDutyLearning(target_permille, min_mv, max_mv);
+                    adsbee.StartTLLearning(target_permille, min_mv, max_mv);
                 } else {
                     // Assigning trigger level manually.
                     uint16_t new_tl_offset_mv;
@@ -3032,9 +3024,9 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .max_args = 4,
      .help_string = "Set minimum trigger level offset (trigger level distance above noise floor) for RF power "
                     "detector.\r\n\tAT+TL_OFFSET=<tl_offset_mv>\r\n"
-                    "\tLearn it from received traffic (about 20 minutes).\r\n\tAT+TL_OFFSET=LEARN\r\n"
-                    "\tLearn it from the comparator's between-frame duty (about 30 s; default 150 permille, 450-900 "
-                    "mV).\r\n\tAT+TL_OFFSET=LEARN_DUTY[,<target_permille>[,<min_mv>,<max_mv>]]\r\n"
+                    "\tLearn it: lowest offset with the comparator HI at most target_permille between frames (default "
+                    "150, 450-900 mV, 3-30 s; AT+SETTINGS=SAVE keeps it).\r\n"
+                    "\tAT+TL_OFFSET=LEARN[,<target_permille>[,<min_mv>,<max_mv>]]\r\n"
                     "\tQuery with the between-frame HI fraction over the last second.\r\n\tAT+TL_OFFSET?DUTY\r\n"
                     "\tQuery trigger level offset.\r\n\tAT+TL_OFFSET?\r\n\t+TL_OFFSET=<tl_offset_mv>.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATTLSetCallback, comms_manager)},
