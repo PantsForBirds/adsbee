@@ -7,152 +7,145 @@
 
 namespace {
 
-// Valid frames per second for a trigger level offset: peaks at peak_mv, falls off on both sides.
-float FramesAt(int offset_mv, int peak_mv = 450) {
-    float x = (offset_mv - peak_mv) / 300.0f;
-    return 150.0f * expf(-x * x);
+// Between-frame comparator HI fraction at a TL offset: Gaussian noise around LEVEL with width sigma_mv (in offset mV),
+// as measured on 1090U boards (rev D sigma ~534 mV, rev G ~208 mV).
+double DutyAt(int offset_mv, double sigma_mv) { return 0.5 * std::erfc(offset_mv / (sigma_mv * std::sqrt(2.0))); }
+
+// Offset where DutyAt() equals target (permille).
+double OffsetForDuty(double target_permille, double sigma_mv) {
+    double lo = 0, hi = 5000;
+    for (int i = 0; i < 60; i++) {
+        double mid = (lo + hi) / 2;
+        (DutyAt(static_cast<int>(mid), sigma_mv) * 1000 > target_permille ? lo : hi) = mid;
+    }
+    return hi;
 }
+
+struct LearnRun {
+    int result_mv = 0;
+    int seconds = 0;
+};
 
 /**
- * Runs learning to the end, one Update per second. Traffic scales every second's frames by
- * traffic(second); Poisson noise on top.
+ * Runs learning to the end. samples_per_second(second) reads per second; reads come in correlated bursts, so the
+ * binomial draw uses 1/8 of them and scales up.
  */
-template <typename Traffic>
-int RunLearning(TLLearner &learner, int start_mv, const TLLearner::Config &config, uint32_t seed, Traffic traffic,
-                int *seconds_out = nullptr) {
+template <typename Samples>
+LearnRun RunLearning(TLLearner &learner, const TLLearner::Config &config, double sigma_mv, uint32_t seed,
+                Samples samples_per_second) {
     std::mt19937 rng(seed);
-    int offset = learner.Start(start_mv, config);
-    int seconds = 0;
-    while (learner.IsActive() && seconds < 100000) {
-        float mean = FramesAt(offset) * traffic(seconds);
-        uint32_t frames = std::poisson_distribution<uint32_t>(mean)(rng);
-        offset = learner.Update(frames, rng(), rng());
-        EXPECT_GE(offset, config.min_offset_mv);
-        EXPECT_LE(offset, config.max_offset_mv);
-        seconds++;
+    LearnRun run;
+    int offset = learner.Start(config);
+    while (learner.IsActive() && run.seconds < 10000) {
+        uint32_t n = samples_per_second(run.seconds);
+        uint32_t hi = 8 * std::binomial_distribution<uint32_t>(n / 8, DutyAt(offset, sigma_mv))(rng);
+        offset = learner.Update(n, hi);
+        EXPECT_GE(offset, learner.GetConfig().min_offset_mv);
+        EXPECT_LE(offset, learner.GetConfig().max_offset_mv);
+        run.seconds++;
     }
-    if (seconds_out) *seconds_out = seconds;
     EXPECT_FALSE(learner.IsActive());
-    return offset;
+    run.result_mv = offset;
+    EXPECT_EQ(offset, learner.GetResultOffsetMV());
+    return run;
 }
 
-float Steady(int) { return 1.0f; }
+uint32_t Normal(int) { return 32000; }  // 1000 noise floor samples per second, 32 reads each.
 
 }  // namespace
 
-TEST(TLLearner, StartsFromTheOffsetInUse) {
-    TLLearner learner;
-    EXPECT_EQ(learner.Start(600, {}), 600);
-    EXPECT_TRUE(learner.IsActive());
-    EXPECT_EQ(learner.GetAcceptedOffsetMV(), 600);
-    EXPECT_EQ(learner.GetTemperatureMV(), 1000);
-}
-
-TEST(TLLearner, ConvergesNearThePeak) {
+TEST(TLLearner, NoisyBoardLandsAtTargetDuty) {
+    // Rev D board: the target lies inside the bounds.
+    TLLearner::Config config;
+    double expected = OffsetForDuty(config.target_permille, 534);  // ~553 mV.
     for (uint32_t seed = 1; seed <= 20; seed++) {
         TLLearner learner;
-        int result = RunLearning(learner, 600, {}, seed, Steady);
-        EXPECT_NEAR(result, 450, 120) << "seed " << seed;
+        LearnRun run = RunLearning(learner, config, 534, seed, Normal);
+        // Duty estimates carry ~0.4 % noise (~10 mV of offset near the target); a flipped judgment costs one step.
+        EXPECT_NEAR(run.result_mv, expected, 25) << "seed " << seed;
+        EXPECT_LE(run.seconds, 40);
+        EXPECT_GE(learner.GetStep(), 3);
     }
 }
 
-TEST(TLLearner, ConvergesWhileTrafficChanges) {
-    // Traffic halves and recovers over the run, with a 20 % swing every few minutes.
-    auto traffic = [](int s) { return 0.75f + 0.25f * cosf(s / 600.0f) + 0.2f * sinf(s / 97.0f); };
-    for (uint32_t seed = 1; seed <= 20; seed++) {
-        TLLearner learner;
-        int result = RunLearning(learner, 900, {}, seed, traffic);
-        EXPECT_NEAR(result, 450, 150) << "seed " << seed;
-    }
-}
-
-TEST(TLLearner, TakesTheConfiguredTime) {
+TEST(TLLearner, QuietBoardStopsAtFloor) {
+    // Rev G board on a quiet bench: 15 % would be ~265 mV, below the 450 mV floor.
+    TLLearner::Config config;
     TLLearner learner;
-    int seconds = 0;
-    RunLearning(learner, 600, {.num_cycles = 10, .seconds_per_cycle = 6, .start_temperature_mv = 100}, 3, Steady,
-                &seconds);
-    EXPECT_EQ(seconds, 1 + 10 * 6);  // One settling second, then the cycles.
-    EXPECT_EQ(learner.GetCycle(), 10);
-    EXPECT_EQ(learner.GetTemperatureMV(), 0);
+    LearnRun run = RunLearning(learner, config, 208, 7, Normal);
+    EXPECT_EQ(run.result_mv, 450);
+    EXPECT_EQ(learner.GetStep(), 1);  // Only the floor was judged.
+    EXPECT_LE(run.seconds, 3);
 }
 
-TEST(TLLearner, EndsAfterTheConfiguredCyclesWhateverTheTemperature) {
-    // The default schedule doesn't divide evenly, and here there are more cycles than millivolts.
-    TLLearner::Config many_cycles = {.num_cycles = 500, .seconds_per_cycle = 2, .start_temperature_mv = 100};
-    for (TLLearner::Config config : {TLLearner::Config{}, many_cycles}) {
-        TLLearner learner;
-        int seconds = 0;
-        RunLearning(learner, 600, config, 4, Steady, &seconds);
-        EXPECT_EQ(seconds, 1 + config.num_cycles * config.seconds_per_cycle);
-        EXPECT_EQ(learner.GetCycle(), config.num_cycles);
-    }
-}
-
-TEST(TLLearner, AlternatesTheTwoOffsets) {
+TEST(TLLearner, VeryNoisyBoardStopsAtCap) {
+    TLLearner::Config config;
     TLLearner learner;
-    std::mt19937 rng(5);
-    learner.Start(500, {.seconds_per_cycle = 6});
-    int candidate = learner.Update(100, rng(), rng());  // Settling second.
-    EXPECT_EQ(candidate, learner.GetCandidateOffsetMV());
-    int expected[] = {500, candidate, 500, candidate, 500};
-    for (int e : expected) {
-        EXPECT_EQ(learner.Update(100, rng(), rng()), e);
-    }
+    LearnRun run = RunLearning(learner, config, 2000, 3, Normal);
+    EXPECT_EQ(run.result_mv, 900);
+    EXPECT_EQ(learner.GetStep(), 2);  // Floor, then cap.
 }
 
-TEST(TLLearner, StaysInsideBounds) {
-    // Large steps near the lower bound must clamp to it, not wrap to the upper bound.
+TEST(TLLearner, CustomTargetAndBounds) {
+    TLLearner::Config config;
+    config.target_permille = 50;
+    config.min_offset_mv = 300;
+    config.max_offset_mv = 1200;
+    double expected = OffsetForDuty(50, 534);  // ~878 mV.
     TLLearner learner;
-    TLLearner::Config config = {.num_cycles = 50, .seconds_per_cycle = 2, .start_temperature_mv = 1000,
-                                .min_offset_mv = 200, .max_offset_mv = 900};
-    RunLearning(learner, 250, config, 6, Steady);
+    LearnRun run = RunLearning(learner, config, 534, 11, Normal);
+    EXPECT_NEAR(run.result_mv, expected, 20);
 }
 
-TEST(TLLearner, ClampsTheStartingOffset) {
+TEST(TLLearner, BusyReceiverMeasuresLonger) {
+    // Few between-frame samples (receiver busy): each candidate keeps measuring until it has min_samples.
+    TLLearner::Config config;
     TLLearner learner;
-    EXPECT_EQ(learner.Start(50, {.min_offset_mv = 200, .max_offset_mv = 900}), 200);
+    LearnRun run = RunLearning(learner, config, 534, 5, [](int) { return 500u; });
+    EXPECT_NEAR(run.result_mv, OffsetForDuty(config.target_permille, 534), 40);
+    EXPECT_GT(run.seconds, 30);  // Normal sampling finishes in ~24 s.
 }
 
-TEST(TLLearner, StepsDownAsOftenAsUp) {
-    // Equal frames: every candidate is accepted, so the accepted offset follows the proposal steps.
+TEST(TLLearner, NoSamplesErrsHigh) {
+    // No between-frame samples at all: candidates count as above target, so learning ends at the cap, in bounded time.
+    TLLearner::Config config;
     TLLearner learner;
-    std::mt19937 rng(7);
-    learner.Start(1000, {.num_cycles = 200, .seconds_per_cycle = 2, .start_temperature_mv = 200});
-    int ups = 0, downs = 0, previous = learner.GetAcceptedOffsetMV();
-    while (learner.IsActive()) {
-        learner.Update(100, rng(), rng());
-        int accepted = learner.GetAcceptedOffsetMV();
-        if (accepted > previous) ups++;
-        if (accepted < previous) downs++;
-        previous = accepted;
-    }
-    EXPECT_GT(downs, 60);
-    EXPECT_GT(ups, 60);
+    LearnRun run = RunLearning(learner, config, 534, 9, [](int) { return 0u; });
+    EXPECT_EQ(run.result_mv, 900);
+    EXPECT_LE(run.seconds, 2 * (config.settle_seconds + config.measure_seconds + config.max_extra_seconds));
+    EXPECT_EQ(learner.GetLastDutyPermille(), 1000);
 }
 
-TEST(TLLearner, RejectsAMuchWorseCandidateWhenCold) {
+TEST(TLLearner, SettleSecondIsNotCounted) {
+    // A huge HI count in the settle second must not move the judgment.
+    TLLearner::Config config;
     TLLearner learner;
-    learner.Start(500, {.num_cycles = 1, .seconds_per_cycle = 2, .start_temperature_mv = 10});
-    learner.Update(0, 0, 0);                                 // Settling; candidate = 500 - 10.
-    learner.Update(10, 0, 0);                                // Candidate second: few frames.
-    EXPECT_EQ(learner.Update(70000, 0, 0xFFFFFFFF), 500);    // Accepted second: many (above int16).
+    EXPECT_EQ(learner.Start(config), 450);
+    EXPECT_EQ(learner.Update(32000, 32000), 450);  // Settle second: ignored.
+    EXPECT_EQ(learner.Update(32000, 0), 450);      // Measured 1 of 2.
+    EXPECT_EQ(learner.Update(32000, 0), 450);      // Judged: meets the target at the floor.
     EXPECT_FALSE(learner.IsActive());
+    EXPECT_EQ(learner.GetResultOffsetMV(), 450);
+    EXPECT_EQ(learner.GetLastDutyPermille(), 0);
 }
 
-TEST(TLLearner, AcceptsABetterCandidate) {
+TEST(TLLearner, StopAndRestart) {
+    TLLearner::Config config;
     TLLearner learner;
-    learner.Start(500, {.num_cycles = 1, .seconds_per_cycle = 2, .start_temperature_mv = 10});
-    learner.Update(0, 3, 0);                                 // Settling; candidate = 500 - 10 + 3.
-    EXPECT_EQ(learner.GetCandidateOffsetMV(), 493);
-    learner.Update(70000, 0, 0xFFFFFFFF);                    // Candidate second.
-    EXPECT_EQ(learner.Update(60000, 0, 0xFFFFFFFF), 493);    // Accepted second.
-}
-
-TEST(TLLearner, StopEndsLearning) {
-    TLLearner learner;
-    learner.Start(500, {});
+    learner.Start(config);
+    learner.Update(32000, 16000);
     learner.Stop();
     EXPECT_FALSE(learner.IsActive());
-    EXPECT_EQ(learner.GetTemperatureMV(), 0);
-    EXPECT_EQ(learner.Update(1000, 1, 1), 500);
+    EXPECT_EQ(learner.Update(32000, 0), learner.GetResultOffsetMV());  // Idle: no change.
+    LearnRun run = RunLearning(learner, config, 534, 2, Normal);
+    EXPECT_NEAR(run.result_mv, OffsetForDuty(config.target_permille, 534), 25);
+}
+
+TEST(TLLearner, InvertedBoundsCollapse) {
+    TLLearner::Config config;
+    config.min_offset_mv = 700;
+    config.max_offset_mv = 500;
+    TLLearner learner;
+    LearnRun run = RunLearning(learner, config, 534, 4, Normal);
+    EXPECT_EQ(run.result_mv, 700);
 }
