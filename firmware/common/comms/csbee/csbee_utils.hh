@@ -4,8 +4,8 @@
 #include "stdio.h"
 
 // CSBee protocol version reported in #S; the datasheets' "CSBee Protocol Version History" lists what each one changed.
-// 3: is_non_transponder (#A), UAT address qualifier (#U), is_utc_coupled (#U), ADS-L and Remote ID Message (#R).
-// Firmware before #R wrote the version 3 format but reported 2, so no device ever reported 3 without #R.
+// 3: is_non_transponder (#A), UAT address qualifier (#U), is_utc_coupled (#U), ADS-L Message (#L), Remote ID Message
+// (#R). Firmware before #L/#R wrote the version 3 format but reported 2, so no device ever reported 3 without them.
 const uint16_t kCSBeeProtocolVersion = 3;
 
 const uint16_t kCSBeeMessageStrMaxLen = 200;
@@ -266,12 +266,12 @@ inline int16_t AppendCSBeeCRC(char message_buf[], int num_chars) {
 }
 
 /**
- * Writes an ADS-L sender as a CSBee #R sentence (SRC = ADSL). String buffer must be of length kCSBeeMessageStrMaxLen.
+ * Writes an ADS-L sender as a CSBee #L sentence. String buffer must be of length kCSBeeMessageStrMaxLen.
  * @retval Number of characters written, negative on an encoding error, or kCSBeeMessageStrMaxLen if truncated.
  */
 inline int16_t WriteCSBeeADSLAircraftMessageStr(char message_buf[], const ADSLAircraft& aircraft) {
-    // #R:ADDR,SRC,ADDR_TYPE,FLAGS,ID,ID_TYPE,TYPE,ECAT,LAT,LON,GNSS_ALT,HEIGHT,HEIGHT_REF,DIR,SPEED,GNSS_VRATE,STATUS,
-    //    EMERG,NICNAC,VERSION,OP_ID,OP_LAT,OP_LON,OP_ALT,SIGS,SIGQ,FPS,CRC\r\n
+    // #L:ADDR,ADDR_TYPE,FLAGS,TYPE,ECAT,LAT,LON,GNSS_ALT,DIR,SPEED,GNSS_VRATE,STATUS,EMERG,NICNAC,VERSION,SIGS,SIGQ,FPS,
+    //    CRC\r\n
     // NICNAC as in #A and #U; ADS-L has no barometric integrity (NIC_baro 0).
     uint16_t nicnac = ((aircraft.source_integrity_level & 0b11) << 14) | ((aircraft.vertical_accuracy & 0b11) << 12) |
                       ((aircraft.GetNACp() & 0b1111) << 8) | ((aircraft.velocity_accuracy & 0b111) << 5) |
@@ -282,7 +282,7 @@ inline int16_t WriteCSBeeADSLAircraftMessageStr(char message_buf[], const ADSLAi
     FormatAWBDeg(lon_str, sizeof(lon_str), aircraft.longitude_awb, 5);
 
     int num_chars = snprintf(message_buf, kCSBeeMessageStrMaxLen,
-                             "#R:%06lX,ADSL,%u,%lX,,,%u,%d,%s,%s,%ld,,,%.0f,%ld,%ld,%u,%u,%X,%u,,,,,%d,%d,%u,",
+                             "#L:%06lX,%u,%lX,%u,%d,%s,%s,%ld,%.0f,%ld,%ld,%u,%u,%X,%u,%d,%d,%u,",
                              (unsigned long)(aircraft.address & 0xFFFFFF),  // ADDR
                              aircraft.address_mapping,                      // ADDR_TYPE
                              (unsigned long)aircraft.flags,                 // FLAGS
@@ -304,10 +304,12 @@ inline int16_t WriteCSBeeADSLAircraftMessageStr(char message_buf[], const ADSLAi
 }
 
 /**
- * Writes a Remote ID drone as a CSBee #R sentence (SRC = RID). String buffer must be of length kCSBeeMessageStrMaxLen.
+ * Writes a Remote ID drone as a CSBee #R sentence. String buffer must be of length kCSBeeMessageStrMaxLen.
  * @retval Number of characters written, negative on an encoding error, or kCSBeeMessageStrMaxLen if truncated.
  */
 inline int16_t WriteCSBeeRemoteIDAircraftMessageStr(char message_buf[], const RemoteIDAircraft& aircraft) {
+    // #R:ADDR,FLAGS,ID,ID_TYPE,TYPE,LAT,LON,GNSS_ALT,HEIGHT,HEIGHT_REF,DIR,SPEED,GNSS_VRATE,STATUS,OP_ID,OP_LAT,OP_LON,
+    //    OP_ALT,SIGS,FPS,CRC\r\n
     char id_str[RemoteIDAircraft::kIDLenChars + 1], operator_id_str[RemoteIDAircraft::kIDLenChars + 1];
     CopyCSBeeTextField(id_str, sizeof(id_str), aircraft.uas_id, RemoteIDAircraft::kIDLenChars);
     CopyCSBeeTextField(operator_id_str, sizeof(operator_id_str), aircraft.operator_id, RemoteIDAircraft::kIDLenChars);
@@ -320,26 +322,25 @@ inline int16_t WriteCSBeeRemoteIDAircraftMessageStr(char message_buf[], const Re
     FormatAWBDeg(op_lon_str, sizeof(op_lon_str), aircraft.operator_longitude_awb, 5);
 
     int num_chars = snprintf(message_buf, kCSBeeMessageStrMaxLen,
-                             "#R:%06lX,RID,,%lX,%s,%u,%u,%d,%s,%s,%ld,%ld,%u,%.0f,%ld,%ld,%u,,,,%s,%s,%s,%ld,%d,,%u,",
-                             (unsigned long)(aircraft.address & 0xFFFFFF),     // ADDR
-                             (unsigned long)aircraft.flags,                    // FLAGS
-                             id_str,                                           // ID
-                             aircraft.uas_id_type,                             // ID_TYPE
-                             aircraft.ua_type,                                 // TYPE
-                             ADSBTypes::kEmitterCategoryUnmannedAerialVehicle,  // ECAT
-                             lat_str, lon_str,                                 // LAT, LON
-                             (long)aircraft.gnss_altitude_ft,                  // GNSS_ALT
-                             (long)aircraft.height_above_takeoff_ft,           // HEIGHT
-                             aircraft.height_type,                             // HEIGHT_REF
-                             aircraft.direction_deg,                           // DIR
-                             (long)aircraft.speed_kts,                         // SPEED
-                             (long)aircraft.gnss_vertical_rate_fpm,            // GNSS_VRATE
-                             aircraft.operational_status,                      // STATUS
-                             operator_id_str,                                  // OP_ID
-                             op_lat_str, op_lon_str,                           // OP_LAT, OP_LON
-                             (long)aircraft.operator_altitude_geo_ft,          // OP_ALT
-                             aircraft.last_message_signal_strength_dbm,        // SIGS
-                             aircraft.metrics.valid_frames);                   // FPS
+                             "#R:%06lX,%lX,%s,%u,%u,%s,%s,%ld,%ld,%u,%.0f,%ld,%ld,%u,%s,%s,%s,%ld,%d,%u,",
+                             (unsigned long)(aircraft.address & 0xFFFFFF),  // ADDR
+                             (unsigned long)aircraft.flags,                 // FLAGS
+                             id_str,                                        // ID
+                             aircraft.uas_id_type,                          // ID_TYPE
+                             aircraft.ua_type,                              // TYPE
+                             lat_str, lon_str,                              // LAT, LON
+                             (long)aircraft.gnss_altitude_ft,               // GNSS_ALT
+                             (long)aircraft.height_above_takeoff_ft,        // HEIGHT
+                             aircraft.height_type,                          // HEIGHT_REF
+                             aircraft.direction_deg,                        // DIR
+                             (long)aircraft.speed_kts,                      // SPEED
+                             (long)aircraft.gnss_vertical_rate_fpm,         // GNSS_VRATE
+                             aircraft.operational_status,                   // STATUS
+                             operator_id_str,                               // OP_ID
+                             op_lat_str, op_lon_str,                        // OP_LAT, OP_LON
+                             (long)aircraft.operator_altitude_geo_ft,       // OP_ALT
+                             aircraft.last_message_signal_strength_dbm,     // SIGS
+                             aircraft.metrics.valid_frames);                // FPS
     return AppendCSBeeCRC(message_buf, num_chars);
 }
 

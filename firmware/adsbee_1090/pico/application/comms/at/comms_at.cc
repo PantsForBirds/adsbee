@@ -1924,7 +1924,7 @@ CPP_AT_HELP_CALLBACK(CommsManager::ATProtocolOutHelpCallback) {
     for (uint16_t protocol = 0; protocol < SettingsManager::kNumProtocols; protocol++) {
         CPP_AT_PRINTF("\r\n\t\t%s ", SettingsManager::kReportingProtocolStrs[protocol]);
     }
-    CPP_AT_PRINTF("\r\n\tCSBEE writes CSBee protocol version %u (#A, #U, #R, #S).", kCSBeeProtocolVersion);
+    CPP_AT_PRINTF("\r\n\tCSBEE writes CSBee protocol version %u (#A, #U, #L, #R, #S).", kCSBeeProtocolVersion);
     CPP_AT_PRINTF("\r\n\tQuery the reporting protocol used on all interfaces:\r\n");
     CPP_AT_PRINTF("\tAT+PROTOCOL_OUT?\r\n\tPROTOCOL_OUT=<iface>,<protocol>\r\n\t...\r\n");
 }
@@ -2965,7 +2965,7 @@ const CppAT::ATCommandDef_t at_command_list[] = {
      .help_string = "AT+SUBG_MODE=<mode [UAT_RX ADSL_RX_868_2 ADSL_RX_868_4]>\r\n\tSet the Sub-GHz receiver protocol mode. "
                     "UAT_RX receives 978MHz UAT ADS-B and ground uplink messages. ADSL_RX_868_2 and ADSL_RX_868_4 receive "
                     "ADS-L on 868.2 or 868.4 MHz (senders alternate between the two, so one channel hears about half "
-                    "of their messages). ADS-L senders are reported in CSBEE (#R), MAVLINK, GDL90, AIRCRAFT_JSON and "
+                    "of their messages). ADS-L senders are reported in CSBEE (#L), MAVLINK, GDL90, AIRCRAFT_JSON and "
                     "ASTERIX. Takes effect immediately; persist with AT+SETTINGS=SAVE.\r\n\t"
                     "AT+SUBG_MODE?\r\n\tQuery the current mode.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATSubGModeCallback, comms_manager)},

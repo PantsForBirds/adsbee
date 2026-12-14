@@ -233,7 +233,7 @@ What each output protocol carries (ADS-L needs `AT+SUBG_MODE=ADSL_RX_868_2` or `
 
 | Protocol | Mode S / ADS-B | UAT | ADS-L | Remote ID |
 |---|---|---|---|---|
-| CSBEE | `#A` | `#U` | `#R`, source `ADSL` | `#R`, source `RID` |
+| CSBEE | `#A` | `#U` | `#L` | `#R` |
 | MAVLINK1, MAVLINK2 | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE`, emitter type UAV |
 | GDL90 | Traffic Report | Traffic Report | Traffic Report, with a position | Traffic Report, with a position |
 | AIRCRAFT_JSON | Yes | Yes | `type` `adsl` | `type` `remote_id` |

@@ -245,7 +245,7 @@ TEST(CSBeeUtils, CSBeeStatisticsMessage) {
     printf("%s\r\n", message_view.data());
     std::string_view token = GetNextToken(&message_view);
 
-    // Version 3 (with #R) as in the datasheets' CSBee Protocol Version History.
+    // Version 3 (with #L and #R) as in the datasheets' CSBee Protocol Version History.
     EXPECT_EQ(kCSBeeProtocolVersion, 3);
     EXPECT_EQ(token.compare("#S:3"), 0);  // Start of statistics message with the protocol version.
     EXPECT_EQ(GetNextToken().compare("10"), 0);      // sdps
@@ -344,14 +344,19 @@ static bool CSBeeCRCMatches(const char* message, const std::string& crc_field) {
     return crc_field == expected;
 }
 
-// #R field indices.
-enum RField {
-    kRAddr = 0, kRSrc, kRAddrType, kRFlags, kRID, kRIDType, kRType, kRECat, kRLat, kRLon, kRGNSSAlt, kRHeight,
-    kRHeightRef, kRDir, kRSpeed, kRGNSSVRate, kRStatus, kREmerg, kRNICNAC, kRVersion, kROpID, kROpLat, kROpLon,
-    kROpAlt, kRSigs, kRSigq, kRFPS, kRCRC, kRNumFields
+// #L field indices.
+enum LField {
+    kLAddr = 0, kLAddrType, kLFlags, kLType, kLECat, kLLat, kLLon, kLGNSSAlt, kLDir, kLSpeed, kLGNSSVRate, kLStatus,
+    kLEmerg, kLNICNAC, kLVersion, kLSigs, kLSigq, kLFPS, kLCRC, kLNumFields
 };
 
-TEST(CSBeeUtils, ADSLAircraftToCSBeeRSentence) {
+// #R field indices.
+enum RField {
+    kRAddr = 0, kRFlags, kRID, kRIDType, kRType, kRLat, kRLon, kRGNSSAlt, kRHeight, kRHeightRef, kRDir, kRSpeed,
+    kRGNSSVRate, kRStatus, kROpID, kROpLat, kROpLon, kROpAlt, kRSigs, kRFPS, kRCRC, kRNumFields
+};
+
+TEST(CSBeeUtils, ADSLAircraftToCSBeeLSentence) {
     ADSLAircraft aircraft(ADSLAircraft::AddressToUID(0xBEE001, DecodedADSLPacket::kAddressMappingFLARM));
     aircraft.WriteBitFlag(ADSLAircraft::kBitFlagPositionValid, true);
     aircraft.WriteBitFlag(ADSLAircraft::kBitFlagIsAirborne, true);
@@ -382,50 +387,41 @@ TEST(CSBeeUtils, ADSLAircraftToCSBeeRSentence) {
     ASSERT_LT(len, kCSBeeMessageStrMaxLen);
     EXPECT_EQ(len, (int16_t)strlen(message));
     std::vector<std::string> f = CSBeeFields(message);
-    ASSERT_EQ(f.size(), (size_t)kRNumFields);
-    EXPECT_EQ(f[kRAddr], "#R:BEE001");
-    EXPECT_EQ(f[kRSrc], "ADSL");
-    EXPECT_EQ(f[kRAddrType], "6");  // FLARM.
+    ASSERT_EQ(f.size(), (size_t)kLNumFields);
+    EXPECT_EQ(f[kLAddr], "#L:BEE001");
+    EXPECT_EQ(f[kLAddrType], "6");  // FLARM.
     char flags[12];
     snprintf(flags, sizeof(flags), "%X", (unsigned)aircraft.flags);
-    EXPECT_EQ(f[kRFlags], flags);
-    EXPECT_EQ(f[kRID], "");
-    EXPECT_EQ(f[kRIDType], "");
-    EXPECT_EQ(f[kRType], "4");   // ADS-L glider.
-    EXPECT_EQ(f[kRECat], "9");   // ADS-B glider / sailplane.
-    EXPECT_EQ(f[kRLat], "46.51235");
-    EXPECT_EQ(f[kRLon], "-7.65432");
-    EXPECT_EQ(f[kRGNSSAlt], "6512");
-    EXPECT_EQ(f[kRHeight], "");
-    EXPECT_EQ(f[kRHeightRef], "");
-    EXPECT_EQ(f[kRDir], "360");
-    EXPECT_EQ(f[kRSpeed], "54");
-    EXPECT_EQ(f[kRGNSSVRate], "-394");
-    EXPECT_EQ(f[kRStatus], "2");  // Airborne.
-    EXPECT_EQ(f[kREmerg], "1");   // No emergency.
+    EXPECT_EQ(f[kLFlags], flags);
+    EXPECT_EQ(f[kLType], "4");   // ADS-L glider.
+    EXPECT_EQ(f[kLECat], "9");   // ADS-B glider / sailplane.
+    EXPECT_EQ(f[kLLat], "46.51235");
+    EXPECT_EQ(f[kLLon], "-7.65432");
+    EXPECT_EQ(f[kLGNSSAlt], "6512");
+    EXPECT_EQ(f[kLDir], "360");
+    EXPECT_EQ(f[kLSpeed], "54");
+    EXPECT_EQ(f[kLGNSSVRate], "-394");
+    EXPECT_EQ(f[kLStatus], "2");  // Airborne.
+    EXPECT_EQ(f[kLEmerg], "1");   // No emergency.
     char nicnac[8];
     snprintf(nicnac, sizeof(nicnac), "%X", (3 << 14) | (1 << 12) | (9 << 8) | (2 << 5) | 8);
-    EXPECT_EQ(f[kRNICNAC], nicnac);
-    EXPECT_EQ(f[kRVersion], "1");
-    EXPECT_EQ(f[kROpID], "");
-    EXPECT_EQ(f[kROpLat], "");
-    EXPECT_EQ(f[kROpLon], "");
-    EXPECT_EQ(f[kROpAlt], "");
-    EXPECT_EQ(f[kRSigs], "-71");
-    EXPECT_EQ(f[kRSigq], "3");
-    EXPECT_EQ(f[kRFPS], "2");
-    EXPECT_TRUE(CSBeeCRCMatches(message, f[kRCRC]));
+    EXPECT_EQ(f[kLNICNAC], nicnac);
+    EXPECT_EQ(f[kLVersion], "1");
+    EXPECT_EQ(f[kLSigs], "-71");
+    EXPECT_EQ(f[kLSigq], "3");
+    EXPECT_EQ(f[kLFPS], "2");
+    EXPECT_TRUE(CSBeeCRCMatches(message, f[kLCRC]));
 }
 
-TEST(CSBeeUtils, ADSLICAOAddressToCSBeeRSentence) {
+TEST(CSBeeUtils, ADSLICAOAddressToCSBeeLSentence) {
     ADSLAircraft aircraft(ADSLAircraft::AddressToUID(0xBEE0FF, DecodedADSLPacket::kAddressMappingICAO));
     char message[kCSBeeMessageStrMaxLen];
     ASSERT_GT(WriteCSBeeADSLAircraftMessageStr(message, aircraft), 0);
     std::vector<std::string> f = CSBeeFields(message);
-    ASSERT_EQ(f.size(), (size_t)kRNumFields);
-    EXPECT_EQ(f[kRAddr], "#R:BEE0FF");
-    EXPECT_EQ(f[kRAddrType], "5");  // ICAO.
-    EXPECT_TRUE(CSBeeCRCMatches(message, f[kRCRC]));
+    ASSERT_EQ(f.size(), (size_t)kLNumFields);
+    EXPECT_EQ(f[kLAddr], "#L:BEE0FF");
+    EXPECT_EQ(f[kLAddrType], "5");  // ICAO.
+    EXPECT_TRUE(CSBeeCRCMatches(message, f[kLCRC]));
 }
 
 TEST(CSBeeUtils, RemoteIDAircraftToCSBeeRSentence) {
@@ -462,15 +458,12 @@ TEST(CSBeeUtils, RemoteIDAircraftToCSBeeRSentence) {
     std::vector<std::string> f = CSBeeFields(message);
     ASSERT_EQ(f.size(), (size_t)kRNumFields);
     EXPECT_EQ(f[kRAddr], "#R:BEE042");
-    EXPECT_EQ(f[kRSrc], "RID");
-    EXPECT_EQ(f[kRAddrType], "");
     char flags[12];
     snprintf(flags, sizeof(flags), "%X", (unsigned)aircraft.flags);
     EXPECT_EQ(f[kRFlags], flags);
     EXPECT_EQ(f[kRID], "1581F_BEE_TEST");
     EXPECT_EQ(f[kRIDType], "1");
     EXPECT_EQ(f[kRType], "2");
-    EXPECT_EQ(f[kRECat], "14");  // UAV.
     EXPECT_EQ(f[kRLat], "37.12346");
     EXPECT_EQ(f[kRLon], "-122.65432");
     EXPECT_EQ(f[kRGNSSAlt], "420");
@@ -480,15 +473,11 @@ TEST(CSBeeUtils, RemoteIDAircraftToCSBeeRSentence) {
     EXPECT_EQ(f[kRSpeed], "12");
     EXPECT_EQ(f[kRGNSSVRate], "98");
     EXPECT_EQ(f[kRStatus], "2");
-    EXPECT_EQ(f[kREmerg], "");
-    EXPECT_EQ(f[kRNICNAC], "");
-    EXPECT_EQ(f[kRVersion], "");
     EXPECT_EQ(f[kROpID], "FIN87astrdge12k8");
     EXPECT_EQ(f[kROpLat], "37.10000");
     EXPECT_EQ(f[kROpLon], "-122.60000");
     EXPECT_EQ(f[kROpAlt], "230");
     EXPECT_EQ(f[kRSigs], "-63");
-    EXPECT_EQ(f[kRSigq], "");
     EXPECT_EQ(f[kRFPS], "7");
     EXPECT_TRUE(CSBeeCRCMatches(message, f[kRCRC]));
 }
@@ -537,6 +526,7 @@ TEST(CSBeeUtils, RSentenceTooLongIsReportedNotOverrun) {
     aircraft.gnss_vertical_rate_fpm = INT32_MIN;
     aircraft.operator_altitude_geo_ft = INT32_MIN;
     aircraft.uas_id_type = aircraft.ua_type = aircraft.height_type = aircraft.operational_status = 255;
+    aircraft.direction_deg = -3.4e38f;  // Out of range: %.0f prints 40 characters and pushes the line past the buffer.
     aircraft.last_message_signal_strength_dbm = -128;
     aircraft.metrics.valid_frames = UINT16_MAX;
     struct {
