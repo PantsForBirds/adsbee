@@ -5,12 +5,20 @@
 #include "settings.hh"
 
 /**
- * Which ADSBee 1090 family board this is, from the part code in the RP2040's device info. Valid once
- * adsbee_server.Init() has returned. The same ESP32 image runs on every board of the family; board-specific behaviour
- * checks these at run time (see also HardwareCapabilities for the PSRAM check).
+ * Which ADSBee 1090 family board this is, from the device identity the RP2040 sends. Valid once adsbee_server.Init()
+ * has returned. The same ESP32 image runs on every board of the family; board-specific behaviour checks these at run
+ * time (see also HardwareCapabilities for the PSRAM check).
  */
 class BoardIdentity {
    public:
+    // Called by ObjectDictionary::SetBytes() with each chunk of the device identity.
+    static bool SetBytes(const uint8_t* buf, uint16_t buf_len, uint16_t offset);
+
+    // True once the RP2040 sent the whole device identity.
+    static bool HasIdentity() { return has_identity_; }
+    // Unique ID, part code and OTA keys, for auto-update and swarm.
+    static const SettingsManager::DeviceIdentity& Identity() { return identity_; }
+
     // True if the RP2040 sent a valid part code.
     static bool IsKnown() { return part_number_ != 0; }
     static uint32_t PartNumber() { return part_number_; }
@@ -24,10 +32,8 @@ class BoardIdentity {
     static bool IsWinglet() { return part_number_ == SettingsManager::DeviceInfo::kPNADSBeeWinglet; }
 
    private:
-    friend class ObjectDictionary;
-    // Called by ObjectDictionary::SetBytes() when the device identity arrives. An invalid part code leaves it unknown.
-    static void Store(const char* part_code);
-
+    static SettingsManager::DeviceIdentity identity_;
+    static bool has_identity_;
     static uint32_t part_number_;
     static char part_rev_;
     static uint64_t serial_number_;

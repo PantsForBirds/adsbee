@@ -234,18 +234,8 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             pico_ll.ForceBlinkNetworkLED(duration_ms);
             break;
         }
-        case kAddrDeviceIdentity: {
-            if (!CheckObjectBounds("ObjectDictionary::SetBytes", "device identity", offset, buf_len,
-                                   sizeof(device_identity))) {
-                return false;
-            }
-            memcpy((uint8_t*)&device_identity + offset, buf, buf_len);
-            if (offset + buf_len == sizeof(device_identity)) {
-                device_identity_valid = true;
-                BoardIdentity::Store(device_identity.part_code);
-            }
-            break;
-        }
+        case kAddrDeviceIdentity:
+            return BoardIdentity::SetBytes(buf, buf_len, offset);
 #elif defined(ON_TI)
         case kAddrSyncPulse: {
             SyncPulse pulse;
