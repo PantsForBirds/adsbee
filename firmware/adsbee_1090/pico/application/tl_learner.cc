@@ -11,11 +11,12 @@ int TLLearner::Start(const Config &config) {
     low_mv_ = config_.min_offset_mv;
     high_mv_ = config_.max_offset_mv;
     result_mv_ = config_.min_offset_mv;
-    phase_ = Phase::kMin;
+    phase_ = Phase::kCheckMin;  // kIdle -> kCheckMin: try the floor first.
     Begin(config_.min_offset_mv);
     return candidate_mv_;
 }
 
+// New candidate in the current phase: restart its settle/measure clock and its counts.
 void TLLearner::Begin(int offset_mv) {
     candidate_mv_ = offset_mv;
     seconds_ = 0;
@@ -23,6 +24,7 @@ void TLLearner::Begin(int offset_mv) {
     hi_samples_ = 0;
 }
 
+// Learning done: any phase -> kIdle with the result applied.
 void TLLearner::Finish(int offset_mv) {
     result_mv_ = offset_mv;
     candidate_mv_ = offset_mv;
@@ -50,24 +52,25 @@ int TLLearner::Update(uint32_t samples, uint32_t hi_samples) {
         samples_ > 0 ? static_cast<uint16_t>(static_cast<uint64_t>(hi_samples_) * 1000u / samples_) : 1000;
     step_++;
 
+    // Phase transitions: only here, once per judged candidate.
     switch (phase_) {
-        case Phase::kMin:
+        case Phase::kCheckMin:
             if (meets) {
-                Finish(config_.min_offset_mv);  // Quiet: the floor already meets the target.
+                Finish(config_.min_offset_mv);  // kCheckMin -> kIdle. Quiet: the floor already meets the target.
             } else if (config_.max_offset_mv <= config_.min_offset_mv) {
-                Finish(config_.min_offset_mv);
+                Finish(config_.min_offset_mv);  // kCheckMin -> kIdle. No room to search.
             } else {
                 low_mv_ = config_.min_offset_mv;
-                phase_ = Phase::kMax;
+                phase_ = Phase::kCheckMax;  // kCheckMin -> kCheckMax: try the cap.
                 Begin(config_.max_offset_mv);
             }
             break;
-        case Phase::kMax:
+        case Phase::kCheckMax:
             if (!meets) {
-                Finish(config_.max_offset_mv);  // Very noisy: stop at the cap.
+                Finish(config_.max_offset_mv);  // kCheckMax -> kIdle. Very noisy: stop at the cap.
             } else {
                 high_mv_ = config_.max_offset_mv;
-                phase_ = Phase::kBisect;
+                phase_ = Phase::kBisect;  // kCheckMax -> kBisect: the answer lies in (min, max].
                 Begin(low_mv_ + (high_mv_ - low_mv_) / 2);
             }
             break;
@@ -78,7 +81,7 @@ int TLLearner::Update(uint32_t samples, uint32_t hi_samples) {
                 low_mv_ = candidate_mv_;
             }
             if (high_mv_ - low_mv_ <= config_.resolution_mv) {
-                Finish(high_mv_);
+                Finish(high_mv_);  // kBisect -> kIdle at the lowest offset known to meet the target.
             } else {
                 Begin(low_mv_ + (high_mv_ - low_mv_) / 2);
             }

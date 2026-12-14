@@ -14,12 +14,16 @@
  *
  * Hardware free: the caller counts comparator reads (total and HI) taken between frames, calls Update() once per
  * second with the counts of the second that just ended, and applies the returned offset.
+ *
+ * The current phase is stored in phase_ and changes in only four places: Start() (kIdle -> kCheckMin), Update() when
+ * it judges a candidate (kCheckMin -> kCheckMax -> kBisect), Finish() (-> kIdle, learning done) and Stop() (-> kIdle,
+ * an offset was set). Within a phase, seconds_ counts the current candidate's settle and measure seconds.
  */
 class TLLearner {
    public:
     struct Config {
         uint16_t target_permille = 150;  // Between-frame comparator HI fraction to stay at or below (15.0 %).
-        int min_offset_mv = 450;         // Never lower: a quiet unit stops here (rev G bench: +1.4 dB vs 600, no strong-frame cost).
+        int min_offset_mv = 450;         // Never lower: a quiet unit stops here (rev G: +1.4 dB vs 600).
         int max_offset_mv = 900;         // Never higher: a very noisy unit stops here.
         uint16_t resolution_mv = 10;     // Bisection ends when the bracket is this narrow.
         uint16_t settle_seconds = 1;     // Per candidate, not counted.
@@ -28,7 +32,12 @@ class TLLearner {
         uint32_t min_samples = 2000;     // Comparator reads needed to judge a candidate.
     };
 
-    enum class Phase : uint8_t { kIdle, kMin, kMax, kBisect };
+    enum class Phase : uint8_t {
+        kIdle,      // Not learning (never started, done, or stopped by setting an offset).
+        kCheckMin,  // Trying min_offset_mv. Meets the target: done at min. Else -> kCheckMax.
+        kCheckMax,  // Trying max_offset_mv. Above the target: done at max. Else -> kBisect.
+        kBisect,    // Trying the middle of [low_mv_, high_mv_]. Done once the bracket is resolution_mv or narrower.
+    };
 
     /**
      * Begins learning. The first candidate is min_offset_mv.
@@ -38,12 +47,13 @@ class TLLearner {
     int Start(const Config &config);
 
     /**
-     * Ends learning early. The caller keeps whatever offset it applies.
+     * Ends learning early (any phase -> kIdle). The caller keeps whatever offset it applies.
      */
     void Stop() { phase_ = Phase::kIdle; }
 
     /**
-     * Called once per second while learning.
+     * Called once per second while learning. Moves to the next candidate (and maybe the next phase) once the current
+     * one has settled and has been measured long enough; otherwise returns the same candidate.
      * @param[in] samples Comparator reads taken between frames during the second that just ended.
      * @param[in] hi_samples Of those, reads that were HI.
      * @retval Offset to use for the next second (the learned offset once learning is done).

@@ -1159,6 +1159,7 @@ void ADSBee::UpdateNoiseFloor() {
     noise_floor_last_accepted_timestamp_ms_ = timestamp_ms;
 }
 
+// Called once per second (aircraft_dictionary_update_interval_ms) from PruneAircraftDictionary().
 void ADSBee::UpdateTLLearning() {
     // Close this second's comparator duty window.
     uint32_t samples = comparator_duty_samples_, hi_samples = comparator_duty_hi_samples_;
@@ -1167,7 +1168,7 @@ void ADSBee::UpdateTLLearning() {
     comparator_duty_last_samples_ = samples;
     comparator_duty_permille_ = samples > 0 ? static_cast<uint16_t>(static_cast<uint64_t>(hi_samples) * 1000u / samples) : 0;
     if (!tl_learner_.IsActive()) return;
-    tl_offset_mv_ = tl_learner_.Update(samples, hi_samples);
+    tl_offset_mv_ = tl_learner_.Update(samples, hi_samples);  // The learner decides its phase changes.
     if (!tl_learner_.IsActive()) {
         CONSOLE_INFO("ADSBee::UpdateTLLearning",
                      "Trigger level learning done: offset %d mV (HI %u permille at the last step). Use "

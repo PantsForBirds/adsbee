@@ -8,7 +8,7 @@
 namespace {
 
 // Between-frame comparator HI fraction at a TL offset: Gaussian noise around LEVEL with width sigma_mv (in offset mV),
-// as measured on 1090U boards (t-2083: rev D sigma ~534 mV, rev G ~208 mV).
+// as measured on 1090U boards (rev D sigma ~534 mV, rev G ~208 mV).
 double DutyAt(int offset_mv, double sigma_mv) { return 0.5 * std::erfc(offset_mv / (sigma_mv * std::sqrt(2.0))); }
 
 // Offset where DutyAt() equals target (permille).
@@ -55,7 +55,7 @@ uint32_t Normal(int) { return 32000; }  // 1000 noise floor samples per second, 
 }  // namespace
 
 TEST(TLLearner, NoisyBoardLandsAtTargetDuty) {
-    // Rev D board (attic-bee): the target lies inside the bounds.
+    // Rev D board: the target lies inside the bounds.
     TLLearner::Config config;
     double expected = OffsetForDuty(config.target_permille, 534);  // ~553 mV.
     for (uint32_t seed = 1; seed <= 20; seed++) {
