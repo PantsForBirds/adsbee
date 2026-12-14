@@ -11,8 +11,8 @@
  */
 class BoardIdentity {
    public:
-    // Called by ObjectDictionary::SetBytes() with each chunk of the device identity.
-    static bool SetBytes(const uint8_t* buf, uint16_t buf_len, uint16_t offset);
+    // Called by ObjectDictionary::SetBytes() with each bounds-checked chunk of the device identity.
+    static void SetBytes(const uint8_t* buf, uint16_t buf_len, uint16_t offset);
 
     // True once the RP2040 sent the whole device identity.
     static bool HasIdentity() { return has_identity_; }
@@ -33,7 +33,7 @@ class BoardIdentity {
 
    private:
     static SettingsManager::DeviceIdentity identity_;
-    static bool has_identity_;
+    static volatile bool has_identity_;  // Written in the SPI task, read by others.
     static uint32_t part_number_;
     static char part_rev_;
     static uint64_t serial_number_;
