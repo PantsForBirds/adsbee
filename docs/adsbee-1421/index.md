@@ -2,7 +2,7 @@
 
 Receivers in the ADSBee 1421 family are built around an integrated RF transceiver (Semtech LR2021) and low power RF MCU (TI CC1314). These devices offer the smallest form factor, lowest power draw, and lowest cost, with excellent receiver performance that is well suited to aircraft tracking applications.
 
-All receivers offered in the ADSBee 1421 family are capable of dual band reception (Mode S + UAT, including traffic and weather), and are connected via UART.
+All receivers offered in the ADSBee 1421 family are capable of dual band reception (Mode S + UAT, including traffic and weather, or ADS-L), and are connected via UART.
 
 ## m1421
 
