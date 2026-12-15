@@ -349,7 +349,7 @@ class SettingsManager : public GNSSSettingsOptions {
         bool gnss_enabled = false;
         GNSSReceiverType gnss_receiver_type = kGNSSReceiverNone;
         bool gnss_notify = false;
-        // Set by the RP2040 from the part number, not a user setting.
+        // Copied from bsp.subg_supply by the RP2040, not a user setting.
         SubGHzSupply subg_supply = kSubGHzSupplyDCDC;
 
         // CommunicationsManager settings
@@ -513,9 +513,6 @@ class SettingsManager : public GNSSSettingsOptions {
                 // Reuse the WiFi SSID as the hostname.
                 strncpy(core_network_settings.hostname, core_network_settings.wifi_ap_ssid, 32);
                 snprintf(core_network_settings.wifi_ap_password, kWiFiPasswordMaxLen, "yummyflowers");
-                if (device_info.GetPartNumber() == DeviceInfo::kPNADSBeeWinglet) {
-                    subg_supply = kSubGHzSupplyGLDO;  // The DC/DC desenses the GNSS receiver.
-                }
             }
 
             core_network_settings.wifi_ap_channel =

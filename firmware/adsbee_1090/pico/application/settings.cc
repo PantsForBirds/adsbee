@@ -153,12 +153,7 @@ bool SettingsManager::Load() {
         }
     }
 
-    // Board-specific, so never taken from the stored settings.
-    settings.subg_supply = kSubGHzSupplyDCDC;
-    DeviceInfo device_info;
-    if (GetDeviceInfo(device_info) && device_info.GetPartNumber() == DeviceInfo::kPNADSBeeWinglet) {
-        settings.subg_supply = kSubGHzSupplyGLDO;  // The DC/DC desenses the GNSS receiver.
-    }
+    settings.subg_supply = bsp.subg_supply;  // Board-specific, so never taken from the stored settings.
 
     // Persist if migration/reset/sanitization/repair changed anything, so subsequent boots match the current version and
     // don't re-trigger the same fix-up every time.
@@ -228,6 +223,7 @@ bool SettingsManager::Save() {
 void SettingsManager::ResetToDefaults() {
     Settings default_settings;
     settings = default_settings;
+    settings.subg_supply = bsp.subg_supply;
 
     // Override default settings with board-specific defaults.
     // NOTE: This section is not currently used.
