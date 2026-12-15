@@ -68,6 +68,9 @@ bool SettingsManager::GetDeviceIdentity(DeviceIdentity& identity) {
     return true;
 }
 
+// Board-specific settings decided by bsp. ResetToDefaults() and Load() both call this.
+static void ApplyBoardSpecificSettings(SettingsManager::Settings& settings) { settings.subg_supply = bsp.subg_supply; }
+
 bool SettingsManager::Load() {
     if (bsp.has_eeprom) {
         // Load settings from external EEPROM.
@@ -153,8 +156,7 @@ bool SettingsManager::Load() {
         }
     }
 
-    // Board-specific, as in ResetToDefaults(), which a normal load skips: stored or migrated settings may predate it.
-    settings.subg_supply = bsp.subg_supply;
+    ApplyBoardSpecificSettings(settings);  // A normal load skips ResetToDefaults().
 
     // Persist if migration/reset/sanitization/repair changed anything, so subsequent boots match the current version and
     // don't re-trigger the same fix-up every time.
@@ -226,7 +228,7 @@ void SettingsManager::ResetToDefaults() {
     settings = default_settings;
 
     // Override default settings with board-specific defaults.
-    settings.subg_supply = bsp.subg_supply;
+    ApplyBoardSpecificSettings(settings);
     DeviceInfo device_info;
     if (GetDeviceInfo(device_info)) {
         switch (device_info.GetPartNumber()) {
