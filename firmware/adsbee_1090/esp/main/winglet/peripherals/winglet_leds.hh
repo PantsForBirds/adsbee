@@ -51,8 +51,8 @@ class WingletLeds {
 
         // RMT backend.
         uint32_t rmt_resolution_hz = 10 * 1000 * 1000;  // 10 MHz
-        uint32_t rmt_mem_block_symbols = 64;
-        bool     rmt_with_dma = true;
+        uint32_t rmt_mem_block_symbols = 240;  // whole frame (9 x 24 + reset + end = 218) in RMT RAM: no refill
+        bool     rmt_with_dma = false;
     };
 
     WingletLeds() : WingletLeds(Config{}) {}
