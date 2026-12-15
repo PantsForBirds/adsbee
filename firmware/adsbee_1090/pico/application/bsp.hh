@@ -79,9 +79,6 @@ class BSP {
     };
     GNSSModuleType gnss_module_type = kGNSSModuleNone;  // Default: no module.
 
-    // Sub-GHz radio power source, sent to the CC1312 in Settings.
-    SettingsManager::SubGHzSupply subg_supply = SettingsManager::kSubGHzSupplyDCDC;
-
     uint16_t gnss_uart_tx_pin = 0;
     uint16_t gnss_uart_rx_pin = 1;
     uint16_t gnss_pps_pin = 26;
@@ -145,6 +142,8 @@ class BSP {
 
     uint16_t subg_bootloader_backdoor_pin =
         5;  // Pin for CC1312 bootloader backdoor (CC1312 DIO number, NOT RP2040 GPIO number).
+    // Sub-GHz radio power source, sent to the CC1312 in Settings.
+    SettingsManager::SubGHzSupply subg_supply = SettingsManager::kSubGHzSupplyDCDC;
 };
 
 extern BSP bsp;
