@@ -732,6 +732,9 @@ class SettingsManager : public GNSSSettingsOptions {
          */
         char GetPartRev() { return part_code[kPartCodePartNumberLen]; }
 
+        // True for a valid ADSBee Winglet part code.
+        bool IsWinglet() { return PartCodeIsValid() && GetPartNumber() == kPNADSBeeWinglet; }
+
         /**
          * Determines the RF frontend version based on the part number and revision. This is used to tune PIO behavior
          * based on the analog response of the 1090MHz RF receiver frontend.
@@ -792,12 +795,18 @@ class SettingsManager : public GNSSSettingsOptions {
         char ota_keys[DeviceInfo::kNumOTAKeys][DeviceInfo::kOTAKeyMaxLen + 1] = {{0}};
     };
 
-#ifdef ON_PICO
     /**
-     * Fills in the device identity from the flash unique ID and the stored device info.
+     * Fills in the device identity: on the RP2040 from the flash unique ID and the stored device info, on the ESP32
+     * from what the RP2040 sent (SetDeviceIdentity()).
      * @retval True if device info was available.
      */
     static bool GetDeviceIdentity(DeviceIdentity& identity);
+#ifdef ON_ESP32
+    /**
+     * Stores a bounds-checked chunk of the device identity the RP2040 sent (ObjectDictionary::SetBytes()). On the ESP32
+     * GetDeviceInfo() and GetDeviceIdentity() read it instead of flash.
+     */
+    static void SetDeviceIdentity(const uint8_t* buf, uint16_t buf_len, uint16_t offset);
 #endif
 
     /**

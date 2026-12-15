@@ -4,7 +4,6 @@
 #ifdef ON_ESP32
 #include "adsbee_server.hh"
 #include "auto_update_manager.hh"
-#include "board_identity.hh"
 #include "cpu_utils.hh"
 #include "device_info.hh"
 #include "esp32_firmware_check.hh"
@@ -239,7 +238,7 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
                                    sizeof(SettingsManager::DeviceIdentity))) {
                 return false;
             }
-            BoardIdentity::SetBytes(buf, buf_len, offset);
+            settings_manager.SetDeviceIdentity(buf, buf_len, offset);
             break;
         }
 #elif defined(ON_TI)

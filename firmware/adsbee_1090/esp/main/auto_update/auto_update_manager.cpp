@@ -3,7 +3,6 @@
 #include <cstring>
 #include <new>
 
-#include "board_identity.hh"
 #include "comms.hh"
 #include "device_info.hh"
 #include "esp_random.h"
@@ -212,8 +211,8 @@ bool AutoUpdateManager::Enabled() { return settings_manager.settings.auto_update
 bool AutoUpdateManager::Online() { return comms_manager.HasIP(); }
 
 bool AutoUpdateManager::GetIdentity(Identity& identity) {
-    if (!BoardIdentity::HasIdentity()) return false;  // Requested in adsbee_server.Init().
-    const SettingsManager::DeviceIdentity& id = BoardIdentity::Identity();
+    SettingsManager::DeviceIdentity id;
+    if (!settings_manager.GetDeviceIdentity(id)) return false;  // Requested in adsbee_server.Init().
     snprintf(identity.unique_id, sizeof(identity.unique_id), "%02X%02X%02X%02X%02X%02X%02X%02X", id.unique_id[0],
              id.unique_id[1], id.unique_id[2], id.unique_id[3], id.unique_id[4], id.unique_id[5], id.unique_id[6],
              id.unique_id[7]);
