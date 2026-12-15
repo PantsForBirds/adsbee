@@ -153,6 +153,10 @@ bool SettingsManager::Load() {
         }
     }
 
+    // From this board's part number, never from the blob (which may come from another board, or hold old padding).
+    DeviceInfo board_info;
+    settings.subg_supply = GetDeviceInfo(board_info) ? board_info.GetSubGHzSupply() : kSubGHzSupplyDCDC;
+
     // Persist if migration/reset/sanitization/repair changed anything, so subsequent boots match the current version and
     // don't re-trigger the same fix-up every time.
     if (needs_persist) {
