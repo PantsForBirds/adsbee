@@ -349,8 +349,8 @@ class SettingsManager : public GNSSSettingsOptions {
         bool gnss_enabled = false;
         GNSSReceiverType gnss_receiver_type = kGNSSReceiverNone;
         bool gnss_notify = false;
-        // Copied from bsp.subg_supply by the RP2040, not a user setting.
-        SubGHzSupply subg_supply = kSubGHzSupplyDCDC;
+        // Copied from bsp.subg_supply by the RP2040, not a user setting. No default here: bsp has it.
+        SubGHzSupply subg_supply;
 
         // CommunicationsManager settings
         LogLevel log_level = LogLevel::kWarnings;
