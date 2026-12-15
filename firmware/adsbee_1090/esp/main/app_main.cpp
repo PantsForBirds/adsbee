@@ -99,10 +99,8 @@ extern "C" void app_main(void) {
     xTaskCreate(device_status_update_task, "DeviceStatusUpdate", kDeviceStatusUpdateTaskStackSizeBytes, NULL,
                 kDeviceStatusUpdateTaskPriority, NULL);
     esp32_mlat_sync.Init();  // Before the RP2040 starts sending sync pulses.
-    adsbee_server.Init();  // Also gets the device info from the RP2040.
-    SettingsManager::DeviceInfo device_info;
-    const bool is_winglet = settings_manager.GetDeviceInfo(device_info) && device_info.IsWinglet();
-    if (is_winglet) Winglet::Start();
+    adsbee_server.Init();    // Also gets the device info from the RP2040.
+    Winglet::Start();        // Only runs on a Winglet.
     HeapDiagnostics::Mark("init_done");
 
 #ifdef HARDWARE_UNIT_TESTS
@@ -116,7 +114,7 @@ extern "C" void app_main(void) {
     while (1) {
         adsbee_server.Update();
         esp32_mlat_sync.Update();  // Logs for the SPI task's sync pulse handler.
-        if (is_winglet) Winglet::Update();
+        Winglet::Update();         // Only runs on a Winglet.
 
         // Yield to the idle task to avoid a watchdog trigger. Note: Delay must be >= 10ms since 100Hz tick is typical.
         vTaskDelay(1);  // Delay 1 tick (10ms).

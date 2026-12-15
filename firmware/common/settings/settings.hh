@@ -732,9 +732,6 @@ class SettingsManager : public GNSSSettingsOptions {
          */
         char GetPartRev() { return part_code[kPartCodePartNumberLen]; }
 
-        // True for a valid ADSBee Winglet part code.
-        bool IsWinglet() { return PartCodeIsValid() && GetPartNumber() == kPNADSBeeWinglet; }
-
         /**
          * Determines the RF frontend version based on the part number and revision. This is used to tune PIO behavior
          * based on the analog response of the 1090MHz RF receiver frontend.
