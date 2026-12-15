@@ -472,9 +472,6 @@ class ObjectDictionary {
     SemaphoreHandle_t network_console_rx_queue_mutex = xSemaphoreCreateMutex();
     CompositeDeviceStatus composite_device_status = {};
     ESP32DeviceStatus device_status = {};
-    // Filled by the RP2040 when requested (kAddrDeviceIdentity).
-    SettingsManager::DeviceIdentity device_identity = {};
-    volatile bool device_identity_valid = false;
 #elif defined(ON_TI)
     PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue =
         PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,

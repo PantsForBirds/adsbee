@@ -235,13 +235,10 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
         }
         case kAddrDeviceIdentity: {
             if (!CheckObjectBounds("ObjectDictionary::SetBytes", "device identity", offset, buf_len,
-                                   sizeof(device_identity))) {
+                                   sizeof(SettingsManager::DeviceIdentity))) {
                 return false;
             }
-            memcpy((uint8_t*)&device_identity + offset, buf, buf_len);
-            if (offset + buf_len == sizeof(device_identity)) {
-                device_identity_valid = true;
-            }
+            settings_manager.SetDeviceIdentity(buf, buf_len, offset);
             break;
         }
 #elif defined(ON_TI)
