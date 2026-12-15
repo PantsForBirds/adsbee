@@ -134,7 +134,7 @@ class SettingsManager : public GNSSSettingsOptions {
         return mode == kSubGHzRadioModeADSLRx868_2MHz || mode == kSubGHzRadioModeADSLRx868_4MHz;
     }
 
-    // Power source for the CC1312 (Settings::subg_supply). 0 must stay DC/DC, what every board used before this field.
+    // Power source for the Sub-GHz radio. Append new sources, don't renumber: 0 must stay DC/DC.
     enum SubGHzSupply : uint8_t {
         kSubGHzSupplyDCDC = 0,  // Internal DC/DC (TI default).
         kSubGHzSupplyGLDO = 1,  // Global LDO.
@@ -349,8 +349,7 @@ class SettingsManager : public GNSSSettingsOptions {
         bool gnss_enabled = false;
         GNSSReceiverType gnss_receiver_type = kGNSSReceiverNone;
         bool gnss_notify = false;
-        // Not a user setting: the RP2040 sets it from the part number (DeviceInfo::GetSubGHzSupply()), which the CC1312
-        // doesn't have. In what was padding.
+        // Set by the RP2040 from the part number, not a user setting.
         SubGHzSupply subg_supply = kSubGHzSupplyDCDC;
 
         // CommunicationsManager settings
@@ -507,16 +506,17 @@ class SettingsManager : public GNSSSettingsOptions {
 
 #ifdef ON_PICO
             DeviceInfo device_info;
-            const bool have_device_info = GetDeviceInfo(device_info);
-            if (have_device_info && device_info.PartCodeIsValid()) {
+            if (GetDeviceInfo(device_info) && device_info.PartCodeIsValid()) {
                 // If able to load a valid part code from EEPROM, use the last 16 characters in the part code as part
                 // of the WiFi SSID.
                 device_info.GetDefaultSSID(core_network_settings.wifi_ap_ssid);
                 // Reuse the WiFi SSID as the hostname.
                 strncpy(core_network_settings.hostname, core_network_settings.wifi_ap_ssid, 32);
                 snprintf(core_network_settings.wifi_ap_password, kWiFiPasswordMaxLen, "yummyflowers");
+                if (device_info.GetPartNumber() == DeviceInfo::kPNADSBeeWinglet) {
+                    subg_supply = kSubGHzSupplyGLDO;  // The DC/DC desenses the GNSS receiver.
+                }
             }
-            subg_supply = have_device_info ? device_info.GetSubGHzSupply() : kSubGHzSupplyDCDC;
 
             core_network_settings.wifi_ap_channel =
                 (get_rand_32() % 3) * 5 + 1;  // Randomly select a non-overlapping channel on 2.4GHz (1, 6, 11).
@@ -791,18 +791,6 @@ class SettingsManager : public GNSSSettingsOptions {
             }
             // Default to V1 for unknown part numbers, since that's the most common and safest assumption.
             return kADSBee1090RFFrontendV1;
-        }
-
-        /**
-         * CC1312 power source for this board.
-         * @retval kSubGHzSupplyGLDO where the CC1312's DC/DC desenses the GNSS receiver, else kSubGHzSupplyDCDC.
-         */
-        SubGHzSupply GetSubGHzSupply() {
-            switch (GetPartNumber()) {
-                case kPNADSBeeWinglet:  // DC/DC costs about 4 dB GNSS C/N0.
-                    return kSubGHzSupplyGLDO;
-            }
-            return kSubGHzSupplyDCDC;
         }
     };
 

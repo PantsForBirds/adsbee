@@ -9,8 +9,7 @@ extern "C" {
 
 bool SettingsManager::Apply() {
     if (settings.subg_supply == kSubGHzSupplyGLDO) {
-        // TI's power policy turns the DC/DC back on each time it runs (and main()'s Power_disablePolicy() comes before
-        // Board_init() re-enables it), so turn the policy off first.
+        // The power policy turns the DC/DC back on, so stop it first.
         Power_disablePolicy();
         PowerCtrlSourceSet(PWRCTRL_PWRSRC_GLDO);
     }
