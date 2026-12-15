@@ -143,7 +143,7 @@ class BSP {
     uint16_t subg_bootloader_backdoor_pin =
         5;  // Pin for CC1312 bootloader backdoor (CC1312 DIO number, NOT RP2040 GPIO number).
     // Sub-GHz radio power source, sent to the CC1312 in Settings.
-    SettingsManager::SubGHzSupply subg_supply = SettingsManager::kSubGHzSupplyDCDC;
+    SettingsManager::SubGHzSupply subg_supply = SettingsManager::kDefaultSubGHzSupply;
 };
 
 extern BSP bsp;

@@ -139,6 +139,7 @@ class SettingsManager : public GNSSSettingsOptions {
         kSubGHzSupplyDCDC = 0,  // Internal DC/DC (TI default).
         kSubGHzSupplyGLDO = 1,  // Global LDO.
     };
+    static constexpr SubGHzSupply kDefaultSubGHzSupply = kSubGHzSupplyDCDC;  // Settings and bsp both start here.
 
     // Broadcast Remote ID transports, as a bitmask stored in Settings::remote_id_transports. Whether a requested
     // transport actually runs additionally depends on the hardware build (PSRAM vs not) and the WiFi/ethernet state;
@@ -349,8 +350,8 @@ class SettingsManager : public GNSSSettingsOptions {
         bool gnss_enabled = false;
         GNSSReceiverType gnss_receiver_type = kGNSSReceiverNone;
         bool gnss_notify = false;
-        // Copied from bsp.subg_supply by the RP2040, not a user setting. No default here: bsp has it.
-        SubGHzSupply subg_supply;
+        // Copied from bsp.subg_supply by the RP2040, not a user setting.
+        SubGHzSupply subg_supply = kDefaultSubGHzSupply;
 
         // CommunicationsManager settings
         LogLevel log_level = LogLevel::kWarnings;
