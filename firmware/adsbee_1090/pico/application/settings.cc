@@ -68,7 +68,7 @@ bool SettingsManager::GetDeviceIdentity(DeviceIdentity& identity) {
     return true;
 }
 
-// Board-specific settings decided by bsp. ResetToDefaults() and Load() both call this.
+// Board-specific settings decided by bsp.
 static void ApplyBoardSpecificSettings(SettingsManager::Settings& settings) { settings.subg_supply = bsp.subg_supply; }
 
 bool SettingsManager::Load() {
@@ -156,7 +156,7 @@ bool SettingsManager::Load() {
         }
     }
 
-    ApplyBoardSpecificSettings(settings);  // A normal load skips ResetToDefaults().
+    ApplyBoardSpecificSettings(settings);
 
     // Persist if migration/reset/sanitization/repair changed anything, so subsequent boots match the current version and
     // don't re-trigger the same fix-up every time.
