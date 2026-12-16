@@ -101,9 +101,9 @@ MODE_S_SOFT_DEMOD_TABLE static constexpr uint8_t kPopCount6[64] = {
 
 /**
  * Weights of the 6 samples of the first and second chip of a bit for its decision. Fitted (logistic regression) on
- * the 385k low-confidence bits of 108k validated live-sky frames (attic-bee, t-0876), then rounded: the first sample
- * of each chip, often set by the previous pulse's tail, counts least, and the second chip counts a little more than
- * the first. Chip 1 HI pushes towards a 1 bit, chip 2 HI towards a 0.
+ * low-confidence bits of validated live-sky frames, then rounded: the first sample of each chip, often set by the
+ * previous pulse's tail, counts least, and the second chip counts a little more than the first. Chip 1 HI pushes
+ * toward a 1 bit, chip 2 HI toward a 0.
  */
 static constexpr uint8_t kChipWeights[2][6] = {{2, 3, 3, 3, 3, 3}, {1, 3, 4, 4, 4, 3}};
 

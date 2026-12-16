@@ -462,7 +462,7 @@ TEST(ModeSSoftDemod, DataStartOfBenchCaptures) {
     }
 }
 
-// Live sky captures (attic-bee, t-0870) whose first pick of start offset misreads the message.
+// Live-sky captures whose first pick of start offset misreads the message with plain HI counts.
 
 // Clean DF17 one sample after the first pick, which reads its last bit wrong with confidence.
 static const uint32_t kRetryOneSampleLate[kCaptureWords + 1] = {
@@ -482,7 +482,7 @@ static const uint32_t kRetryWithFix[kCaptureWords + 1] = {
     0x02A001F7, 0xC02203F0, 0x00F80FED, 0x07F000F0, 0x0F80F80F, 0xF6000FC6, 0x00000000, 0x00000000,
 };
 
-// Live sky captures (attic-bee, t-0870) whose first pick still misreads the message with the chip weights (t-0876).
+// Live-sky captures whose first pick misreads the message even with the chip weights.
 
 // Clean DF17 one sample after the first pick.
 static const uint32_t kRetryOneSampleLateWeighted[kCaptureWords + 1] = {
@@ -513,7 +513,7 @@ static const uint32_t kRetryOneChipLate[kCaptureWords + 1] = {
 };
 
 // Clean DF4 from 0x782078, read right at the first pick. One sample earlier it reads with one bit changed, as a DF4
-// from 0x78C0A0: main d93a7c0b reported that frame when 0x78C0A0 was tracked and 0x782078 was not (issue #402).
+// from 0x78C0A0, which must not be reported when 0x78C0A0 is tracked and 0x782078 is not (issue #402).
 static const uint32_t kCleanDF4OneBitFromAnother[kCaptureWords + 1] = {
     0x020FE07F, 0xF8007E07, 0xE07E07E0, 0x7E07E07E, 0x07E07E07, 0xE07E06E0, 0x7E07E07E, 0x07FFC007, 0xFF8007FF,
     0xC1F8007F, 0xF803C1F8, 0x007E07E0, 0x7E03F03F, 0xF0007BFC, 0x007F07E0, 0x3FC80F81, 0xF81FC007, 0xF07FFC00,
@@ -541,7 +541,7 @@ static const uint32_t kJunkOverlap[kCaptureWords + 1] = {
 };
 
 TEST(ModeSSoftDemod, ChipWeightsReadFirstPicksRight) {
-    // The #398 retry captures, misread at the first pick by a plain HI count, read right there with the chip weights.
+    // Captures misread at the first pick by plain HI counts read right there with the chip weights.
     Result result;
     ASSERT_TRUE(Demodulate(kRetryOneSampleLate, kCaptureWords, result));
     EXPECT_EQ(BufferToHex(result), "8DA12B769914E388B8500944F0AB");
