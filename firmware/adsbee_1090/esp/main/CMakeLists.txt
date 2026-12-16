@@ -120,4 +120,11 @@ if(AUTO_UPDATE_TEST_CA)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE AUTO_UPDATE_TEST_CA)
 endif()
 
+# Power management is off, so light-sleep code in IRAM only wastes ~2 KB of internal RAM. ESP-IDF 5.5.0-5.5.2 force
+# CONFIG_PM_SLP_IRAM_OPT on (skip those versions); 5.4.x, 5.5.3+ and 6.x keep the "is not set" in sdkconfig.
+if(CONFIG_PM_SLP_IRAM_OPT AND NOT CONFIG_PM_ENABLE AND NOT CONFIG_ESP_SLEEP_POWER_DOWN_FLASH)
+    message(WARNING "Light-sleep code is in IRAM with power management off: set CONFIG_PM_SLEEP_FUNC_IN_IRAM and "
+                    "CONFIG_PM_SLP_IRAM_OPT to n in sdkconfig, or avoid ESP-IDF 5.5.0-5.5.2 (~2 KB internal RAM).")
+endif()
+
 message("PROJECT_SOURCE_DIR: ${PROJECT_SOURCE_DIR}")
