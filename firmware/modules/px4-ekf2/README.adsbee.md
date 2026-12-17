@@ -36,12 +36,13 @@ the EKF documentation PDFs. Taking whole directories keeps the update a copy of 
 sources here.
 
 A build compiles an explicit list of sources, never a glob (the unit tests and most sources of options that are
-off do not compile in this configuration): the 25 `.cpp` files of the configuration below,
+off do not compile in this configuration): the 28 `.cpp` files of the configuration below,
 
 ```
 control.cpp covariance.cpp ekf.cpp ekf_helper.cpp estimator_interface.cpp height_control.cpp position_fusion.cpp
 terrain_control.cpp velocity_fusion.cpp wind.cpp yaw_fusion.cpp
 aid_sources/{fake_height_control,fake_pos_control,ZeroGyroUpdate,ZeroVelocityUpdate}.cpp
+aid_sources/airspeed/airspeed_fusion.cpp aid_sources/drag/drag_fusion.cpp aid_sources/sideslip/sideslip_fusion.cpp
 aid_sources/barometer/baro_height_control.cpp aid_sources/gnss/{gnss_checks,gnss_height_control,gps_control}.cpp
 aid_sources/magnetometer/{mag_control,mag_fusion}.cpp bias_estimator/bias_estimator.cpp
 imu_down_sampler/imu_down_sampler.cpp output_predictor/output_predictor.cpp yaw_estimator/EKFGSF_yaw.cpp
@@ -59,15 +60,20 @@ that uses the estimator, not in this folder.
 PX4 selects the EKF2 features at build time with Kconfig (`CONFIG_EKF2_*`). `shim/ekf2_adsbee_config.h` holds
 that choice, with the reason for each option:
 
-- **On:** GNSS (with the EKF-GSF yaw estimator), barometer, magnetometer, wind, terrain.
-- **Off:** airspeed, sideslip, drag, barometer compensation, dual-antenna GNSS yaw, gravity, external vision,
-  optical flow, range finder, auxiliary velocity, auxiliary global position, ranging beacon.
+- **On:** GNSS (with the EKF-GSF yaw estimator), barometer, magnetometer, wind, terrain, and airspeed, sideslip and
+  drag (compiled in for the yaw estimator's true airspeed; none of them fuses anything here).
+- **Off:** barometer compensation, dual-antenna GNSS yaw, gravity, external vision, optical flow, range finder,
+  auxiliary velocity, auxiliary global position, ranging beacon.
 
 The magnetometer and wind options must match the state vector of the committed SymForce output, which has both
 (PX4 regenerates it when either is off). Terrain is on although there is no range finder or optical flow, which
 PX4's Kconfig does not offer: the magnetometer's 3-axis fusion only starts after its in-flight field alignment, and
 that alignment needs the terrain handling's height of the last ground contact. The terrain estimate itself is never
-valid in this configuration. What is fused is chosen at run time through the estimator's parameters
+valid in this configuration. Airspeed is on for the EKF-GSF yaw estimator: only its code gives the yaw estimator the
+true airspeed it needs to compensate the centripetal acceleration in fixed-wing turns (`ekf2_gsf_tas` in flight
+when `fixed_wing` is set, default 15 m/s, e.g. the GNSS ground speed written each epoch; without `fixed_wing`
+nothing changes). It needs sideslip and wind (Kconfig) and, in v1.18.0, drag to compile. There is no airspeed
+sensor, and synthetic sideslip (`ekf2_fuse_beta`) and drag (`ekf2_drag_ctrl`) fusion stay off. What is fused is chosen at run time through the estimator's parameters
 (`parameters`, e.g. `ekf2_mag_type`, `ekf2_mag_check`, `ekf2_decl_type`) and its `FusionControl`.
 
 ## adsbee shim (`shim/`, not upstream)
