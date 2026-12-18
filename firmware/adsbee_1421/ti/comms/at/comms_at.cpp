@@ -1497,6 +1497,7 @@ CPP_AT_CALLBACK(CommsManager::ATRxCWCallback) {
             CPP_AT_ERROR("Frequency %u MHz out of range for LRLF (%u-%u MHz).", freq_mhz, kLrLfMinMHz, kLrLfMaxMHz);
         }
         band = kBandLrLf;
+        adsbee.BeginDirectLR2021Access();  // Stop MLAT: its uDMA clear would corrupt SPI across the reset.
         if (!adsbee.lr2021.StartRssiScan(/*use_hf_path=*/false, (uint32_t)freq_mhz * 1000000u)) {
             adsbee.Init();  // Don't leave the receiver half-configured.
             CPP_AT_ERROR("Failed to start RSSI scan on LRLF.");
@@ -1506,6 +1507,7 @@ CPP_AT_CALLBACK(CommsManager::ATRxCWCallback) {
             CPP_AT_ERROR("Frequency %u MHz out of range for LRHF (%u-%u MHz).", freq_mhz, kLrHfMinMHz, kLrHfMaxMHz);
         }
         band = kBandLrHf;
+        adsbee.BeginDirectLR2021Access();  // Stop MLAT: its uDMA clear would corrupt SPI across the reset.
         if (!adsbee.lr2021.StartRssiScan(/*use_hf_path=*/true, (uint32_t)freq_mhz * 1000000u)) {
             adsbee.Init();  // Don't leave the receiver half-configured.
             CPP_AT_ERROR("Failed to start RSSI scan on LRHF.");
