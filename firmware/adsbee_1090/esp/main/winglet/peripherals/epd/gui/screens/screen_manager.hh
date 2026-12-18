@@ -29,6 +29,8 @@ struct UiSources {
     const AircraftDictionary& dict;            // traffic + Mode S / UAT counts
     const void* rx_metrics;                    // const AircraftDictionary::Metrics* from the RP2040 (GNSS, message rates)
     const void* rp2040_status;                 // const ObjectDictionary::RP2040DeviceStatus* (ownship position)
+    const GnssDiag* gnss_diag;                 // latest GNSS diagnostics block from the RP2040, null before the first
+    double gnss_diag_age_s;                    // seconds since it arrived
     const Bq27427& bq;
     const Mp2722& mp;
     const SensorFusion& fusion;
@@ -47,7 +49,7 @@ class ScreenManager {
 
     // Allocates the UI's working storage (traffic list, scratch: ~120 KB) in PSRAM, never in internal DMA RAM
     // (note winglet-esp32-internal-ram-budget-t-0455). store may be null (settings not remembered). False on failure.
-    bool Init(SettingsStore* store = nullptr);
+    bool Init(SettingsStore* store, DeviceActions* actions = nullptr);
     bool IsInitialized() const { return shell_ != nullptr; }
 
     // Key events from the debouncer (call after ButtonDebouncer::Update each loop). Returns true if a key was

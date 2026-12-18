@@ -6,9 +6,10 @@
 set -e
 G=$(cd "$(dirname "$0")/.." && pwd)          # .../peripherals/epd/gui
 E=$(cd "$G/.." && pwd)                       # .../peripherals/epd
+C=$(cd "$G/../../../../../../../common/coprocessor" && pwd)  # gnss_diag.hh (UiFrame)
 W=${1:?work dir}; SIM=$2
 mkdir -p "$W"
-CXX="${CXX:-g++} -std=c++17 -O1 -Wall -Wno-unused-function -ffp-contract=off"
+CXX="${CXX:-g++} -std=c++17 -O1 -Wall -Wno-unused-function -ffp-contract=off -I$C"
 INC="-I$G/tools/parity/stubs -I$G -I$G/screens -I$E/fonts -I$E/fonts/pfont"
 UI="$G/ui_model.cpp $G/ui_text.cpp $G/ui_draw.cpp $G/ui_shell.cpp $G/ui_scope.cpp $G/screens/scr_*.cpp $G/canvas.cpp $G/ui_primitives.cpp $E/fonts/pfont/*.cpp"
 fail=0

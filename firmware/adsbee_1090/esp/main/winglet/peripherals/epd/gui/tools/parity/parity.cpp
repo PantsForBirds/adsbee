@@ -125,6 +125,10 @@ bool LoadFixture(const std::string& path, Fixture& F) {
             else if (name == "gnss.fix") f.gnss.fix = B();
             else if (name == "gnss.num_sats") f.gnss.num_sats = (int)n;
             else if (name == "gnss.hdop") f.gnss.hdop = n;
+            else if (name == "gnss_setting")
+                f.gnss_diag.setting = v.s == "off"     ? UiFrame::GnssDiagFrame::Setting::kOff
+                                      : v.s == "other" ? UiFrame::GnssDiagFrame::Setting::kOther
+                                                       : UiFrame::GnssDiagFrame::Setting::kUblox;
             else if (name == "traffic_metrics.num_mode_s_aircraft") f.traffic_metrics.num_mode_s_aircraft = (int)n;
             else if (name == "traffic_metrics.num_uat_aircraft") f.traffic_metrics.num_uat_aircraft = (int)n;
             else if (name == "traffic_metrics.valid_extended_squitter_frames") f.traffic_metrics.valid_extended_squitter_frames = n;
@@ -162,6 +166,82 @@ bool LoadFixture(const std::string& path, Fixture& F) {
             else if (name == "system.uptime_s") f.system.uptime_s = n;
             else if (name == "system.rx_last_msg_age_s") f.system.rx_last_msg_age_s = n;
             else fprintf(stderr, "%s: unknown frame field %s\n", path.c_str(), name.c_str());
+        } else if (kind == "gnss_diag") {  // t-0512: the GnssDiag block, one UBX message per line (null = never received)
+            std::string m;
+            ss >> m;
+            const JVal o = JParser(rest.c_str() + m.size() + 1).Parse();
+            GnssDiag& d = F.fr.gnss_diag.d;
+            F.fr.gnss_diag.valid = true;
+            auto U = [&](const char* k) { return o[k].Num(); };
+            auto On = [&](GnssDiag::Msg msg) { d.present |= (uint16_t)(1u << msg); d.age_s[msg] = 0; };
+            if (m == "head") {
+                F.fr.gnss_diag.age_s = U("age_s");
+                d.module_present = (uint8_t)U("module_present");
+                d.num_svs = (uint8_t)U("num_svs");
+                d.full_output = (uint8_t)U("full_output");
+                d.link_baudrate = (uint32_t)U("link_baudrate");
+                d.assist_clear_id = (uint8_t)U("assist_clear_id");
+                d.assist_clear_result = (uint8_t)U("assist_clear_result");
+            } else if (o.IsNull()) {
+                // never received: present bit stays off
+            } else if (m == "pvt") {
+                On(GnssDiag::kMsgNavPvt);
+                d.pvt.fix_type = (uint8_t)U("fix_type"); d.pvt.flags = (uint8_t)U("flags"); d.pvt.flags2 = (uint8_t)U("flags2");
+                d.pvt.num_sv = (uint8_t)U("num_sv"); d.pvt.h_acc_mm = (uint32_t)U("h_acc_mm"); d.pvt.v_acc_mm = (uint32_t)U("v_acc_mm");
+                d.pvt.s_acc_mmps = (uint32_t)U("s_acc_mmps"); d.pvt.p_dop_cent = (uint16_t)U("p_dop_cent"); d.pvt.valid = (uint8_t)U("valid");
+                d.pvt.t_acc_ns = (uint32_t)U("t_acc_ns"); d.pvt.lat_1e7 = (int32_t)U("lat_1e7"); d.pvt.lon_1e7 = (int32_t)U("lon_1e7");
+                d.pvt.hmsl_mm = (int32_t)U("hmsl_mm"); d.pvt.hour = (uint8_t)U("hour"); d.pvt.min = (uint8_t)U("min"); d.pvt.sec = (uint8_t)U("sec");
+                d.pvt.head_acc_1e5 = (uint32_t)U("head_acc_1e5"); d.pvt.g_speed_mmps = (int32_t)U("g_speed_mmps");
+            } else if (m == "dop") {
+                On(GnssDiag::kMsgNavDop);
+                d.dop.g = (uint16_t)U("g"); d.dop.p = (uint16_t)U("p"); d.dop.t = (uint16_t)U("t"); d.dop.v = (uint16_t)U("v");
+                d.dop.h = (uint16_t)U("h"); d.dop.n = (uint16_t)U("n"); d.dop.e = (uint16_t)U("e");
+            } else if (m == "status") {
+                On(GnssDiag::kMsgNavStatus);
+                d.status.gps_fix = (uint8_t)U("gps_fix"); d.status.flags = (uint8_t)U("flags"); d.status.flags2 = (uint8_t)U("flags2");
+                d.status.ttff_ms = (uint32_t)U("ttff_ms"); d.status.msss_ms = (uint32_t)U("msss_ms");
+            } else if (m == "clock") {
+                On(GnssDiag::kMsgNavClock);
+                d.clock.bias_ns = (int32_t)U("bias_ns"); d.clock.drift_nsps = (int32_t)U("drift_nsps");
+                d.clock.t_acc_ns = (uint32_t)U("t_acc_ns"); d.clock.f_acc_psps = (uint32_t)U("f_acc_psps");
+            } else if (m == "rf") {
+                On(GnssDiag::kMsgMonRf);
+                d.rf.jamming_state = (uint8_t)U("jamming_state"); d.rf.ant_status = (uint8_t)U("ant_status"); d.rf.ant_power = (uint8_t)U("ant_power");
+                d.rf.noise_per_ms = (uint16_t)U("noise_per_ms"); d.rf.agc_cnt = (uint16_t)U("agc_cnt"); d.rf.cw_suppression = (uint8_t)U("cw_suppression");
+                d.rf.ofs_i = (int8_t)U("ofs_i"); d.rf.mag_i = (uint8_t)U("mag_i"); d.rf.ofs_q = (int8_t)U("ofs_q"); d.rf.mag_q = (uint8_t)U("mag_q");
+            } else if (m == "sig") {
+                On(GnssDiag::kMsgNavSig);
+                d.sig.num_sigs = (uint8_t)U("num_sigs"); d.sig.num_tracked = (uint8_t)U("num_tracked"); d.sig.num_pr_used = (uint8_t)U("num_pr_used");
+                d.sig.num_cr_used = (uint8_t)U("num_cr_used"); d.sig.num_do_used = (uint8_t)U("num_do_used"); d.sig.num_corr_used = (uint8_t)U("num_corr_used");
+                d.sig.num_unhealthy = (uint8_t)U("num_unhealthy"); d.sig.corr_source = (uint8_t)U("corr_source"); d.sig.iono_model = (uint8_t)U("iono_model");
+                d.sig.max_cno = (uint8_t)U("max_cno");
+            } else if (m == "hw3") {
+                On(GnssDiag::kMsgMonHw3);
+                d.hw3.flags = (uint8_t)U("flags"); d.hw3.num_pins = (uint8_t)U("num_pins");
+            } else if (m == "comms") {
+                On(GnssDiag::kMsgMonComms);
+                d.comms.tx_peak_usage_pct = (uint8_t)U("tx_peak_usage_pct"); d.comms.overrun_errs = (uint16_t)U("overrun_errs");
+            } else if (m == "ver") {
+                On(GnssDiag::kMsgMonVer);
+                CopyStr(d.ver.sw, sizeof d.ver.sw, o["sw"].s); CopyStr(d.ver.hw, sizeof d.ver.hw, o["hw"].s);
+                CopyStr(d.ver.fw, sizeof d.ver.fw, o["fw"].s); CopyStr(d.ver.prot, sizeof d.ver.prot, o["prot"].s);
+                CopyStr(d.ver.mod, sizeof d.ver.mod, o["mod"].s); CopyStr(d.ver.gnss, sizeof d.ver.gnss, o["gnss"].s);
+                CopyStr(d.ver.augment, sizeof d.ver.augment, o["augment"].s);
+            } else {
+                fprintf(stderr, "%s: unknown gnss_diag message %s\n", path.c_str(), m.c_str());
+            }
+        } else if (kind == "gnss_sat") {
+            auto vs = ParseAll(rest.c_str());
+            const int i = (int)vs[0].Num();
+            const JVal& o = vs[1];
+            GnssDiag& d = F.fr.gnss_diag.d;
+            if (i >= 0 && i < GnssDiag::kMaxSats) {
+                GnssDiag::Sat& x = d.sats[i];
+                x.gnss_id = (uint8_t)o["gnss_id"].Num(); x.sv_id = (uint8_t)o["sv_id"].Num(); x.cno = (uint8_t)o["cno"].Num();
+                x.elev_deg = (int8_t)o["elev_deg"].Num(); x.azim_deg = (int16_t)o["azim_deg"].Num(); x.flags = (uint32_t)o["flags"].Num();
+                d.num_sats = (uint8_t)std::max<int>(d.num_sats, i + 1);
+                d.present |= (uint16_t)(1u << GnssDiag::kMsgNavSat);
+            }
         } else if (kind == "feed") {
             auto vs = ParseAll(rest.c_str());
             const int i = (int)vs[0].Num();

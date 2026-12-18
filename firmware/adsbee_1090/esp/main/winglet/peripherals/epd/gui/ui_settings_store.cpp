@@ -114,18 +114,31 @@ bool Rp2040WifiAp::Get(bool* on) {
     *on = settings_manager.settings.core_network_settings.wifi_ap_enabled;
     return true;
 }
-void Rp2040WifiAp::Set(bool on) {
-    // the same path as the web console (NetworkConsoleMessageReceivedCallback): characters into the console queue
-    char cmd[48];
-    const int n = snprintf(cmd, sizeof cmd, "AT+WIFI_AP=%d\r\nAT+SETTINGS=SAVE\r\n", on ? 1 : 0);
+// The same path as the web console (NetworkConsoleMessageReceivedCallback): characters into the console queue, all
+// or nothing. @retval False if the queue had no room (nothing sent).
+static bool SendToRp2040Console(const char* cmd, int n) {
+    bool sent = false;
     xSemaphoreTake(object_dictionary.network_console_rx_queue_mutex, portMAX_DELAY);
     if (object_dictionary.network_console_rx_queue.MaxNumElements() -
-            object_dictionary.network_console_rx_queue.Length() < (uint16_t)n) {
-        ESP_LOGW(kTag, "console queue full: Wi-Fi %s not sent", on ? "on" : "off");
-    } else {
+            object_dictionary.network_console_rx_queue.Length() >= (uint16_t)n) {
         for (int i = 0; i < n; i++) object_dictionary.network_console_rx_queue.Enqueue(cmd[i]);
+        sent = true;
     }
     xSemaphoreGive(object_dictionary.network_console_rx_queue_mutex);
+    return sent;
+}
+
+void Rp2040WifiAp::Set(bool on) {
+    char cmd[48];
+    const int n = snprintf(cmd, sizeof cmd, "AT+WIFI_AP=%d\r\nAT+SETTINGS=SAVE\r\n", on ? 1 : 0);
+    if (!SendToRp2040Console(cmd, n)) ESP_LOGW(kTag, "console queue full: Wi-Fi %s not sent", on ? "on" : "off");
+}
+
+void Rp2040DeviceActions::GnssClearAssist(uint8_t id) {
+    // The answer comes back in the GnssDiag block (assist_clear_id == id); a lost request times out on the page.
+    char cmd[32];
+    const int n = snprintf(cmd, sizeof cmd, "AT+GNSS_CLEAR_ASSIST=%u\r\n", (unsigned)id);
+    if (!SendToRp2040Console(cmd, n)) ESP_LOGW(kTag, "console queue full: GNSS clear assist data not sent");
 }
 #endif
 

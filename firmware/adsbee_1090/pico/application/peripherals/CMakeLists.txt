@@ -21,6 +21,7 @@ else()
         gnss/gnss_receiver.cc
         gnss/generic_gnss_receiver.cc
         gnss/ublox_max_m10.cc
+        gnss/ubx_diag_parser.cc
     )
     target_include_directories(application PRIVATE
         .

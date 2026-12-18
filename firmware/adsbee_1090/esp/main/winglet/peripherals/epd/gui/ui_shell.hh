@@ -15,7 +15,8 @@
 //   Up / Down   range on the traffic screen; move the selection in lists; previous / next page or aircraft
 //   OK          open / select / change the selected setting
 //   Back        back one screen; on a home screen it opens the menu
-//   hold Back   menu, from anywhere          hold OK   options (light, altitude band, buzzer), from a home
+//   hold Back   menu, from anywhere          hold OK   options (light, altitude band, buzzer), from a home;
+//                                            on the GNSS diagnostics page: GNSS options (Clear assist data, t-0533)
 //   While a Warning sounds, the first press of ANY key only silences it; the banner stays (C1-15 A).
 // Events: kPress on the debounced press edge (silencing only), kShort on release before the long-press time,
 // kLong once at the long-press time (no kShort follows). See ButtonDebouncer in ui_input.hh.
@@ -28,12 +29,23 @@ enum class Key : uint8_t { kUp, kOk, kDown, kBack };
 enum class KeyEv : uint8_t { kPress, kShort, kLong };
 
 enum class ScreenId : uint8_t {
-    kTraffic, kStatus, kGsum, kGlist, kGcard, kFeeder, kFinfo, kMenu, kSettings, kOptions, kDiag, kAtt, kCount, kNone = 0xFF
+    kTraffic, kStatus, kGsum, kGlist, kGcard, kFeeder, kFinfo, kMenu, kSettings, kOptions, kDiag, kAtt,
+    kGopts, kGclear, kGresult,  // GNSS options, the clear-assist-data confirm and its result (t-0533)
+    kCount, kNone = 0xFF
 };
 const char* ScreenName(ScreenId s);  // "traffic", "status", ... (the simulator's names)
 
 constexpr int kDiagPages = 5;
 extern const char* const kDiagPageNames[kDiagPages];  // Radios, GNSS, Power, Network, Sensors
+
+// Things the UI asks the rest of the device to do (the RP2040 on the device; nothing in the harness).
+class DeviceActions {
+   public:
+    virtual ~DeviceActions() = default;
+    // Clear the GNSS receiver's assistance data: AT+GNSS_CLEAR_ASSIST=<id>; the answer comes back in the GnssDiag block
+    // (assist_clear_id == id, assist_clear_result).
+    virtual void GnssClearAssist(uint8_t id) = 0;
+};
 
 // Remembered settings (NVS on the device; the harness keeps them in memory).
 class SettingsStore {
@@ -53,6 +65,10 @@ struct UiState {
     int list_sel = 0, list_top = 0;
     char card_hex[8] = "";   // the aircraft shown on the card ("" = none: take list_sel)
     int menu_sel = 0, menu_top = 0, set_sel = 0, opt_sel = 0, diag_page = 0;
+    bool gnss_detail = false;  // Diagnostics, GNSS page: OK shows every number (t-0512)
+    int gnss_opt_sel = 0;      // GNSS options list (t-0533)
+    uint8_t gnss_clear_id = 0; // last clear-assist-data request id (1..255; seeded at random on the device)
+    double gnss_clear_t = 0;   // fr.t_unix when it was sent
     bool dirty = true, full = true;
     bool is_home = true, saved_note = false;
     int swallow = -1;        // key whose press only silenced the buzzer (-1 none)
@@ -77,7 +93,7 @@ struct ScreenDef {
 class Shell {
    public:
     // work: scratch storage (PSRAM on the device). store may be null (nothing remembered).
-    Shell(UiWork& work, SettingsStore* store);
+    Shell(UiWork& work, SettingsStore* store, DeviceActions* actions = nullptr);
 
     void OnKey(Key k, KeyEv ev);
     // Derives the frame and draws the current screen into c (always draws).
@@ -91,6 +107,7 @@ class Shell {
     const Derived& D() const { return D_; }
     UiState& state() { return st_; }
     UiWork& work() { return work_; }
+    DeviceActions* actions() { return actions_; }
     // A new Warning (or the buzzer state changed) since the last call: push a frame at once.
     bool TakeUrgent() { const bool u = st_.urgent; st_.urgent = false; return u; }
     bool WarningUp() const { return D_.warning >= 0; }
@@ -111,6 +128,7 @@ class Shell {
     void DeriveFrame(const UiFrame& fr);
     UiWork& work_;
     SettingsStore* store_;
+    DeviceActions* actions_;
     UiState st_;
     Derived D_;
     bool have_d_ = false;
@@ -132,7 +150,10 @@ const char* FeederIp(const UiFrame& fr);
 
 // the screens (one file each under gui/screens/)
 extern const ScreenDef kTrafficScreen, kStatusScreen, kGsumScreen, kGlistScreen, kGcardScreen, kFeederScreen,
-    kFinfoScreen, kMenuScreen, kSettingsScreen, kOptionsScreen, kDiagScreen, kAttScreen;
+    kFinfoScreen, kMenuScreen, kSettingsScreen, kOptionsScreen, kDiagScreen, kAttScreen, kGoptsScreen, kGclearScreen,
+    kGresultScreen;
+// The GNSS page shows the u-blox diagnostics with data (OK: All / Less, hold OK: GNSS options). scr_diag.cpp.
+bool GnssDetailOk(const Ctx& ctx);
 
 }  // namespace winglet_ui
 
