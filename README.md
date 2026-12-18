@@ -9,7 +9,7 @@
 [![ADSBee 1421 firmware](https://img.shields.io/github/v/release/CoolNamesAllTaken/adsbee?filter=adsbee_1421-*&label=ADSBee%201421%20firmware)](https://github.com/CoolNamesAllTaken/adsbee/releases?q=adsbee_1421)
 [![License: GPL-3.0](https://img.shields.io/github/license/CoolNamesAllTaken/adsbee)](LICENSE)
 
-ADSBee is a family of open-source, dual-band ADS-B receivers from [Pants for Birds LLC](https://pantsforbirds.com). Every ADSBee decodes 1090 MHz Mode S / ADS-B and 978 MHz UAT transmissions onboard — no SDR dongle, FPGA, or host computer required — maintains an aircraft dictionary, and streams tracked aircraft over UART (and, on the 1090 family, WiFi / Ethernet) in a wide range of output protocols. This repository holds the firmware, hardware design files, datasheets, and host software for the whole family.
+ADSBee is a family of open-source, dual-band ADS-B receivers from [Pants for Birds LLC](https://pantsforbirds.com). Every ADSBee decodes 1090 MHz Mode S / ADS-B and 978 MHz UAT or 868 MHz ADS-L transmissions onboard — no SDR dongle, FPGA, or host computer required — maintains an aircraft dictionary, and streams tracked aircraft over UART (and, on the 1090 family, WiFi / Ethernet) in a wide range of output protocols. This repository holds the firmware, hardware design files, datasheets, and host software for the whole family.
 
 <p align="center">
   <img src="images/adsbee_system_diagram.png" alt="ADSBee receives 1090 MHz Mode S and 978 MHz UAT transmissions and reports aircraft over USB, UART and WiFi" width="560">
@@ -22,7 +22,7 @@ There are two product lines, which share most of their firmware (`firmware/commo
 | Best for | Ground stations, feeders, networked receivers | Ultra-low-power embedded / UAS detect-and-avoid |
 | Processors | RP2040 + ESP32-S3 + CC1312 | TI CC1314R10 + Semtech LR2021 |
 | 1090 MHz | Custom RF frontend + RP2040 PIO decoder | LR2021 OOK receiver |
-| 978 MHz UAT | CC1312 sub-GHz radio | CC1314 sub-GHz radio (uplink reception selectable) |
+| 978 MHz UAT or 868 MHz ADS-L | CC1312 sub-GHz radio | CC1314 sub-GHz radio (uplink reception selectable) |
 | Interfaces | USB, UART, WiFi, Ethernet (PoE pant / W5500), GNSS | UART (AT commands), SYNC line, LR2021 SPI passthrough |
 | Power | ~1W | ~19 mA at 1.8–3.3 V |
 | Firmware | [`firmware/adsbee_1090/`](firmware/adsbee_1090/) | [`firmware/adsbee_1421/`](firmware/adsbee_1421/) |
@@ -47,7 +47,7 @@ All ADSBee devices are designed and sold by Pants for Birds LLC. Purchasing a de
 
 | | |
 |---|---|
-| [![ADSBee m1421](images/adsbee_m1421_pic.png)](https://pantsforbirds.com/product/adsbee-m1421/) | **[ADSBee m1421](https://pantsforbirds.com/product/adsbee-m1421/)** — high-performance, ultra-low-power dual-band receiver module (TI CC1314R10 + Semtech LR2021). Receives 1090 MHz Mode S and 978 MHz UAT, tracks up to 400 aircraft onboard, and reports over UART. Weighs 1.85 g. [Datasheet](word/exports/datasheet_adsbee_m1421.pdf) |
+| [![ADSBee m1421](images/adsbee_m1421_pic.png)](https://pantsforbirds.com/product/adsbee-m1421/) | **[ADSBee m1421](https://pantsforbirds.com/product/adsbee-m1421/)** — high-performance, ultra-low-power dual-band receiver module (TI CC1314R10 + Semtech LR2021). Receives 1090 MHz Mode S and 978 MHz UAT or 868 MHz ADS-L, tracks up to 400 aircraft onboard, and reports over UART. Weighs 1.85 g. [Datasheet](word/exports/datasheet_adsbee_m1421.pdf) |
 | [![ADSBee 1421 Developer Kit](images/adsbee_1421_devkit_pic.png)](https://pantsforbirds.com/product/adsbee-1421-devkit/) | **[ADSBee 1421 Developer Kit](https://pantsforbirds.com/product/adsbee-1421-devkit/)** — compact carrier board for the m1421 with a power combiner so a single lightweight dual-band antenna feeds both the 1090 MHz and 978 MHz inputs. Includes the PCBA with ARM-JTAG header, wire harness, USB programmer, and a dual-band ADS-B antenna. [Datasheet](word/exports/datasheet_adsbee_1421_devkit.pdf) |
 
 ## ADSBee 1090
@@ -58,7 +58,7 @@ ADSBee 1090 is an open-source multi-band radio receiver and decoder for ADS-B pa
 * Decoding of 1090 MHz transponder signals (ADS-B and Mode S).
 * Decoding of 978 MHz UAT transponder signals (ADS-B) and uplink data (FIS-B/TIS-B).
 * ADS-L (EASA ADS-L 4 SRD-860) receive on 868.2 or 868.4 MHz instead of UAT (`AT+SUBG_MODE=ADSL_RX_868_2`). ADS-L traffic shows in the web UI and every aircraft output protocol (CSBee `#L`, MAVLink, GDL90, Aircraft JSON, ASTERIX) and in RAW (`#ADL*`). Senders alternate between the two channels, so one channel hears about half of their messages. The sub-GHz input is matched for 978 MHz; use an 868 MHz antenna.
-* Broadcast Remote ID (drone ID) receive over Bluetooth and WiFi (`AT+REMOTE_ID`), reported in the web UI and every aircraft output protocol (CSBee `#R`, MAVLink, GDL90, Aircraft JSON, ASTERIX).
+* Broadcast Remote ID (drone ID) receive over Bluetooth and WiFi (`AT+REMOTE_ID=1`), reported in the web UI and every aircraft output protocol (CSBee `#R`, MAVLink, GDL90, Aircraft JSON, ASTERIX).
 * 1x USB console input / output for changing parameters and transmitting data.
 * 1x UART for reporting data or ingesting GNSS information.
 * Built-in EEPROM for storing nonvolatile settings.
@@ -84,7 +84,7 @@ A filtered PWM output from the RP2040 can be used to adjust the bias of the data
 
 There are two devices connected to the RP2040 via a common SPI bus: a CC1312 for secondary band receive and an ESP32-S3 for networking functions.
 
-The CC1312 can be tuned to a variety of sub-GHz frequencies to decode UAT messages (and potentially more protocols in the future). These messages are forwarded to the RP2040 over SPI and reported through a unified interface along with the Mode S packets received by the RP2040.
+The CC1312 can be tuned to a variety of sub-GHz frequencies to decode UAT or ADS-L messages. These messages are forwarded to the RP2040 over SPI and reported through a unified interface along with the Mode S packets received by the RP2040.
 
 The ESP32-S3 ingests raw packets from the RP2040 and maintains its own aircraft dictionary for reporting over network interfaces (WiFi, Ethernet). The RP2040's dictionary holds 400 aircraft for its USB and UART outputs; the ESP32-S3's holds 200.
 

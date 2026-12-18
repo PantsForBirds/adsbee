@@ -2,7 +2,7 @@
 
 Receivers in the ADSBee 1090 family are built around a discrete Mode S receiver architecture with a custom RP2040 PIO-based decoder. These devices offer full-featured ground station level performance comparable to SDR-based receivers for a fraction of the power and size.
 
-All receivers currently offered in the ADSBee 1090 family are capable of dual band reception (Mode S + UAT, including traffic and weather), and many offer network capabilities (WiFi or Ethernet).
+All receivers currently offered in the ADSBee 1090 family are capable of dual band reception (Mode S + UAT, including traffic and weather, or ADS-L), and many offer Remote ID reception and network capabilities (WiFi or Ethernet).
 
 To get an ADSBee 1090 up and running, see the [Quick Start](../getting-started/quick-start.md).
 
