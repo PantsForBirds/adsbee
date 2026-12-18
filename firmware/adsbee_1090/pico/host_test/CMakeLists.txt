@@ -147,6 +147,12 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
     )
 endforeach()
 
+# Independent of the FPU, so in one binary. The PX4 EKF2 headers only for this test, so they cannot shadow others.
+set(PX4_EKF2_DIR ${ADSBEE_MODULES_DIR}/px4-ekf2)
+target_sources(host_test PRIVATE ${PX4_EKF2_DIR}/optimizations/test/test_predict_covariance_in_place.cc)
+set_source_files_properties(${PX4_EKF2_DIR}/optimizations/test/test_predict_covariance_in_place.cc PROPERTIES
+    INCLUDE_DIRECTORIES "${PX4_EKF2_DIR}/shim;${PX4_EKF2_DIR}/src/lib/matrix;${PX4_EKF2_DIR}/src/modules/ekf2/EKF/python")
+
 add_subdirectory(uat)
 
 # Make test runnable with "make test".
