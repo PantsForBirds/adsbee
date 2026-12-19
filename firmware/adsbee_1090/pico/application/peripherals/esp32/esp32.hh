@@ -90,6 +90,7 @@ class ESP32 : public SPICoprocessorSlaveInterface {
    private:
     ESP32Config config_;
     bool enabled_ = false;
+    bool psram_checked_ = false;  // The ESP32's PSRAM report was compared with the board once.
 };
 
 extern ESP32 esp32_ll;

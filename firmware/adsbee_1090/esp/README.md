@@ -24,8 +24,8 @@ The ESP32 firmware in `combined.uf2` runs on both modules used on ADSBee 1090 ha
 
 | Module | Flash | PSRAM | Hardware |
 |--------|-------|-------|----------|
-| ESP32-S3-MINI-1U-N8   | 8 MB | none | original ADSBee 1090U |
-| ESP32-S3-MINI-1U-N4R2 | 4 MB | 2 MB quad | later hardware revisions |
+| ESP32-S3-MINI-1U-N8   | 8 MB | none | ADSBee 1090U through rev G, Winglet rev A, other 1090 boards |
+| ESP32-S3-MINI-1U-N4R2 | 4 MB | 2 MB quad | ADSBee 1090U rev H and later, Winglet rev B and later |
 
 * **Flash:** built for 4 MB with `partitions_remote_id.csv`. The nvs / phy_init / factory offsets (0x9000 / 0xF000 /
   0x10000) never change, so settings survive updates.
@@ -36,7 +36,9 @@ The ESP32 firmware in `combined.uf2` runs on both modules used on ADSBee 1090 ha
   only its Bluetooth transports run while Ethernet is on (Bluetooth plus the WiFi beacon receiver leave too little RAM
   for the web server).
   `AT+REMOTE_ID` / `AT+REMOTE_ID_TX` reject other transports, and saved ones pause at boot. `AT+DEVICE_INFO?` shows
-  `ESP32 PSRAM: ...` and the ESP32 heap.
+  `ESP32 PSRAM: ...` and the ESP32 heap. On a board built with the -N4R2 (`ESP32ModuleHasPSRAM()` in
+  `pico/application/peripherals/esp32/esp32_module.hh`, from the part code) a missing PSRAM prints
+  `ESP32 PSRAM: NONE (EXPECTED ON THIS BOARD)`, and the RP2040 logs an error at boot.
 * **Remote ID AT:** transports are names joined with `+` (`BT4`, `BT5_LR`, `WIFI_BEACON`), or `ALL` / `NONE`, e.g.
   `AT+REMOTE_ID=1,BT4+BT5_LR` (numbers are refused). Queries print names and the ESP32 status as words
   (`RemoteIDGuard::kStatusNames`), e.g.
