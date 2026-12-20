@@ -52,7 +52,12 @@ imu_down_sampler/imu_down_sampler.cpp output_predictor/output_predictor.cpp yaw_
 `src/lib/lat_lon_alt/lat_lon_alt.cpp`, `src/lib/world_magnetic_model/geo_mag_declination.cpp` and
 `src/lib/atmosphere/atmosphere.cpp`, with `-include shim/ekf2_adsbee_config.h` and the include paths `shim`, `src`,
 `src/lib`, `src/lib/matrix`, `src/modules/ekf2/EKF`, `src/modules/ekf2/EKF/aid_sources` and
-`src/modules/ekf2/EKF/python`. As for `opendroneid-core-c`, that build glue goes in the CMakeLists of the code
+`src/modules/ekf2/EKF/python`. Compile them with `-fno-strict-aliasing`, as PX4 does
+(`cmake/px4_add_common_flags.cmake`): `StateSample::vector()`
+(`src/modules/ekf2/EKF/python/ekf_derivation/generated/state.h`) reinterpret_casts the state struct to a
+`matrix::Vector`, and every prediction and fusion step goes through it. Without the flag, GCC warns
+(`-Wstrict-aliasing`, an error under ESP-IDF's `-Werror`) and may reorder the state's loads and stores at `-O2`/`-Os`;
+don't silence the warning instead. As for `opendroneid-core-c`, that build glue goes in the CMakeLists of the code
 that uses the estimator, not in this folder.
 
 ## Configuration
