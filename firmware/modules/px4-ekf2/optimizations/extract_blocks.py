@@ -55,7 +55,7 @@ for up, ours in REPLACED:
 check(copy == open(upstream_cpp).read(), "covariance.cpp differs from upstream's beyond the include and the call")
 
 # ---- parse statements --------------------------------------------------------------------------------------------
-temps = {}   # name -> expr (whitespace-normalised)
+temps = {}   # name -> expr (whitespace-normalized)
 order = []
 for m in re.finditer(r"const Scalar (_tmp\d+) =\s*(.*?);", text, re.S):
     temps[m.group(1)] = " ".join(m.group(2).split())
@@ -179,7 +179,7 @@ need = set()
 
 
 def rename(expr):
-    # inline parenthesised A expressions first
+    # inline parenthesized A expressions first
     def repl_paren(m):
         a = match_a(m.group(1))
         if a is None:

@@ -13,7 +13,7 @@
 #define CONFIG_EKF2_BAROMETER 1
 // Magnetometer: heading or 3-axis fusion with the earth field and body bias states, the world magnetic model
 // (declination, inclination, strength) and the field checks. EKF2_MAG_TYPE-style selection at run time:
-// AUTO, HEADING, NONE or INIT (heading initialisation only).
+// AUTO, HEADING, NONE or INIT (heading initialization only).
 #define CONFIG_EKF2_MAGNETOMETER 1
 // Wind states. Nothing observes wind at run time (airspeed, sideslip and drag fusion are compiled in but fuse
 // nothing), so the wind states stay at zero. CONFIG_EKF2_MAGNETOMETER and CONFIG_EKF2_WIND must match the state vector
