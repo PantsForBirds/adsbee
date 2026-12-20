@@ -121,3 +121,5 @@ if(AUTO_UPDATE_TEST_CA)
 endif()
 
 message("PROJECT_SOURCE_DIR: ${PROJECT_SOURCE_DIR}")
+# Link rom_flash_cache_fix.c's memspi_host_flush_cache() / spi_flash_check_and_flush_cache() in place of the ROM copies.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u spi_flash_check_and_flush_cache" "-u memspi_host_flush_cache")

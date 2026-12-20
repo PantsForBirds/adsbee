@@ -32,10 +32,13 @@ The ESP32 firmware in `combined.uf2` runs on both modules used on ADSBee 1090 ha
 * **PSRAM:** enabled with `CONFIG_SPIRAM_IGNORE_NOTFOUND`, so modules without PSRAM boot normally. Only use options
   that fall back to internal RAM. Never enable `BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL` or
   `SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` / `..._NOINIT_...`: they crash without PSRAM.
-* **No ROM flash driver** (`CONFIG_SPI_FLASH_ROM_IMPL` off). With the ESP32-S3 ROM's esp_flash, a flash write to NVS
-  (flash page 0) corrupts what was just written to PSRAM page 0 (the PSRAM heap header, VFS tables). An -N4R2 module
-  then panics ~1 s into every boot while its NVS still needs writing at boot (a new board: NVS format, first RF
-  calibration), and never gets past it. The IDF driver costs ~8 KB of IRAM.
+* **ROM flash driver with a fixed cache flush** (`CONFIG_SPI_FLASH_ROM_IMPL` on, `main/rom_flash_cache_fix.c`). The
+  ESP32-S3 ROM's `memspi_host_flush_cache()` / `spi_flash_check_and_flush_cache()` also invalidate the PSRAM page with
+  the written flash page's number: a write to NVS (flash page 0) dropped dirty lines of PSRAM page 0 (the PSRAM heap
+  header, VFS tables), and an -N4R2 module whose NVS still needed writing at boot (a new board: NVS format, first RF
+  calibration) panicked ~1 s into every boot. `rom_flash_cache_fix.c` links IDF's versions in their place (+0.3 KB
+  IRAM). Turning the ROM driver off fixes it too but costs ~8 KB of internal RAM, which blocks Remote ID with WiFi on
+  rev H (BLE needs 70 KB free) and cuts a rev G's heap from 67 to 59 KB.
 * **Remote ID:** with PSRAM it runs alongside WiFi and Ethernet. Without PSRAM it can't run while WiFi is on, and
   only its Bluetooth transports run while Ethernet is on (Bluetooth plus the WiFi beacon receiver leave too little RAM
   for the web server).
