@@ -1749,6 +1749,70 @@
 <p>Static IPv4 works with <code>AT+IP_MODE=IPV4</code> and <code>DUAL</code>, static IPv6 with <code>IPV6</code> and <code>DUAL</code>; the replies say when the IP mode doesn't use an address. With a static IPv6 address the interface keeps its link-local address but forms no SLAAC addresses. Static DNS servers of both families are used together (IPv4 first, up to three); router advertisements with DNS servers (RDNSS) can still replace them. The web interface has the same settings under Network.</p>
 <h2 id="embedded-project">💡 Integrate the ADSBee with an Embedded Project<a class="headerlink" href="#embedded-project" title="Permanent link">&para;</a></h2>
 <p>The ADSBee 1090 is intended to interface easily with external modules via UART! Both the USB connector (CONSOLE) and UART output can be used to report received aircraft data in a variety of formats, including MAVLINK1, MAVLINK2, GDL90, Mode S Beast, and CSBEE. Of these protocols, CSBEE is the easiest to decode from scratch, and is also the most information rich.</p>
+<p>What each output protocol carries (ADS-L needs <code>AT+SUBG_MODE=ADSL_RX_868_2</code> or <code>ADSL_RX_868_4</code>; Remote ID needs <code>AT+REMOTE_ID</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Protocol</th>
+<th>Mode S / ADS-B</th>
+<th>UAT</th>
+<th>ADS-L</th>
+<th>Remote ID</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CSBEE</td>
+<td><code>#A</code></td>
+<td><code>#U</code></td>
+<td><code>#L</code></td>
+<td><code>#R</code></td>
+</tr>
+<tr>
+<td>MAVLINK1, MAVLINK2</td>
+<td><code>ADSB_VEHICLE</code></td>
+<td><code>ADSB_VEHICLE</code></td>
+<td><code>ADSB_VEHICLE</code></td>
+<td><code>ADSB_VEHICLE</code>, emitter type UAV</td>
+</tr>
+<tr>
+<td>GDL90</td>
+<td>Traffic Report</td>
+<td>Traffic Report</td>
+<td>Traffic Report, with a position</td>
+<td>Traffic Report, with a position</td>
+</tr>
+<tr>
+<td>AIRCRAFT_JSON</td>
+<td>Yes</td>
+<td>Yes</td>
+<td><code>type</code> <code>adsl</code></td>
+<td><code>type</code> <code>remote_id</code></td>
+</tr>
+<tr>
+<td>ASTERIX</td>
+<td>CAT021, ADS-B with a position</td>
+<td>CAT021, with a position</td>
+<td>CAT021 service 5, with a position</td>
+<td>CAT021 service 6, with a position</td>
+</tr>
+<tr>
+<td>RAW</td>
+<td><code>#MDS</code></td>
+<td><code>#UAT</code></td>
+<td><code>#ADL</code></td>
+<td>No</td>
+</tr>
+<tr>
+<td>BEAST</td>
+<td>Yes</td>
+<td>Yes, except <code>BEAST_NO_UAT</code></td>
+<td>No</td>
+<td>Network feeds that accept Remote ID frames</td>
+</tr>
+</tbody>
+</table>
+<p>The <a href="https://github.com/PantsForBirds/adsbee/blob/main/word/exports/datasheet_adsbee_1090.pdf">datasheet</a> describes every field. Remote ID drones are heard by the ESP32, which passes their positions to the USB and UART outputs up to once per second and their IDs every 10 s.</p>
 <h3 id="connect-a-device-via-uart">Connect a Device via UART<a class="headerlink" href="#connect-a-device-via-uart" title="Permanent link">&para;</a></h3>
 <ol>
 <li>Connect to the <a href="#connect-to-cli">CLI</a>.</li>
