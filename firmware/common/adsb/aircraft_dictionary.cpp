@@ -2640,6 +2640,7 @@ bool AircraftDictionary::IngestRawRemoteIDPacket(const RawRemoteIDPacket& packet
         if (lat_lon.lat != 0 || lat_lon.lon != 0) {
             aircraft->latitude_awb = DegE7ToAWB(lat_lon.lat);
             aircraft->longitude_awb = DegE7ToAWB(lat_lon.lon);
+            aircraft->last_position_update_ms = aircraft->last_message_timestamp_ms;
             aircraft->WriteBitFlag(RemoteIDAircraft::kBitFlagPositionValid, true);
         }
         if (loc.Direction != INV_DIR && loc.Direction >= 0.0f && loc.Direction < 360.0f) {
@@ -2648,6 +2649,7 @@ bool AircraftDictionary::IngestRawRemoteIDPacket(const RawRemoteIDPacket& packet
         }
         if (loc.SpeedHorizontal != INV_SPEED_H) {
             aircraft->speed_kts = MpsToKts(static_cast<int>(loc.SpeedHorizontal));
+            aircraft->last_velocity_update_ms = aircraft->last_message_timestamp_ms;
             aircraft->WriteBitFlag(RemoteIDAircraft::kBitFlagHorizontalSpeedValid, true);
         }
         if (loc.SpeedVertical != INV_SPEED_V) {

@@ -25,6 +25,12 @@ class ASTERIXReporter {
     static constexpr uint8_t kServiceIDUAT = 2;
     static constexpr uint8_t kServiceID1090ESRebroadcast = 3;  // DF18 TIS-B and ADS-R.
     static constexpr uint8_t kServiceIDUATRebroadcast = 4;     // UAT TIS-B and ADS-R.
+    // ADS-L and Remote ID: CAT023 has no service type for them, so they get no service status report.
+    static constexpr uint8_t kServiceIDADSL = 5;
+    static constexpr uint8_t kServiceIDRemoteID = 6;
+    // Remote ID operational status (ASTM F3411 Location message).
+    static constexpr uint8_t kRemoteIDStatusGround = 1;
+    static constexpr uint8_t kRemoteIDStatusEmergency = 3;
     // CAT023 service types (I023/015 STYP). CAT023 has no ADS-R type: rebroadcasts are reported as TIS-B.
     static constexpr uint8_t kServiceType1090ES = 2;
     static constexpr uint8_t kServiceTypeUAT = 3;
@@ -222,6 +228,19 @@ class ASTERIXReporter {
      * @retval False if the aircraft isn't reported in CAT021: no position.
      */
     static bool BuildCAT021Report(CAT021TargetReport& report, const UATAircraft& aircraft, const ReportContext& ctx);
+
+    /**
+     * Fills a CAT021 report from an ADS-L sender (service 5).
+     * @retval False if the sender isn't reported in CAT021: no position.
+     */
+    static bool BuildCAT021Report(CAT021TargetReport& report, const ADSLAircraft& aircraft, const ReportContext& ctx);
+
+    /**
+     * Fills a CAT021 report from a Remote ID drone (service 6).
+     * @retval False if the drone isn't reported in CAT021: no position.
+     */
+    static bool BuildCAT021Report(CAT021TargetReport& report, const RemoteIDAircraft& aircraft,
+                                  const ReportContext& ctx);
 
     /**
      * Writes one CAT021 record (FSPEC and items, no data block header).

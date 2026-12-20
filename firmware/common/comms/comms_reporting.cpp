@@ -674,10 +674,10 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
             message_len_bytes = WriteCSBeeModeSAircraftMessageStr(message, *mode_s_aircraft);
         } else if (UATAircraft* uat_aircraft = get_if<UATAircraft>(&(itr->second)); uat_aircraft) {
             message_len_bytes = WriteCSBeeUATAircraftMessageStr(message, *uat_aircraft);
-        } else if (get_if<RemoteIDAircraft>(&(itr->second)) || get_if<ADSLAircraft>(&(itr->second))) {
-            // TODO: emit a dedicated CSBee "#R" Remote ID sentence. For now drones and ADS-L senders are reported via
-            // GDL90 and the Aircraft JSON output; skip them here rather than forcing them into the #A/#U CSV schema.
-            continue;
+        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
+            message_len_bytes = WriteCSBeeADSLAircraftMessageStr(message, *adsl_aircraft);
+        } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
+            message_len_bytes = WriteCSBeeRemoteIDAircraftMessageStr(message, *remote_id_aircraft);
         } else {
             CONSOLE_WARNING("CommsManager::ReportCSBee", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
@@ -691,10 +691,7 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
             continue;  // Log error but do not abort the round; remaining aircraft still need reporting.
         }
         if (message_len_bytes >= kCSBeeMessageStrMaxLen) {
-            // The CSBee writers only return negative on an snprintf encoding error, never on truncation:
-            // the body is capped at kCSBeeMessageStrMaxLen - kCRCMaxNumChars - 1 and the CRC is then
-            // appended at the would-have-been offset. A length at or past the buffer size means the
-            // message was truncated and its CRC is bogus, so drop it rather than sending a corrupt frame.
+            // A length at or past the buffer size means the message was truncated and its CRC is bogus: drop it.
             csbee_tally.num_build_failures++;
             ret = false;
             continue;
@@ -785,10 +782,13 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
             adsb_vehicle_msg = ModeSAircraftToMAVLINKADSBVehicleMessage(*mode_s_aircraft);
         } else if (UATAircraft* uat_aircraft = get_if<UATAircraft>(&(itr->second)); uat_aircraft) {
             adsb_vehicle_msg = UATAircraftToMAVLINKADSBVehicleMessage(*uat_aircraft);
-        } else if (get_if<RemoteIDAircraft>(&(itr->second)) || get_if<ADSLAircraft>(&(itr->second))) {
-            // TODO: report drones as ADSB_VEHICLE (emitter type UAV) or native OPEN_DRONE_ID_* messages. For now drones
-            // and ADS-L senders are surfaced via GDL90 and the Aircraft JSON output; skip them here.
-            continue;
+        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
+            if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
+                continue;  // The aircraft's own ADS-B is reported for this ICAO address.
+            }
+            adsb_vehicle_msg = ADSLAircraftToMAVLINKADSBVehicleMessage(*adsl_aircraft);
+        } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
+            adsb_vehicle_msg = RemoteIDAircraftToMAVLINKADSBVehicleMessage(*remote_id_aircraft);
         } else {
             CONSOLE_WARNING("CommsManager::ReportMAVLINK", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
@@ -1110,8 +1110,11 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
             reportable = ASTERIXReporter::BuildCAT021Report(report, *mode_s_aircraft, ctx);
         } else if (UATAircraft* uat_aircraft = get_if<UATAircraft>(&(itr->second)); uat_aircraft) {
             reportable = ASTERIXReporter::BuildCAT021Report(report, *uat_aircraft, ctx);
+        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
+            reportable = ASTERIXReporter::BuildCAT021Report(report, *adsl_aircraft, ctx);
+        } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
+            reportable = ASTERIXReporter::BuildCAT021Report(report, *remote_id_aircraft, ctx);
         }
-        // Remote ID drones have no ASTERIX ADS-B report.
         if (!reportable) {
             continue;
         }

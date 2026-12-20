@@ -203,3 +203,60 @@ mavlink_adsb_vehicle_t UATAircraftToMAVLINKADSBVehicleMessage(const UATAircraft 
 
     return adsb_vehicle_msg;
 }
+
+mavlink_adsb_vehicle_t ADSLAircraftToMAVLINKADSBVehicleMessage(const ADSLAircraft &aircraft) {
+    uint16_t flags = 0;
+    if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) flags |= ADSB_FLAGS_VALID_COORDS;
+    if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid)) flags |= ADSB_FLAGS_VALID_ALTITUDE;
+    if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagDirectionValid)) flags |= ADSB_FLAGS_VALID_HEADING;
+    if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid)) flags |= ADSB_FLAGS_VALID_VELOCITY;
+    if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSVerticalRateValid)) flags |= ADSB_FLAGS_VERTICAL_VELOCITY_VALID;
+
+    mavlink_adsb_vehicle_t msg = {};
+    // ICAO addresses as is; other address types keep the UID's type and address mapping bits so they can't match one.
+    msg.ICAO_address = aircraft.address_mapping == DecodedADSLPacket::kAddressMappingICAO ? aircraft.address & 0xFFFFFF
+                                                                                           : aircraft.GetUID();
+    msg.lat = AWBToDegE7(aircraft.latitude_awb);
+    msg.lon = AWBToDegE7(aircraft.longitude_awb);
+    msg.altitude = FeetToMeters(aircraft.gnss_altitude_ft) * 1000;  // [mm]
+    msg.heading = static_cast<uint16_t>(aircraft.direction_deg * 100);  // [cdeg]
+    msg.hor_velocity = static_cast<uint16_t>(KtsToMps(static_cast<int>(aircraft.speed_kts)) * 100);  // [cm/s]
+    msg.ver_velocity = static_cast<int16_t>(FpmToMps(aircraft.gnss_vertical_rate_fpm) * 100);  // [cm/s]
+    msg.flags = flags;
+    msg.altitude_type = ADSB_ALTITUDE_TYPE_GEOMETRIC;  // ADS-L has no barometric altitude.
+    msg.emitter_type = AircraftCategoryToMAVLINKEmitterType(aircraft.GetEmitterCategory());
+    msg.tslc = static_cast<uint8_t>((get_time_since_boot_ms() - aircraft.last_message_timestamp_ms) / 1000);
+    return msg;  // ADS-L has no callsign or squawk.
+}
+
+mavlink_adsb_vehicle_t RemoteIDAircraftToMAVLINKADSBVehicleMessage(const RemoteIDAircraft &aircraft) {
+    uint16_t flags = 0;
+    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagPositionValid)) flags |= ADSB_FLAGS_VALID_COORDS;
+    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagGNSSAltitudeValid)) flags |= ADSB_FLAGS_VALID_ALTITUDE;
+    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagDirectionValid)) flags |= ADSB_FLAGS_VALID_HEADING;
+    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagHorizontalSpeedValid)) flags |= ADSB_FLAGS_VALID_VELOCITY;
+    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagVerticalRateValid)) flags |= ADSB_FLAGS_VERTICAL_VELOCITY_VALID;
+
+    mavlink_adsb_vehicle_t msg = {};
+    msg.ICAO_address = aircraft.GetUID();  // MAC-derived address with the Remote ID type bits: never an ICAO address.
+    msg.lat = AWBToDegE7(aircraft.latitude_awb);
+    msg.lon = AWBToDegE7(aircraft.longitude_awb);
+    msg.altitude = FeetToMeters(aircraft.gnss_altitude_ft) * 1000;  // [mm]
+    msg.heading = static_cast<uint16_t>(aircraft.direction_deg * 100);  // [cdeg]
+    msg.hor_velocity = static_cast<uint16_t>(KtsToMps(static_cast<int>(aircraft.speed_kts)) * 100);  // [cm/s]
+    msg.ver_velocity = static_cast<int16_t>(FpmToMps(aircraft.gnss_vertical_rate_fpm) * 100);  // [cm/s]
+    msg.altitude_type = ADSB_ALTITUDE_TYPE_GEOMETRIC;
+    msg.emitter_type = ADSB_EMITTER_TYPE_UAV;
+    msg.tslc = static_cast<uint8_t>((get_time_since_boot_ms() - aircraft.last_message_timestamp_ms) / 1000);
+    // Callsign: the last 8 characters of the UAS ID, as in GDL90.
+    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid)) {
+        size_t id_len = strnlen(aircraft.uas_id, RemoteIDAircraft::kIDLenChars);
+        size_t copy_len = id_len < 8 ? id_len : 8;
+        if (copy_len > 0) {
+            memcpy(msg.callsign, aircraft.uas_id + (id_len - copy_len), copy_len);
+            flags |= ADSB_FLAGS_VALID_CALLSIGN;
+        }
+    }
+    msg.flags = flags;
+    return msg;
+}

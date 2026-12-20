@@ -818,3 +818,17 @@ TEST_F(PreferredReportForAddress, LiveMapUIDListCapped) {
     uint32_t uids[4];
     EXPECT_EQ(ListAircraftJSONLiveMapUIDs(dictionary, kNowMs, uids, 4), 4u);
 }
+
+TEST(AircraftJSON, RemoteIDTextFieldsStayValidJSON) {
+    RemoteIDAircraft aircraft(0xBEE042);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid, true);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagOperatorIDValid, true);
+    strcpy(aircraft.uas_id, "AB\"C\\D\x01");
+    strcpy(aircraft.operator_id, "OP\"1");
+    char buf[kAircraftJSONMessageStrMaxLen];
+    ASSERT_GT(WriteAircraftJSONRemoteIDAircraftStr(buf, aircraft), 0);
+    std::string json(buf);
+    EXPECT_NE(json.find("\"flight\":\"AB_C_D_\""), std::string::npos) << json;
+    EXPECT_NE(json.find("\"rid_uas_id\":\"AB_C_D_\""), std::string::npos) << json;
+    EXPECT_NE(json.find("\"rid_operator_id\":\"OP_1\""), std::string::npos) << json;
+}

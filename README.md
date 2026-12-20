@@ -57,8 +57,8 @@ ADSBee 1090 is an open-source multi-band radio receiver and decoder for ADS-B pa
 ### Features
 * Decoding of 1090 MHz transponder signals (ADS-B and Mode S).
 * Decoding of 978 MHz UAT transponder signals (ADS-B) and uplink data (FIS-B/TIS-B).
-* ADS-L (EASA ADS-L 4 SRD-860) receive on 868.2 or 868.4 MHz instead of UAT (`AT+SUBG_MODE=ADSL_RX_868_2`). ADS-L traffic shows in Aircraft JSON, the web UI, GDL90 and RAW (`#ADL*`). Senders alternate between the two channels, so one channel hears about half of their messages. The sub-GHz input is matched for 978 MHz; use an 868 MHz antenna.
-* Remote ID receive over Bluetooth and WiFi (`AT+REMOTE_ID=1`).
+* ADS-L (EASA ADS-L 4 SRD-860) receive on 868.2 or 868.4 MHz instead of UAT (`AT+SUBG_MODE=ADSL_RX_868_2`). ADS-L traffic shows in the web UI and every aircraft output protocol (CSBee `#L`, MAVLink, GDL90, Aircraft JSON, ASTERIX) and in RAW (`#ADL*`). Senders alternate between the two channels, so one channel hears about half of their messages. The sub-GHz input is matched for 978 MHz; use an 868 MHz antenna.
+* Broadcast Remote ID (drone ID) receive over Bluetooth and WiFi (`AT+REMOTE_ID=1`), reported in the web UI and every aircraft output protocol (CSBee `#R`, MAVLink, GDL90, Aircraft JSON, ASTERIX).
 * 1x USB console input / output for changing parameters and transmitting data.
 * 1x UART for reporting data or ingesting GNSS information.
 * Built-in EEPROM for storing nonvolatile settings.
@@ -70,6 +70,7 @@ ADSBee 1090 is an open-source multi-band radio receiver and decoder for ADS-B pa
     * GDL90
     * Mode S Beast
     * Aircraft JSON
+    * ASTERIX
     * CSBee (custom information-rich ASCII protocol)
 * 2.4 GHz 802.11 radio for automatic streaming of decoded values to custom endpoints on the internet. No external compute required, just add WiFi and power!
 * Ethernet interface (requires external PoE pant or W5500 IC).
@@ -96,10 +97,10 @@ ADSBee 1421 is an ultra-low-power dual band ADS-B receiver, built around a TI CC
 ### Features
 * Decoding of 1090 MHz transponder signals (ADS-B and Mode S), with selectable preamble modes for range vs. message-type coverage (`AT+R1090_PREAMBLE`).
 * Decoding of 978 MHz UAT transponder signals (ADS-B) and ground uplink data (FIS-B/TIS-B). Uplink reception can be disabled independently (`AT+SUBG_MODE=UAT_RX_NO_UPLINK`) to save airtime and CPU when only traffic is needed.
-* ADS-L (EASA ADS-L 4 SRD-860) receive on 868.2 or 868.4 MHz instead of UAT (`AT+SUBG_MODE=ADSL_RX_868_2`), reported in Aircraft JSON, GDL90 and RAW (`#ADL*`). The m1421 sub-GHz filter passes 770-928 MHz.
+* ADS-L (EASA ADS-L 4 SRD-860) receive on 868.2 or 868.4 MHz instead of UAT (`AT+SUBG_MODE=ADSL_RX_868_2`), reported in every aircraft output protocol (CSBee `#L`, MAVLink, GDL90, Aircraft JSON, ASTERIX) and in RAW (`#ADL*`). The m1421 sub-GHz filter passes 770-928 MHz.
 * Onboard aircraft dictionary for up to 400 simultaneous targets.
 * UART console with a feature-rich AT command set (baud rate, output protocol, receiver position, gain, logging, …); settings persist in flash.
-* Multiple supported output protocols: Raw packets, CSBee, MAVLINK1, MAVLINK2, GDL90, Mode S Beast, Aircraft JSON.
+* Multiple supported output protocols: Raw packets, CSBee, MAVLINK1, MAVLINK2, GDL90, Mode S Beast, Aircraft JSON, ASTERIX.
 * SYNC line for host-controlled deep sleep (STANDBY with SRAM retained), which also hands the LR2021 SPI bus to an external MCU — e.g. to use the LR2021's 2.4 GHz radio for LoRa or mesh networking.
 * Firmware updates over the UART ROM bootloader (no debugger needed) or JTAG. Holding SYNC high through a reset enters the bootloader, so any host that drives a USB-UART adapter's RTS → SYNC and DTR → RESET_N (or the included ADSBee 1421 Programmer) can reflash the module remotely. See [Reflashing over UART: the SYNC bootloader backdoor](firmware/adsbee_1421/README.md#reflashing-over-uart-the-sync-bootloader-backdoor).
 * Ultra-low power: ~19 mA at 1.8–3.3 V.
