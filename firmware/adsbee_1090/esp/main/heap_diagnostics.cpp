@@ -53,6 +53,12 @@ void HeapDiagnostics::Report() {
                     info.total_free_bytes, info.largest_free_block, info.minimum_free_bytes,
                     info.total_allocated_bytes, info.allocated_blocks, info.free_blocks,
                     heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    if (HardwareCapabilities::HasPSRAM()) {
+        heap_caps_get_info(&info, MALLOC_CAP_SPIRAM);
+        CONSOLE_WARNING("heapdiag", "psram free=%u largest=%u min_ever=%u alloc=%u blocks=%u/%u", info.total_free_bytes,
+                        info.largest_free_block, info.minimum_free_bytes, info.total_allocated_bytes,
+                        info.allocated_blocks, info.free_blocks);
+    }
 
     // Task stack high-water marks (bytes never used).
     TaskStatus_t* tasks = (TaskStatus_t*)heap_caps_malloc(kMaxNumTasks * sizeof(TaskStatus_t), MALLOC_CAP_8BIT);

@@ -123,3 +123,5 @@ endif()
 message("PROJECT_SOURCE_DIR: ${PROJECT_SOURCE_DIR}")
 # Link rom_flash_cache_fix.c's memspi_host_flush_cache() / spi_flash_check_and_flush_cache() in place of the ROM copies.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u spi_flash_check_and_flush_cache" "-u memspi_host_flush_cache")
+# psram_alloc.cpp's mbedTLS allocator (CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC), only referenced from the mbedtls component.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u esp_mbedtls_mem_calloc" "-u esp_mbedtls_mem_free")

@@ -217,6 +217,8 @@ void ws_close_fd(httpd_handle_t hd, int sockfd) {
 /** End "Pass-Through" functions. **/
 
 bool ADSBeeServer::Init() {
+    CONSOLE_INFO("ADSBeeServer::Init", "Aircraft dictionary and packet queues in %s.",
+                 PSRAMAlloc::InPSRAM(&aircraft_dictionary) ? "PSRAM" : "internal RAM");
     if (!pico.Init()) {
         CONSOLE_ERROR("ADSBeeServer::Init", "SPI Coprocessor initialization failed.");
         return false;
