@@ -418,7 +418,7 @@ bool CommsManager::WiFiInit() {
         CONSOLE_INFO("CommsManager::WiFiInit", "WiFi AP started. SSID:%s", wifi_ap_ssid);
         // Lazily create the AP broadcast queue now that the AP is actually enabled (see the CommsManager constructor).
         if (wifi_ap_message_queue_ == nullptr) {
-            wifi_ap_message_queue_ = xQueueCreate(kWiFiMessageQueueLen, sizeof(NetworkMessage));
+            wifi_ap_message_queue_ = PSRAMAlloc::QueueCreate(kWiFiMessageQueueLen, sizeof(NetworkMessage));
         }
         xTaskCreate(wifi_access_point_task, "wifi_ap_task", kWiFiAPTaskStackSizeBytes, &wifi_ap_task_handle, kWiFiAPTaskPriority, NULL);
     }

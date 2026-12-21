@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
 #include "idle_session_tracker.hh"
+#include "psram_alloc.hh"
 #include "remote_id_guard.hh"
 #include "settings.hh"
 #include "uat_uplink_utils.hh"
@@ -100,8 +101,8 @@ class ADSBeeServer {
      */
     ADSBeeServer() {
         rp2040_aircraft_dictionary_metrics_queue = xQueueCreate(1, sizeof(AircraftDictionary::Metrics));
-        network_console_tx_buf_ = xStreamBufferCreate(kNetworkConsoleTxBufLenBytes, 1);
-        raw_packets_buf_ = (uint8_t*)heap_caps_malloc(CompositeArray::RawPackets::kMaxLenBytes, MALLOC_CAP_8BIT);
+        network_console_tx_buf_ = PSRAMAlloc::StreamBufferCreate(kNetworkConsoleTxBufLenBytes, 1);
+        raw_packets_buf_ = static_cast<uint8_t*>(PSRAMAlloc::Alloc(CompositeArray::RawPackets::kMaxLenBytes));
     };
 
     /**
@@ -113,6 +114,7 @@ class ADSBeeServer {
         if (raw_packets_buf_) {
             heap_caps_free(raw_packets_buf_);
         }
+        PSRAMAlloc::DeleteStatic(aircraft_dictionary);
     }
 
     bool Init();
@@ -142,18 +144,26 @@ class ADSBeeServer {
      */
     void TCPServerTask(void* pvParameters);
 
+   private:
+    // Storage of the queues below, in PSRAM if the module has it (psram_alloc.hh), so declared before them.
+    PSRAMAlloc::StaticArray<RawModeSPacket> raw_mode_s_packet_in_queue_buffer_{kMaxNumModeSPackets};
+    PSRAMAlloc::StaticArray<RawSubGHzPacket> raw_uat_adsb_packet_in_queue_buffer_{kMaxNumUATADSBPackets};
+    PSRAMAlloc::StaticArray<RawUATUplinkPacket> raw_uat_uplink_packet_in_queue_buffer_{kMaxNumUATUplinkPackets};
+
+   public:
     // Written by the SPI task (core 1) and read by the main task (core 0): one writer and one reader, so unlocked.
     PFBQueue<RawModeSPacket> raw_mode_s_packet_in_queue =
         PFBQueue<RawModeSPacket>({.buf_len_num_elements = kMaxNumModeSPackets,
-                                  .buffer = raw_mode_s_packet_in_queue_buffer_});
+                                  .buffer = raw_mode_s_packet_in_queue_buffer_.data()});
     PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_in_queue =
         PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kMaxNumUATADSBPackets,
-                                    .buffer = raw_uat_adsb_packet_in_queue_buffer_});
+                                    .buffer = raw_uat_adsb_packet_in_queue_buffer_.data()});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_in_queue =
         PFBQueue<RawUATUplinkPacket>({.buf_len_num_elements = kMaxNumUATUplinkPackets,
-                                      .buffer = raw_uat_uplink_packet_in_queue_buffer_});
+                                      .buffer = raw_uat_uplink_packet_in_queue_buffer_.data()});
 
-    AircraftDictionary aircraft_dictionary;
+    // 41 KB, in PSRAM if the module has it (psram_alloc.hh). Used by the main, SPI and web server tasks only.
+    AircraftDictionary& aircraft_dictionary = PSRAMAlloc::NewStaticOrAbort<AircraftDictionary>();
 
     httpd_handle_t server = nullptr;
     // Used on the web server task only.
@@ -224,11 +234,6 @@ class ADSBeeServer {
     bool TCPServerInit();
 
     bool spi_receive_task_should_exit_ = false;
-
-    // Queue for raw packets from RP2040.
-    RawModeSPacket raw_mode_s_packet_in_queue_buffer_[kMaxNumModeSPackets];
-    RawSubGHzPacket raw_uat_adsb_packet_in_queue_buffer_[kMaxNumUATADSBPackets];
-    RawUATUplinkPacket raw_uat_uplink_packet_in_queue_buffer_[kMaxNumUATUplinkPackets];
 
     uint8_t* raw_packets_buf_ = nullptr;
     StreamBufferHandle_t network_console_tx_buf_ = nullptr;

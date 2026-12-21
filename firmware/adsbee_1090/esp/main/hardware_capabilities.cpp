@@ -2,6 +2,7 @@
 
 #include "comms.hh"  // Logging.
 #include "object_dictionary.hh"
+#include "psram_alloc.hh"
 #include "sdkconfig.h"
 
 #ifdef CONFIG_SPIRAM
@@ -19,6 +20,17 @@ void HardwareCapabilities::Detect() {
     }
 #endif
     has_psram_ = psram_total_bytes_ >= kMinPSRAMHeapBytes;
+
+    // The static buffers moved to PSRAM: their static arena becomes internal heap. Without PSRAM they use it.
+    const size_t donated_bytes = PSRAMAlloc::DonateStaticArena();
+    if (donated_bytes > 0) {
+        CONSOLE_INFO("HardwareCapabilities::Detect", "Buffers in PSRAM, their %lu KB static arena added to the heap.",
+                     (unsigned long)(donated_bytes / 1024));
+    } else if (PSRAMAlloc::StaticArenaUsedBytes() != PSRAMAlloc::StaticArenaBytes()) {
+        CONSOLE_WARNING("HardwareCapabilities::Detect", "Static arena: %lu of %lu Bytes used. Update psram_alloc.cpp.",
+                        (unsigned long)PSRAMAlloc::StaticArenaUsedBytes(),
+                        (unsigned long)PSRAMAlloc::StaticArenaBytes());
+    }
 
     if (has_psram_) {
         CONSOLE_INFO("HardwareCapabilities::Detect", "PSRAM detected: %lu KB heap (%lu KB free). Internal RAM: %lu KB free.",
