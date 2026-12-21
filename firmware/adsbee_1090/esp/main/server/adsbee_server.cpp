@@ -13,6 +13,7 @@
 #include "comms.hh"
 #include "aircraftjson_utils.hh"
 #include "auto_update_manager.hh"
+#include "board_identity.hh"
 #include "swarm_manager.hh"
 #include "feed_ram_budget.hh"
 #include "network_time.hh"
@@ -216,6 +217,8 @@ void ws_close_fd(httpd_handle_t hd, int sockfd) {
 /** End "Pass-Through" functions. **/
 
 bool ADSBeeServer::Init() {
+    CONSOLE_INFO("ADSBeeServer::Init", "Aircraft dictionary and packet queues in %s.",
+                 PSRAMAlloc::InPSRAM(&aircraft_dictionary) ? "PSRAM" : "internal RAM");
     if (!pico.Init()) {
         CONSOLE_ERROR("ADSBeeServer::Init", "SPI Coprocessor initialization failed.");
         return false;
@@ -352,7 +355,7 @@ bool ADSBeeServer::Update() {
     // Run raw packet ingestion and reporting if queues are >50% full or every 200ms.
     bool at_least_one_queue_half_full =
         (raw_mode_s_packet_in_queue.Length() > raw_mode_s_packet_in_queue.MaxNumElements() / 2) ||
-        (raw_uat_adsb_packet_in_queue.Length() > raw_uat_adsb_packet_in_queue.MaxNumElements() / 2) ||
+        (raw_sub_ghz_packet_in_queue.Length() > raw_sub_ghz_packet_in_queue.MaxNumElements() / 2) ||
         (raw_uat_uplink_packet_in_queue.Length() > raw_uat_uplink_packet_in_queue.MaxNumElements() / 2);
 
     if (timestamp_ms - last_raw_packet_process_timestamp_ms_ > kRawPacketProcessingIntervalMs ||
@@ -370,7 +373,7 @@ bool ADSBeeServer::Update() {
         // packet reporting time interval.
         CompositeArray::RawPackets raw_packets = CompositeArray::PackRawPacketsBuffer(
             raw_packets_buf_, CompositeArray::RawPackets::kMaxLenBytes, &(adsbee_server.raw_mode_s_packet_in_queue),
-            &(adsbee_server.raw_uat_adsb_packet_in_queue), &(adsbee_server.raw_uat_uplink_packet_in_queue),
+            &(adsbee_server.raw_sub_ghz_packet_in_queue), &(adsbee_server.raw_uat_uplink_packet_in_queue),
             remote_id_manager.GetFeedQueue());  // Remote ID for feeds; nullptr packs none.
 
         if (!raw_packets.IsValid()) {
@@ -421,10 +424,14 @@ bool ADSBeeServer::Update() {
                 }
             }
 
-            // UAT ADSB Packets
-            for (uint16_t i = 0; i < raw_packets.header->num_uat_adsb_packets; i++) {
-                RawUATADSBPacket& raw_uat_adsb_packet = raw_packets.uat_adsb_packets[i];
-                DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(raw_uat_adsb_packet);
+            // UAT ADSB Packets, and ADS-L packets in the same section (protocol tag).
+            for (uint16_t i = 0; i < raw_packets.header->num_sub_ghz_packets; i++) {
+                RawSubGHzPacket& sub_ghz_packet = raw_packets.sub_ghz_packets[i];
+                if (sub_ghz_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
+                    aircraft_dictionary.IngestADSLPacket(RawADSLPacket(sub_ghz_packet));
+                    continue;
+                }
+                DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(sub_ghz_packet);
                 if (!decoded_packet.is_valid) {
                     CONSOLE_ERROR("ADSBeeServer::Update", "Received invalid UAT ADSB packet.");
                     continue;
@@ -527,23 +534,29 @@ bool ADSBeeServer::ReportGDL90() {
     const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
     GDL90Reporter::GDL90TargetReportData ownship_data;
     bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rp2040_status.rx_position,
-                                                               rp2040_status.rx_position_available);
+                                                               rp2040_status.rx_position_available, rp2040_status.gnss,
+                                                               aircraft_dictionary.baro_altitude);
 
     // Heartbeat status flags are sticky members of the shared GDL90Reporter, so set them on every report.
     gdl90.gnss_position_valid = have_position;
-    gdl90.utc_timing_is_valid = rp2040_status.gnss_utc_time_valid;
+    gdl90.utc_timing_is_valid = rp2040_status.gnss.utc_valid;
     gdl90.maintenance_required = false;
 
     // Heartbeat Message
     // The heartbeat time stamp is UTC only when the UTC OK flag says so.
-    const uint32_t utc_sec_of_day =
-        (rp2040_status.gnss_utc_hour * 60u + rp2040_status.gnss_utc_minute) * 60u + rp2040_status.gnss_utc_second;
     message.len = gdl90.WriteGDL90HeartbeatMessage(
         message.data, CommsManager::NetworkMessage::kMaxLenBytes,
-        rp2040_status.gnss_utc_time_valid ? utc_sec_of_day : get_time_since_boot_ms() / 1000,
+        rp2040_status.gnss.utc_valid ? rp2040_status.gnss.utc_ms_of_day / 1000 : get_time_since_boot_ms() / 1000,
         aircraft_dictionary.metrics.valid_squitter_frames + aircraft_dictionary.metrics.valid_extended_squitter_frames +
             aircraft_dictionary.metrics.valid_uat_adsb_frames,  // ADS-B message count includes UAT ADS-B messages.
         aircraft_dictionary.metrics.valid_uat_uplink_frames);
+    SendGDL90(message);
+    message.len = 0;
+
+    // ForeFlight ID: names the device and declares the datum of the Ownship Geometric Altitude message (WGS-84).
+    message.len = gdl90.WriteGDL90ForeFlightIDMessage(message.data, CommsManager::NetworkMessage::kMaxLenBytes,
+                                                      BoardIdentity::SerialNumber(), "ADSBee",
+                                                      BoardIdentity::ProductName(), /*wgs84_geo_alt_datum=*/true);
     SendGDL90(message);
     message.len = 0;
 
@@ -555,12 +568,8 @@ bool ADSBeeServer::ReportGDL90() {
 
     // Ownship Geometric Altitude, right after the ownship report (GNSS ownship only).
     GDL90Reporter::GDL90OwnshipGeometricAltitudeData geo_altitude_data;
-    if (GDL90Reporter::BuildOwnshipGeometricAltitudeData(
-            geo_altitude_data, rp2040_status.rx_position, rp2040_status.rx_position_available,
-            rp2040_status.gnss_geoid_separation_valid, rp2040_status.gnss_geoid_separation_cm,
-            rp2040_status.gnss_altitude_std_dev_valid
-                ? GDL90Reporter::VFOMFromAltitudeStdDevCm(rp2040_status.gnss_altitude_std_dev_cm)
-                : GDL90Reporter::GDL90OwnshipGeometricAltitudeData::kVFOMNotAvailable)) {
+    if (GDL90Reporter::BuildOwnshipGeometricAltitudeData(geo_altitude_data, rp2040_status.rx_position,
+                                                         rp2040_status.rx_position_available, rp2040_status.gnss)) {
         message.len = gdl90.WriteGDL90OwnshipGeometricAltitudeMessage(
             message.data, CommsManager::NetworkMessage::kMaxLenBytes, geo_altitude_data);
         SendGDL90(message);
@@ -610,6 +619,12 @@ bool ADSBeeServer::ReportGDL90() {
                 return 0;  // Don't report drones without a valid position.
             }
             return gdl90.WriteGDL90TargetReportMessage(buf, buf_len, *remote_id_aircraft, false);
+        }
+        if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr.second)); adsl_aircraft) {
+            if (!adsl_aircraft->HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) {
+                return 0;
+            }
+            return gdl90.WriteGDL90TargetReportMessage(buf, buf_len, *adsl_aircraft, false);
         }
         if (log) {
             CONSOLE_WARNING("CommsManager::ReportGDL90", "Unknown aircraft type in dictionary for UID 0x%lx.",
@@ -668,7 +683,8 @@ bool ADSBeeServer::ReportGDL90() {
     return true;
 }
 
-// UTC for GPRMC / GPGGA: GNSS time of day, else the ESP32 clock once NTP has set it. The date comes from the clock.
+// UTC for GPRMC / GPGGA: GNSS time of day, else the ESP32 clock once NTP has set it. The date comes from the clock,
+// else from the last GNSS PPS edge.
 static FLARMNMEAReporter::UTCTime FLARMNMEAUTCTime(const ObjectDictionary::RP2040DeviceStatus& rp2040_status) {
     FLARMNMEAReporter::UTCTime utc;
     struct timeval tv;
@@ -683,16 +699,27 @@ static FLARMNMEAReporter::UTCTime FLARMNMEAUTCTime(const ObjectDictionary::RP204
         utc.month = static_cast<uint8_t>(tm_utc.tm_mon + 1);
         utc.day = static_cast<uint8_t>(tm_utc.tm_mday);
     }
-    if (rp2040_status.gnss_utc_time_valid) {
+    if (rp2040_status.gnss.utc_valid) {
+        const uint32_t utc_s = rp2040_status.gnss.utc_ms_of_day / 1000;
         utc.time_valid = true;
-        utc.hour = rp2040_status.gnss_utc_hour % 24;
-        utc.minute = rp2040_status.gnss_utc_minute % 60;
-        utc.second = rp2040_status.gnss_utc_second % 60;
+        utc.hour = static_cast<uint8_t>(utc_s / 3600 % 24);
+        utc.minute = static_cast<uint8_t>(utc_s / 60 % 60);
+        utc.second = static_cast<uint8_t>(utc_s % 60);
     } else if (clock_set) {
         utc.time_valid = true;
         utc.hour = static_cast<uint8_t>(tm_utc.tm_hour);
         utc.minute = static_cast<uint8_t>(tm_utc.tm_min);
         utc.second = static_cast<uint8_t>(tm_utc.tm_sec);
+    }
+    if (!utc.date_valid) {
+        // The SPI task writes pps_time: use a copy whose seq didn't change meanwhile (0 = no edge yet).
+        const volatile uint8_t& seq = rp2040_status.pps_time.seq;
+        const uint8_t seq_before = seq;
+        ObjectDictionary::PPSTime pps_time;
+        memcpy(&pps_time, &rp2040_status.pps_time, sizeof(pps_time));
+        if (seq_before != 0 && pps_time.seq == seq_before && seq == seq_before) {
+            FLARMNMEAReporter::SetDateFromUnixSeconds(utc, pps_time.utc_seconds);
+        }
     }
     return utc;
 }
@@ -702,9 +729,8 @@ void ADSBeeServer::ReportFLARMNMEA(const SettingsManager::RxPosition& rx_positio
     const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
     FLARMNMEAReporter::Ownship own;
     const bool have_ownship =
-        FLARMNMEAReporter::OwnshipFromRxPosition(own, rx_position, rx_position_available,
-                                                 rp2040_status.gnss_geoid_separation_valid,
-                                                 rp2040_status.gnss_geoid_separation_cm);
+        FLARMNMEAReporter::OwnshipFromRxPosition(own, rx_position, rx_position_available, rp2040_status.gnss,
+                                                 aircraft_dictionary.baro_altitude);
     // Our own ADS-B, when ownship comes from it. Its altitudes come from its entry, which says which are valid.
     const uint32_t ownship_icao = have_ownship
                                       ? AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available)
@@ -763,7 +789,10 @@ void ADSBeeServer::ReportFLARMNMEA(const SettingsManager::RxPosition& rx_positio
         const FLARMNMEAReporter::UTCTime utc = FLARMNMEAUTCTime(rp2040_status);
         send(FLARMNMEAReporter::WriteGPRMC(sentence, sizeof(sentence), own, utc));
         send(FLARMNMEAReporter::WritePGRMZ(sentence, sizeof(sentence), own));
-        send(FLARMNMEAReporter::WriteGPGGA(sentence, sizeof(sentence), own, utc));
+        // GPGSA follows GPGGA, as from a FLARM.
+        if (send(FLARMNMEAReporter::WriteGPGGA(sentence, sizeof(sentence), own, utc)) && utc.time_valid) {
+            send(FLARMNMEAReporter::WriteGPGSA(sentence, sizeof(sentence), own));
+        }
     }
     // The heartbeat goes before traffic so a full queue never drops it.
     const uint8_t gps = !have_ownship ? 0 : (own.airborne ? 2 : 1);
@@ -1000,8 +1029,8 @@ static esp_err_t feed_api_get_handler(httpd_req_t* req) {
     }
     char escaped_uri[SettingsManager::Settings::kFeedURIMaxNumChars * 2 + 1];
     json_escape(escaped_uri, sizeof(escaped_uri), settings_manager.settings.feed_uris[index]);
-    char receiver_id[SettingsManager::Settings::kFeedReceiverIDNumBytes * 2 + 1];
-    SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[index], receiver_id);
+    char uuid[SettingsManager::kFeedUUIDStrLen + 1];  // Sent as "receiver_id", the AT command's name.
+    SettingsManager::FeedUUIDToStr(settings_manager.settings.feed_uuids[index], uuid);
     // The shared MQTT broker, without its password.
     const SettingsManager::Settings::MQTTBroker& mqtt = settings_manager.settings.mqtt_broker;
     char escaped_host[sizeof(mqtt.host) * 2];
@@ -1019,7 +1048,7 @@ static esp_err_t feed_api_get_handler(httpd_req_t* req) {
              "\"tls\":%s,\"qos\":%u,\"topic_prefix\":\"%s\",\"transport\":\"%s\",\"path\":\"%s\"}}",
              index, escaped_uri, settings_manager.settings.feed_ports[index],
              (int)settings_manager.settings.feed_is_active[index],
-             SettingsManager::kReportingProtocolStrs[settings_manager.settings.feed_protocols[index]], receiver_id,
+             SettingsManager::kReportingProtocolStrs[settings_manager.settings.feed_protocols[index]], uuid,
              SettingsManager::kFeedTransportStrs[settings_manager.settings.feed_transports[index]], escaped_host,
              mqtt.port, escaped_username, mqtt.password[0] ? "true" : "false", mqtt.tls ? "true" : "false", mqtt.qos,
              escaped_prefix, SettingsManager::kMQTTTransportStrs[mqtt.transport], escaped_path);
@@ -1101,34 +1130,8 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
     if (get_time_since_boot_ms() - adsbee_server.last_rp2040_metrics_timestamp_ms_ > kRP2040MetricsStaleTimeoutMs) {
         adsbee_server.rp2040_aircraft_dictionary_metrics = AircraftDictionary::Metrics();
     }
-    // Steal demods_1090.
-    combined_metrics.demods_1090 = adsbee_server.rp2040_aircraft_dictionary_metrics.demods_1090;
-    for (uint16_t i = 0; i < AircraftDictionary::kMaxNumSources; i++) {
-        combined_metrics.demods_1090_by_source[i] +=
-            adsbee_server.rp2040_aircraft_dictionary_metrics.demods_1090_by_source[i];
-    }
-    // Steal raw_squitter_frames.
-    combined_metrics.raw_squitter_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_squitter_frames;
-    for (uint16_t i = 0; i < AircraftDictionary::kMaxNumSources; i++) {
-        combined_metrics.raw_squitter_frames_by_source[i] +=
-            adsbee_server.rp2040_aircraft_dictionary_metrics.raw_squitter_frames_by_source[i];
-    }
-    // Steal raw_extended_squitter_frames.
-    combined_metrics.raw_extended_squitter_frames =
-        adsbee_server.rp2040_aircraft_dictionary_metrics.raw_extended_squitter_frames;
-    for (uint16_t i = 0; i < AircraftDictionary::kMaxNumSources; i++) {
-        combined_metrics.raw_extended_squitter_frames_by_source[i] +=
-            adsbee_server.rp2040_aircraft_dictionary_metrics.raw_extended_squitter_frames_by_source[i];
-    }
-    // Steal UAT metrics.
-    combined_metrics.raw_uat_adsb_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_uat_adsb_frames;
-    combined_metrics.valid_uat_adsb_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.valid_uat_adsb_frames;
-    combined_metrics.raw_uat_uplink_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.raw_uat_uplink_frames;
-    combined_metrics.valid_uat_uplink_frames = adsbee_server.rp2040_aircraft_dictionary_metrics.valid_uat_uplink_frames;
-    // Bit error corrections happen on the RP2040.
-    for (uint16_t i = 0; i < AircraftDictionary::kNumCorrectionKinds; i++) {
-        combined_metrics.corrected_frames[i] = adsbee_server.rp2040_aircraft_dictionary_metrics.corrected_frames[i];
-    }
+    // Counts only the RP2040 measures come from its metrics.
+    combined_metrics.TakeRP2040Counts(adsbee_server.rp2040_aircraft_dictionary_metrics);
 
     // Broadcast dictionary metrics over the metrics Websocket.
     char metrics_message[kNetworkMetricsMessageMaxLen];
@@ -1172,11 +1175,10 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
     // Device Status
     const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
     char gnss_utc_time[9] = "--:--:--";
-    if (rp2040_status.gnss_utc_time_valid) {
-        snprintf(gnss_utc_time, sizeof(gnss_utc_time), "%02u:%02u:%02u",
-                 static_cast<unsigned>(rp2040_status.gnss_utc_hour % 24),
-                 static_cast<unsigned>(rp2040_status.gnss_utc_minute % 60),
-                 static_cast<unsigned>(rp2040_status.gnss_utc_second % 61));
+    if (rp2040_status.gnss.utc_valid) {
+        const unsigned utc_s = rp2040_status.gnss.utc_ms_of_day / 1000;
+        snprintf(gnss_utc_time, sizeof(gnss_utc_time), "%02u:%02u:%02u", utc_s / 3600 % 24, utc_s / 60 % 60,
+                 utc_s % 60);
     }
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
@@ -1186,17 +1188,17 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
              rp2040_status.timestamp_ms, rp2040_status.core_0_usage_percent, rp2040_status.core_1_usage_percent,
              rp2040_status.temperature_deg_c, rp2040_status.noise_floor_dbm, rp2040_status.noise_floor_mv);
     char gnss_lat_str[kAWBDegStrMaxLen], gnss_lon_str[kAWBDegStrMaxLen];
-    FormatAWBDeg(gnss_lat_str, sizeof(gnss_lat_str), rp2040_status.gnss_latitude_awb, 6);
-    FormatAWBDeg(gnss_lon_str, sizeof(gnss_lon_str), rp2040_status.gnss_longitude_awb, 6);
+    FormatAWBDeg(gnss_lat_str, sizeof(gnss_lat_str), rp2040_status.gnss.latitude_awb, 6);
+    FormatAWBDeg(gnss_lon_str, sizeof(gnss_lon_str), rp2040_status.gnss.longitude_awb, 6);
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              ", \"gnss\": { \"enabled\": %s, \"fix_valid\": %s, \"latitude_deg\": %s, "
              "\"longitude_deg\": %s, \"altitude_ft\": %ld, \"heading_deg\": %.1f, \"speed_kts\": %ld, "
              "\"num_satellites\": %u, \"utc_time\": \"%s\" }",
-             rp2040_status.gnss_enabled ? "true" : "false", rp2040_status.gnss_fix_valid ? "true" : "false",
-             gnss_lat_str, gnss_lon_str, static_cast<long>(rp2040_status.gnss_altitude_ft),
-             rp2040_status.gnss_heading_deg, static_cast<long>(rp2040_status.gnss_speed_kts),
-             static_cast<unsigned int>(rp2040_status.gnss_num_satellites), gnss_utc_time);
+             rp2040_status.gnss.enabled ? "true" : "false", rp2040_status.gnss.position_valid ? "true" : "false",
+             gnss_lat_str, gnss_lon_str, static_cast<long>(rp2040_status.gnss.altitude_msl_ft),
+             rp2040_status.gnss.heading_deg, static_cast<long>(rp2040_status.gnss.speed_kts),
+             static_cast<unsigned int>(rp2040_status.gnss.num_satellites), gnss_utc_time);
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              ", \"subg\": { \"uptime_ms\": %lu, \"user_core_usage_percent\": %u, "
@@ -1239,16 +1241,16 @@ void ADSBeeServer::SendNetworkMetricsMessage() {
              ", \"sntp\": { \"enabled\": %s, \"server\": \"%s\", \"synced\": %s, \"last_sync_age_s\": %lu }",
              sntp.enabled ? "true" : "false", sntp.server, sntp.synced ? "true" : "false",
              static_cast<unsigned long>(sntp.last_sync_age_s));
-    // Receiver ID of each feed, for the feed cards.
+    // UUID of each feed, for the feed cards.
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              " }, \"feed_receiver_id\": [");
     for (uint16_t i = 0; i < SettingsManager::Settings::kMaxNumFeeds; i++) {
-        char receiver_id[SettingsManager::Settings::kFeedReceiverIDNumBytes * 2 + 1];
-        SettingsManager::ReceiverIDToStr(settings_manager.settings.feed_receiver_ids[i], receiver_id);
+        char uuid[SettingsManager::kFeedUUIDStrLen + 1];
+        SettingsManager::FeedUUIDToStr(settings_manager.settings.feed_uuids[i], uuid);
         snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
                  kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen), "%s\"%s\"",
-                 i ? "," : "", receiver_id);
+                 i ? "," : "", uuid);
     }
     snprintf(metrics_message + strnlen(metrics_message, kNetworkMetricsMessageMaxLen),
              kNetworkMetricsMessageMaxLen - strnlen(metrics_message, kNetworkMetricsMessageMaxLen), "]}\n");

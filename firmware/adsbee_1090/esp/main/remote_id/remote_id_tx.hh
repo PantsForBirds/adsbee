@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "gnss/gnss_fix.hh"
 #include "remote_id_packet.hh"
 #include "settings.hh"  // SettingsManager::RxPosition::PositionSource.
 
@@ -77,6 +78,23 @@ class RemoteIDTransmitter {
      * Exposed so the console can report what is actually being advertised.
      */
     void GetEffectiveUASID(char* out, uint16_t out_len_bytes);
+
+    /**
+     * Geodetic altitude of our own position, which ASTM F3411 defines as height above the WGS-84 ellipsoid. A GNSS
+     * altitude is above MSL, so it needs the fix's geoid separation; a fixed position's altitude is sent as entered.
+     * @param[out] altitude_m Meters.
+     * @retval False if unknown: a GNSS position without a fresh geoid separation, or another source.
+     */
+    static bool GeodeticAltitudeM(const SettingsManager::RxPosition& pos, const GNSSFix& gnss, float& altitude_m) {
+        int32_t altitude_ft = pos.gnss_altitude_ft;
+        if (pos.source == SettingsManager::RxPosition::kPositionSourceGNSS) {
+            if (!gnss.HeightAboveEllipsoidFt(pos.gnss_altitude_ft, altitude_ft)) return false;
+        } else if (pos.source != SettingsManager::RxPosition::kPositionSourceFixed) {
+            return false;
+        }
+        altitude_m = static_cast<float>(altitude_ft) * 0.3048f;
+        return true;
+    }
 
    private:
     // Round-robin slot for BT4 legacy single-message advertising.

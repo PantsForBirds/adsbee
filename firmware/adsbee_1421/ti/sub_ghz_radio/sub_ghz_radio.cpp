@@ -5,7 +5,7 @@
 #include "adsbee.hh"
 #include "hal.hh"
 #include "macros.hh"
-#include "uat_packet_decoder.hh"
+#include "sub_ghz_packet_decoder.hh"
 #include "unit_conversions.hh"  // for CeilBitsToBytes
 
 extern "C" {
@@ -46,6 +46,18 @@ static const RF_EventMask kRxEventMask =
 
 static volatile int16_t current_packet_len_bytes = INT16_MIN;
 
+// Receive format of the current mode, set by Init(). Read by the RF callback and HandlePacketRx().
+enum RxFormat : uint8_t { kRxFormatUAT = 0, kRxFormatADSL };
+static volatile RxFormat rx_format = kRxFormatUAT;
+static volatile uint8_t adsl_channel = RawADSLPacket::kChannelUnknown;
+// ADS-L frequencies: 868 MHz + fractFreq / 65536 MHz.
+static const uint16_t kADSLFreqMHz = 868;
+static const uint16_t kADSLFractFreq868_2MHz = 0x3333;
+static const uint16_t kADSLFractFreq868_4MHz = 0x6666;
+static const uint16_t kUATFreqMHz = 978;
+// SET_LEN for a reception whose length byte is invalid: shorter than what has arrived, so the RF core ends it now.
+static const uint16_t kADSLRejectRxLenBytes = 1;
+
 // Packet RX Configuration
 //  ------------------------------------------------------------------------------------------------------------------------
 //  | Partial Data Entry Header | Payload Length (lenSz Bytes) | Payload Bytes | Optional Appended Bytes
@@ -72,22 +84,35 @@ void rf_cmd_callback(RF_Handle h, RF_CmdHandle ch, RF_EventMask e) {
         current_packet_len_bytes = INT16_MIN;
     }
 
-    if (e & RF_EventNDataWritten) {
-        if (current_packet_len_bytes < 0) {
-            // Only set the length once per packet (irqIntv=0 fires at 16 bytes; rxData[2] and [3] are ready).
-            uint8_t sync_word_ls4 = (&(current_read_entry->rxData))[kPartialDataEntryPayloadLenSzBytes] &
-                                    0x0F;  // Last 4 bits of sync word are the first 4 bits of the payload.
-            uint8_t mdb_type_code = (&(current_read_entry->rxData))[kPartialDataEntryPayloadLenSzBytes + 1] >> 3;
-            current_packet_len_bytes =
-                UATPacketDecoder::SyncWordLSBAndMDBTypeCodeToMessageLenBytes(sync_word_ls4, mdb_type_code);
-
-            rfc_CMD_PROP_SET_LEN_t RF_cmdPropSetLen = {.commandNo = CMD_PROP_SET_LEN,
-                                                       .rxLen = (uint16_t)(current_packet_len_bytes)};
-            // A failed SET_LEN (e.g. CMDSTA ContextError from arriving after the RX command ended)
-            // would otherwise be invisible; count it (no console in ISR context).
-            if (RF_runImmediateCmd(h, (uint32_t*)&RF_cmdPropSetLen) != RF_StatCmdDoneSuccess) {
-                subg_radio.set_len_error_count = subg_radio.set_len_error_count + 1;
+    // Set the packet length once per packet, from the receive format's length field (irqIntv=0 fires at 16 bytes, so
+    // the first payload bytes are ready).
+    if ((e & RF_EventNDataWritten) && current_packet_len_bytes < 0) {
+        const uint8_t* rx_data = &(current_read_entry->rxData) + kPartialDataEntryPayloadLenSzBytes;
+        switch (rx_format) {
+            case kRxFormatADSL: {
+                // ADS-L: the header byte is the first chip byte. The first two chip bytes carry the Manchester coded
+                // length byte. rxLen counts the bytes after the header.
+                uint16_t num_chip_bytes = RawADSLPacket::ChipBytesFromLengthChips(rx_data[0], rx_data[1]);
+                current_packet_len_bytes =
+                    num_chip_bytes > 0 ? num_chip_bytes - kPacketHeaderSizeBytes : kADSLRejectRxLenBytes;
+                break;
             }
+            case kRxFormatUAT:
+            default: {
+                // UAT: the last 4 bits of the sync word (first 4 bits of the payload) and the MDB type code.
+                uint8_t sync_word_ls4 = rx_data[0] & 0x0F;
+                uint8_t mdb_type_code = rx_data[1] >> 3;
+                current_packet_len_bytes =
+                    SubGHzPacketDecoder::UATSyncWordLSBAndMDBTypeCodeToMessageLenBytes(sync_word_ls4, mdb_type_code);
+                break;
+            }
+        }
+        rfc_CMD_PROP_SET_LEN_t RF_cmdPropSetLen = {.commandNo = CMD_PROP_SET_LEN,
+                                                   .rxLen = (uint16_t)(current_packet_len_bytes)};
+        // A failed SET_LEN (e.g. CMDSTA ContextError from arriving after the RX command ended)
+        // would otherwise be invisible; count it (no console in ISR context).
+        if (RF_runImmediateCmd(h, (uint32_t*)&RF_cmdPropSetLen) != RF_StatCmdDoneSuccess) {
+            subg_radio.set_len_error_count = subg_radio.set_len_error_count + 1;
         }
     }
 
@@ -98,6 +123,10 @@ void rf_cmd_callback(RF_Handle h, RF_CmdHandle ch, RF_EventMask e) {
         received_entry = current_read_entry;
     }
     if (e & (RF_EventLastCmdDone | RF_EventCmdCancelled | RF_EventCmdAborted | RF_EventCmdStopped)) {
+        if (rx_format == kRxFormatADSL) {
+            // The ADS-L PHY raises no RF_EventMdmSoft at sync, so arm the length lookup for the next packet here.
+            current_packet_len_bytes = INT16_MIN;
+        }
         rfc_dataEntryPartial_t* ended_entry = current_read_entry;
         current_read_entry = (rfc_dataEntryPartial_t*)(ended_entry->pNextEntry);
         rx_data_queue.pCurrEntry = (uint8_t*)current_read_entry;
@@ -134,12 +163,6 @@ bool SubGHzRadio::Init() {
     };
     // The command ends after every packet (bRepeatOk = bRepeatNok = 0). In repeat mode the RF core appends the next
     // packet to the partial data entry of the previous one.
-    // Sync on the most significant 32 bits of the 36 bit sync word. Save the last 4 bits of sync for discrimination
-    // between uplink and ADSB packets in the payload. syncWord1 is "alternative sync word if non-zero"
-    // (rf_prop_cmd.h), so 0 disables uplink reception at the RF core entirely (AT+SUBG_MODE=UAT_RX_NO_UPLINK):
-    // no 552-byte receptions and no FEC decode work for uplinks.
-    RF_cmdPropRxAdv.syncWord0 = RawUATADSBPacket::kSyncWordMS32;
-    RF_cmdPropRxAdv.syncWord1 = UplinkRxEnabled() ? RawUATUplinkPacket::kSyncWordMS32 : 0;
 
     // Must be 0 (unlimited) so that CMD_PROP_SET_LEN (called in RF_EventNDataWritten) can shorten reception for
     // ADSB packets instead of always receiving the full 552-byte uplink length. If the RF callback is preempted
@@ -148,15 +171,13 @@ bool SubGHzRadio::Init() {
     // than SPI priority; 1 point higher works well, higher values cause instability.
     RF_cmdPropRxAdv.maxPktLen = 0;
 
-    // The last 4 bits of the Sync word are interpreted as the header, so the rest of the packet stays byte-aligned.
-    RF_cmdPropRxAdv.hdrConf = {.numHdrBits = 4, .lenPos = 0, .numLenBits = 0};
-
     // No address field.
     RF_cmdPropRxAdv.addrConf = {0};
 
-    /* RF_cmdPropRadioDivSetup - Radio setup command settings. */
-    RF_cmdPropRadioDivSetup.formatConf.nSwBits =
-        32;  // Use a 32-bit sync word to allow the last 4 bits of the sync to be used for format discrimination.
+    // Radio setup commands: both use a 32-bit sync word (UAT: the last 4 bits of its 36-bit sync word discriminate the
+    // format; ADS-L: the Manchester coded sync word).
+    RF_cmdPropRadioDivSetup.formatConf.nSwBits = 32;
+    RF_cmdPropRadioDivSetupADSL.formatConf.nSwBits = 32;
 
     // Set up the data queue.
     for (uint16_t i = 0; i < kNumPartialDataEntries; i++) {
@@ -185,7 +206,45 @@ bool SubGHzRadio::Init() {
 
     current_read_entry = (rfc_dataEntryPartial_t*)(rx_data_queue.pCurrEntry);
 
-    rf_handle_ = RF_open(&rf_object_, &RF_prop, (RF_RadioSetup*)&RF_cmdPropRadioDivSetup, &rf_params);
+    // Protocol configuration: each receive mode sets its own sync words, header, radio setup command and frequency.
+    RF_RadioSetup* radio_setup;
+    switch (mode_) {
+        case SettingsManager::kSubGHzRadioModeADSLRx868_2MHz:
+        case SettingsManager::kSubGHzRadioModeADSLRx868_4MHz: {
+            // ADS-L (M-band, 868.2 or 868.4 MHz). Syncs on the Manchester coded sync word; the radio stores raw chips
+            // and software decodes them.
+            const bool channel_868_4 = mode_ == SettingsManager::kSubGHzRadioModeADSLRx868_4MHz;
+            RF_cmdPropRxAdv.syncWord0 = RawADSLPacket::kSyncWordChips;
+            RF_cmdPropRxAdv.syncWord1 = 0;  // No alternative sync word.
+            // The first chip byte is stored as the header byte, so the data entry layout matches UAT.
+            RF_cmdPropRxAdv.hdrConf = {.numHdrBits = 8, .lenPos = 0, .numLenBits = 0};
+            RF_cmdFs.frequency = kADSLFreqMHz;
+            RF_cmdFs.fractFreq = channel_868_4 ? kADSLFractFreq868_4MHz : kADSLFractFreq868_2MHz;
+            adsl_channel = channel_868_4 ? RawADSLPacket::kChannel868_4MHz : RawADSLPacket::kChannel868_2MHz;
+            radio_setup = (RF_RadioSetup*)&RF_cmdPropRadioDivSetupADSL;
+            rx_format = kRxFormatADSL;
+            break;
+        }
+        case SettingsManager::kSubGHzRadioModeUATRx:
+        case SettingsManager::kSubGHzRadioModeUATRxNoUplink:
+        default:
+            // UAT (978 MHz), also the default mode.
+            // Sync on the most significant 32 bits of the 36 bit sync word. Save the last 4 bits of sync for
+            // discrimination between uplink and ADSB packets in the payload. syncWord1 is "alternative sync word if
+            // non-zero" (rf_prop_cmd.h), so 0 disables uplink reception at the RF core entirely
+            // (AT+SUBG_MODE=UAT_RX_NO_UPLINK): no 552-byte receptions and no FEC decode work for uplinks.
+            RF_cmdPropRxAdv.syncWord0 = RawSubGHzPacket::kUATSyncWordMS32;
+            RF_cmdPropRxAdv.syncWord1 = UplinkRxEnabled() ? RawUATUplinkPacket::kSyncWordMS32 : 0;
+            // The last 4 bits of the sync word are the header byte, so the rest of the packet stays byte-aligned.
+            RF_cmdPropRxAdv.hdrConf = {.numHdrBits = 4, .lenPos = 0, .numLenBits = 0};
+            RF_cmdFs.frequency = kUATFreqMHz;
+            RF_cmdFs.fractFreq = 0;
+            radio_setup = (RF_RadioSetup*)&RF_cmdPropRadioDivSetup;
+            rx_format = kRxFormatUAT;
+            break;
+    }
+
+    rf_handle_ = RF_open(&rf_object_, &RF_prop, radio_setup, &rf_params);
     if (!rf_handle_) {
         CONSOLE_ERROR("SubGHzRadio::Init", "Failed to open RF device.");
         return false;  // Failed to open RF handle.
@@ -327,24 +386,54 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
     int8_t status = static_cast<int8_t>(packet_data[packet_len_bytes + kPartialDataEntryNumAppendedBytes - 1]);
     static_assert(kPartialDataEntryNumAppendedBytes == 6);  // This section is hardcoded to match the appended bytes.
 
+    switch (rx_format) {
+        case kRxFormatADSL:
+            // The header byte is the first chip byte.
+            return HandleADSLPacketRx(buf + kPartialDataEntryPayloadLenSzBytes,
+                                      packet_len_bytes + kPacketHeaderSizeBytes, rssi_dbm, timestamp);
+        case kRxFormatUAT:
+        default:
+            return HandleUATPacketRx(packet_data, packet_len_bytes, rssi_dbm, timestamp);
+    }
+}
+
+bool SubGHzRadio::HandleADSLPacketRx(const uint8_t* chips, uint16_t num_chip_bytes, int8_t rssi_dbm,
+                                     uint32_t timestamp) {
+    if (num_chip_bytes > RawADSLPacket::kMaxChipBytes) {
+        return false;
+    }
+    // Erasure repair and the CRC check wait for the decoder's main loop pass; a bad length byte still goes there as
+    // an empty packet so it is logged as invalid.
+    RawADSLPacket raw_packet;
+    raw_packet.ManchesterDecode(chips, num_chip_bytes);
+    raw_packet.sigs_dbm = rssi_dbm;
+    raw_packet.channel = adsl_channel;
+    raw_packet.mlat_48mhz_64bit_counts = timestamp;
+    adsbee.aircraft_dictionary.RecordADSLMetrics(1, 0);
+    sub_ghz_packet_decoder.raw_sub_ghz_packet_queue.Enqueue(raw_packet);
+    return true;
+}
+
+bool SubGHzRadio::HandleUATPacketRx(uint8_t* packet_data, uint16_t packet_len_bytes, int8_t rssi_dbm,
+                                    uint32_t timestamp) {
     // Dispatch on the entry-derived, bounds-checked packet_len_bytes -- NOT the volatile
     // current_packet_len_bytes written by the RF_EventNDataWritten handler. RF events coalesce and
     // arrive via two different SWI objects, so that global is routinely stale here (it can already
     // hold the NEXT packet's length before this one is consumed). A stale 552 would misclassify an
-    // ADS-B reception as an uplink -- overflowing RawUATADSBPacket's copy in the worst case, and
+    // ADS-B reception as an uplink -- overflowing RawSubGHzPacket's copy in the worst case, and
     // costing a multi-ms Reed-Solomon decode of garbage in the main loop even in the best case.
     if (packet_len_bytes != static_cast<uint16_t>(current_packet_len_bytes)) {
         uat_len_mismatch_count = uat_len_mismatch_count + 1;
     }
     switch (packet_len_bytes) {
-        case RawUATADSBPacket::kShortADSBMessageNumBytes:
-        case RawUATADSBPacket::kLongADSBMessageNumBytes: {
-            RawUATADSBPacket raw_packet = RawUATADSBPacket(packet_data, packet_len_bytes);
+        case RawSubGHzPacket::kUATShortADSBMessageNumBytes:
+        case RawSubGHzPacket::kUATLongADSBMessageNumBytes: {
+            RawSubGHzPacket raw_packet = RawSubGHzPacket(packet_data, packet_len_bytes);
             raw_packet.sigs_dbm = rssi_dbm;
             raw_packet.mlat_48mhz_64bit_counts = timestamp;
 
             adsbee.aircraft_dictionary.RecordSubGHzMetrics(1, 0, 0, 0);
-            uat_packet_decoder.raw_uat_adsb_packet_queue.Enqueue(raw_packet);
+            sub_ghz_packet_decoder.raw_sub_ghz_packet_queue.Enqueue(raw_packet);
             break;
         }
         case RawUATUplinkPacket::kUplinkMessageNumBytes: {
@@ -358,9 +447,9 @@ bool SubGHzRadio::HandlePacketRx(rfc_dataEntryPartial_t* filled_entry) {
             raw_packet.mlat_48mhz_64bit_counts = timestamp;
 
             adsbee.aircraft_dictionary.RecordSubGHzMetrics(0, 0, 1, 0);
-            if (!uat_packet_decoder.raw_uat_uplink_packet_queue.Enqueue(raw_packet)) {
-                uat_packet_decoder.num_raw_uat_uplink_packets_dropped =
-                    uat_packet_decoder.num_raw_uat_uplink_packets_dropped + 1;
+            if (!sub_ghz_packet_decoder.raw_uat_uplink_packet_queue.Enqueue(raw_packet)) {
+                sub_ghz_packet_decoder.num_raw_uat_uplink_packets_dropped =
+                    sub_ghz_packet_decoder.num_raw_uat_uplink_packets_dropped + 1;
             }
             break;
         }

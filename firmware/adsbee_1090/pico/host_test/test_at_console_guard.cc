@@ -119,6 +119,33 @@ TEST(ATConsoleGuard, DiscardEndsWhenSenderGoesQuiet) {
     EXPECT_EQ(guard.DiscardRemainingBytes(), 0u);
 }
 
+// AT+OTA=WRITE longer than the firmware accepts: ERROR before READY, but a sender that doesn't wait for READY sends the
+// payload anyway. Help text in an image holds whole text lines like "\tAT+OTA=ERASE\r\n", which must not run.
+TEST(ATConsoleGuard, RefusedPayloadIsDiscarded) {
+    const std::string help_slice = std::string("\x10\xbd\x00\n", 4) +
+                                   "\tAT+OTA=ERASE\r\n\tErase the sector to update.\r\n\tAT+REBOOT\r\n" +
+                                   std::string("\x00\x70\x47\n", 4);
+    {
+        ATConsoleGuard guard;
+        Assembler a(guard);
+        EXPECT_TRUE(AnyLineHasATCommand(Feed(a, help_slice)));  // Unguarded, the slice would run commands.
+    }
+    ATConsoleGuard guard;
+    Assembler a(guard);
+    std::string payload = help_slice + std::string(12288 - help_slice.size(), '\xff');
+    guard.BeginBinaryPayload(payload.size());  // What ATOTACallback() does when it refuses the length.
+    guard.EndBinaryPayload(0, 1000);
+    uint32_t t = 1000;
+    std::vector<std::string> lines;
+    for (size_t i = 0; i < payload.size(); i++) {
+        t = 1000 + i / 64;  // About 64 bytes per ms, as over USB.
+        if (a.Push(payload[i], t) == Assembler::kLine) lines.emplace_back(a.line());
+    }
+    EXPECT_TRUE(lines.empty());
+    EXPECT_EQ(guard.DiscardRemainingBytes(), 0u);
+    EXPECT_EQ(Feed(a, "AT+OTA=WRITE,1000,4096,1234abcd\r\n", t).size(), 1u);
+}
+
 TEST(ATConsoleGuard, CompletePayloadLeavesNothingToDiscard) {
     ATConsoleGuard guard;
     Assembler a(guard);

@@ -115,6 +115,7 @@ if (ON_EMBEDDED_DEVICE)
         ram_monitor.cc
         settings.cc
         tl_learner.cc
+        usb_hotplug.cc # USB CDC hot-plug re-enumeration for self-powered boards.
     )
 
     pico_set_linker_script(application ${APPLICATION_LINKER_SCRIPT})

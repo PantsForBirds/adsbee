@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "adsbee_server.hh"
+#include "board_identity.hh"
 #include "bsp.hh"
 #include "comms.hh"
 #include "cpu_utils.hh"
@@ -99,6 +100,7 @@ extern "C" void app_main(void) {
                 kDeviceStatusUpdateTaskPriority, NULL);
     esp32_mlat_sync.Init();  // Before the RP2040 starts sending sync pulses.
     adsbee_server.Init();
+    BoardIdentity::Detect();  // Part number from the RP2040, over the SPI link adsbee_server.Init() started.
     HeapDiagnostics::Mark("init_done");
 
 #ifdef HARDWARE_UNIT_TESTS

@@ -12,6 +12,7 @@
 
 #include "composite_array.hh"
 #include "data_structures.hh"
+#include "gnss/gnss_fix.hh"
 #include "hal.hh"
 #include "macros.hh"
 #include "mode_s_packet.hh"
@@ -173,25 +174,7 @@ class ObjectDictionary {
         uint8_t core_1_usage_percent = 0;
         SettingsManager::RxPosition rx_position;  // Current receiver position.
         bool rx_position_available = false;
-        bool gnss_enabled = false;
-        bool gnss_fix_valid = false;
-        uint32_t gnss_latitude_awb = 0;  // AWB, see geo_utils.hh.
-        uint32_t gnss_longitude_awb = 0;
-        int32_t gnss_altitude_ft = 0;  // Feet above MSL (GGA altitude).
-        float gnss_heading_deg = 0.0f;
-        int32_t gnss_speed_kts = 0;
-        uint8_t gnss_num_satellites = 0;
-        bool gnss_utc_time_valid = false;  // The gnss_utc_* fields hold UTC at timestamp_ms.
-        uint8_t gnss_utc_hour = 0;
-        uint8_t gnss_utc_minute = 0;
-        uint8_t gnss_utc_second = 0;
-        uint16_t gnss_utc_millisecond = 0;
-        // For the GDL90 Ownship Geometric Altitude: GGA geoid separation (geoid height above the WGS-84 ellipsoid)
-        // and GST altitude error (1 sigma), each valid only when the receiver reports it.
-        bool gnss_geoid_separation_valid = false;
-        int32_t gnss_geoid_separation_cm = 0;
-        bool gnss_altitude_std_dev_valid = false;
-        int32_t gnss_altitude_std_dev_cm = 0;
+        GNSSFix gnss;  // The GNSS receiver at timestamp_ms.
         // 1090MHz receiver noise floor estimate (RSSI sampled between packets and low-pass filtered). The trigger
         // level sits at noise_floor_mv + TL offset.
         uint16_t noise_floor_mv = 0;
@@ -328,8 +311,8 @@ class ObjectDictionary {
         uint16_t pending_raw_packets_len_bytes = 0;  // Number of bytes of raw packets waiting to be read by the master.
 
         // Counters for number of packets received since the last time the device info struct was read.
-        uint16_t num_raw_uat_adsb_packets = 0;
-        uint16_t num_valid_uat_adsb_packets = 0;
+        uint16_t num_raw_sub_ghz_packets = 0;
+        uint16_t num_valid_sub_ghz_packets = 0;
         uint16_t num_raw_uat_uplink_packets = 0;
         uint16_t num_valid_uat_uplink_packets = 0;
 
@@ -493,8 +476,8 @@ class ObjectDictionary {
     SettingsManager::DeviceIdentity device_identity = {};
     volatile bool device_identity_valid = false;
 #elif defined(ON_TI)
-    PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_queue =
-        PFBQueue<RawUATADSBPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue =
+        PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
                                     .buffer = raw_uat_adsb_packet_buffer_,
                                     .overwrite_when_full = true});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_queue =
@@ -503,8 +486,8 @@ class ObjectDictionary {
                                       .overwrite_when_full = false});  // The decoder logs packets that don't fit.
 
     struct SubGHzRadioMetrics {
-        uint16_t num_raw_uat_adsb_packets = 0;
-        uint16_t num_valid_uat_adsb_packets = 0;
+        uint16_t num_raw_sub_ghz_packets = 0;
+        uint16_t num_valid_sub_ghz_packets = 0;
         uint16_t num_raw_uat_uplink_packets = 0;
         uint16_t num_valid_uat_uplink_packets = 0;
     };
@@ -531,7 +514,7 @@ class ObjectDictionary {
     char network_console_message_buffer_[kNetworkConsoleRxQueueDepth] = {};
 #elif defined(ON_TI)
     // CC1312
-    RawUATADSBPacket raw_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
+    RawSubGHzPacket raw_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
     RawUATUplinkPacket raw_uat_uplink_packet_buffer_[kDecodedUATUplinkPacketQueueDepth] = {};
 #endif
 };

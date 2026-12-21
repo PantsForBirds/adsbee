@@ -27,10 +27,10 @@
 #include "comms.hh"
 
 const uint8_t ObjectDictionary::kFirmwareVersionMajor = 0;
-const uint8_t ObjectDictionary::kFirmwareVersionMinor = 11;
+const uint8_t ObjectDictionary::kFirmwareVersionMinor = 10;
 const uint8_t ObjectDictionary::kFirmwareVersionPatch = 0;
 // NOTE: Indicate a final release with RC = 0.
-const uint8_t ObjectDictionary::kFirmwareVersionReleaseCandidate = 1;
+const uint8_t ObjectDictionary::kFirmwareVersionReleaseCandidate = 4;
 
 const uint32_t ObjectDictionary::kFirmwareVersion = (kFirmwareVersionMajor << 24) | (kFirmwareVersionMinor << 16) |
                                                     (kFirmwareVersionPatch << 8) | kFirmwareVersionReleaseCandidate;
@@ -197,7 +197,7 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
                 return false;
             }
             CompositeArray::UnpackRawPacketsBufferToQueues(buf, buf_len, &(adsbee_server.raw_mode_s_packet_in_queue),
-                                                           &(adsbee_server.raw_uat_adsb_packet_in_queue),
+                                                           &(adsbee_server.raw_sub_ghz_packet_in_queue),
                                                            &(adsbee_server.raw_uat_uplink_packet_in_queue));
             break;
         }
@@ -207,6 +207,13 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
                     "ObjectDictionary::SetBytes",
                     "Buffer length %d and offset %d for writing CompositeDeviceStatus must be exactly %d and 0.",
                     buf_len, offset, sizeof(CompositeDeviceStatus));
+                return false;
+            }
+            // Same size but another GNSSFix layout: an RP2040 image newer than this one, which reflashes us next.
+            uint8_t gnss_layout = reinterpret_cast<const CompositeDeviceStatus*>(buf)->rp2040.gnss.layout_version;
+            if (gnss_layout != GNSSFix::kLayoutVersion) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "CompositeDeviceStatus has GNSSFix layout %d, expected %d.",
+                              gnss_layout, GNSSFix::kLayoutVersion);
                 return false;
             }
             memcpy(&composite_device_status, buf, sizeof(CompositeDeviceStatus));
@@ -556,7 +563,7 @@ bool ObjectDictionary::GetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             }
 
             CompositeArray::RawPackets raw_packets = CompositeArray::PackRawPacketsBuffer(
-                buf, buf_len, nullptr, &raw_uat_adsb_packet_queue, &raw_uat_uplink_packet_queue);
+                buf, buf_len, nullptr, &raw_sub_ghz_packet_queue, &raw_uat_uplink_packet_queue);
             if (raw_packets.IsValid() == false) {
                 CONSOLE_ERROR("ObjectDictionary::GetBytes",
                               "Failed to pack CompositeArray::RawPackets into buffer for reading.");
@@ -664,11 +671,11 @@ void ObjectDictionary::UpdateDeviceStatus() {
         .queued_log_messages_packed_size_bytes = static_cast<uint32_t>(num_log_messages * LogMessage::kHeaderSize),
         .num_queued_sc_command_requests = sc_command_request_queue.Length(),
         .pending_raw_packets_len_bytes =
-            static_cast<uint16_t>(raw_uat_adsb_packet_queue.Length() * sizeof(RawUATADSBPacket) +
+            static_cast<uint16_t>(raw_sub_ghz_packet_queue.Length() * sizeof(RawSubGHzPacket) +
                                   raw_uat_uplink_packet_queue.Length() * sizeof(RawUATUplinkPacket) +
                                   sizeof(CompositeArray::RawPackets::Header)),
-        .num_raw_uat_adsb_packets = metrics.num_raw_uat_adsb_packets,
-        .num_valid_uat_adsb_packets = metrics.num_valid_uat_adsb_packets,
+        .num_raw_sub_ghz_packets = metrics.num_raw_sub_ghz_packets,
+        .num_valid_sub_ghz_packets = metrics.num_valid_sub_ghz_packets,
         .num_raw_uat_uplink_packets = metrics.num_raw_uat_uplink_packets,
         .num_valid_uat_uplink_packets = metrics.num_valid_uat_uplink_packets};
     device_status.mlat_sync_flags = subg_radio.GetMLATSyncFlags();

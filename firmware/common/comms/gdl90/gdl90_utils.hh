@@ -1,8 +1,11 @@
 #pragma once
 
 #include "aircraft_dictionary.hh"
+#include "gnss/gnss_fix.hh"
 #include "macros.hh"    // for MIN macro.
 #include "settings.hh"  // for SettingsManager::RxPosition.
+
+#include <math.h>  // NAN (unavailable AHRS fields).
 
 // GDL90 is implemented based on this spec:
 // https://www.faa.gov/sites/faa.gov/files/air_traffic/technology/adsb/archival/GDL90_Public_ICD_RevA.PDF
@@ -27,7 +30,15 @@ class GDL90Reporter {
         kGDL90MessageIDOwnshipGeometricAltitude = 11,
         kGDL90MessageIDTrafficReport = 20,
         kGDL90MessageIDBasicReport = 30,
-        kGDL90MessageIDLongReport = 31
+        kGDL90MessageIDLongReport = 31,
+        kGDL90MessageIDStratuxAHRS = 0x4C,  // Non-standard Stratux/iLevil AHRS report (consumed by AvareX, etc.).
+        kGDL90MessageIDForeFlight = 0x65    // ForeFlight extension messages, disambiguated by a sub-ID byte.
+    };
+
+    // Sub-IDs for the ForeFlight extension message (kGDL90MessageIDForeFlight).
+    enum GDL90ForeFlightSubID : uint8_t {
+        kGDL90ForeFlightSubIDID = 0x00,    // Device ID / capabilities message.
+        kGDL90ForeFlightSubIDAHRS = 0x01,  // Attitude / heading / airspeed message.
     };
 
     struct GDL90TargetReportData {
@@ -199,11 +210,13 @@ class GDL90Reporter {
      * @param[out] data Target report data to fill. Callsign and address type are always written.
      * @param[in] rx_position Receiver position to report.
      * @param[in] rx_position_available Whether rx_position currently holds a fresh position.
+     * @param[in] gnss, baro_altitude Give a GNSS position a baro altitude; not available: invalid.
      * @retval True if data carries a valid ownship position (also the value for the heartbeat's GPS Position Valid
      * flag), false otherwise.
      */
     static bool BuildOwnshipReportData(GDL90TargetReportData& data, const SettingsManager::RxPosition& rx_position,
-                                       bool rx_position_available);
+                                       bool rx_position_available, const GNSSFix& gnss = GNSSFix(),
+                                       const BaroAltitude& baro_altitude = BaroAltitude());
 
     /**
      * Write a GDL90 Ownship Geometric Altitude message (ID 11).
@@ -224,19 +237,6 @@ class GDL90Reporter {
     static uint16_t VFOMFromAltitudeStdDevCm(int32_t std_dev_cm);
 
     /**
-     * A GNSS receiver's height above the WGS-84 ellipsoid (HAE) from its altitude above MSL and its geoid separation
-     * (GGA field 11): HAE = MSL + geoid separation. Integer math only. Shared by the GDL90 Ownship Geometric Altitude
-     * message and the FLARM NMEA ownship, so both send the same altitude.
-     * @param[in] msl_altitude_ft GNSS altitude above MSL, feet.
-     * @param[in] geoid_separation_valid Whether the receiver reported a geoid separation.
-     * @param[in] geoid_separation_cm Geoid height above the WGS-84 ellipsoid, in centimeters.
-     * @param[out] hae_ft Height above the ellipsoid, feet.
-     * @retval False without a geoid separation, or with one outside the real +/-110 m (a bad sentence).
-     */
-    static bool GNSSHeightAboveEllipsoidFt(int32_t msl_altitude_ft, bool geoid_separation_valid,
-                                           int32_t geoid_separation_cm, int32_t& hae_ft);
-
-    /**
      * Populate an Ownship Geometric Altitude message from a GNSS receiver position. Only a GNSS ownship gets one: the
      * tracked aircraft source already reports that aircraft's pressure altitude in the ownship report.
      *
@@ -248,15 +248,12 @@ class GDL90Reporter {
      * @param[out] data Message data to fill.
      * @param[in] rx_position Receiver position. gnss_altitude_ft is the GNSS altitude above MSL.
      * @param[in] rx_position_available Whether rx_position currently holds a fresh position.
-     * @param[in] geoid_separation_valid Whether the receiver reported a geoid separation.
-     * @param[in] geoid_separation_cm Geoid height above the WGS-84 ellipsoid, in centimeters.
-     * @param[in] vfom_m Vertical Figure of Merit in meters, or kVFOMNotAvailable.
+     * @param[in] gnss The GNSS fix: geoid separation, and altitude error for the Vertical Figure of Merit (VFOM).
      * @retval True if a message should be sent: GNSS ownship with a fresh fix and a geoid separation.
      */
     static bool BuildOwnshipGeometricAltitudeData(GDL90OwnshipGeometricAltitudeData& data,
                                                   const SettingsManager::RxPosition& rx_position,
-                                                  bool rx_position_available, bool geoid_separation_valid,
-                                                  int32_t geoid_separation_cm, uint16_t vfom_m);
+                                                  bool rx_position_available, const GNSSFix& gnss);
 
     /**
      * Write a GDL90 message for ownship or traffic data. This function calls the version that takes a
@@ -273,6 +270,88 @@ class GDL90Reporter {
     // Broadcast Remote ID drone reported as a GDL90 traffic target (emitter category 14 = UAV, self-assigned address).
     uint16_t WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes, const RemoteIDAircraft& aircraft,
                                            bool ownship = false);
+    // ADS-L sender as a GDL90 traffic target: geometric altitude, ICAO address type only for ICAO (AMT 5) addresses.
+    uint16_t WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes, const ADSLAircraft& aircraft,
+                                           bool ownship = false);
+
+    // Sentinels for the ForeFlight AHRS message.
+    static constexpr uint16_t kAHRSAngleInvalid = 0x7FFF;     // Roll / pitch invalid.
+    static constexpr uint16_t kAHRSHeadingInvalid = 0xFFFF;   // Heading invalid.
+    static constexpr uint16_t kAHRSAirspeedInvalid = 0xFFFF;  // IAS / TAS invalid.
+
+    /**
+     * Write a ForeFlight AHRS message (message ID 0x65, sub-ID 0x01). Reports attitude, heading, and airspeed for
+     * the ownship's synthetic attitude indicator. Per the ForeFlight spec all multi-byte fields are big-endian.
+     * @param[out] to_buf Buffer to write to.
+     * @param[in] to_buf_num_bytes Size of the output buffer, in bytes.
+     * @param[in] roll_deg Roll angle in degrees, + = right side down. Clamped to [-180, 180].
+     * @param[in] pitch_deg Pitch angle in degrees, + = nose up. Clamped to [-180, 180].
+     * @param[in] heading_deg Heading in degrees, 0..360. Clamped to [-360, 360]. NAN = invalid (0xFFFF). The spec
+     * requires a heading, not a track.
+     * @param[in] heading_is_magnetic true = magnetic heading (sets bit 15), false = true heading.
+     * @param[in] angle_valid If false, roll / pitch / heading are emitted as their invalid sentinels.
+     * @param[in] ias_kts Indicated airspeed in knots, or negative to emit the invalid sentinel.
+     * @param[in] tas_kts True airspeed in knots, or negative to emit the invalid sentinel.
+     * @retval Number of Bytes written to to_buf.
+     */
+    uint16_t WriteGDL90ForeFlightAHRSMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes, float roll_deg,
+                                             float pitch_deg, float heading_deg, bool heading_is_magnetic,
+                                             bool angle_valid, int32_t ias_kts = -1, int32_t tas_kts = -1);
+
+    /**
+     * Write a Stratux / iLevil AHRS message (non-standard message ID 0x4C, marker 0x45, sub-ID 0x01). This is the
+     * AHRS dialect consumed by AvareX and other Stratux-compatible EFBs. Roll, pitch, heading, and optionally
+     * slip/skid, turn rate and G-load are populated (as Stratux does, main/gps.go makeAHRSGDL90Report); airspeed,
+     * pressure altitude and vertical speed are emitted as their invalid sentinels. All multi-byte fields are
+     * big-endian signed, in tenths.
+     * @param[out] to_buf Buffer to write to.
+     * @param[in] to_buf_num_bytes Size of the output buffer, in bytes.
+     * @param[in] roll_deg Roll angle in degrees, + = right side down.
+     * @param[in] pitch_deg Pitch angle in degrees, + = nose up.
+     * @param[in] heading_deg Heading in degrees. NAN = invalid (0x7FFF).
+     * @param[in] angle_valid If false, roll / pitch / heading / slip / turn rate / G are emitted as the invalid
+     * sentinel (0x7FFF).
+     * @param[in] slip_skid_deg Slip/skid field in degrees, as Stratux sends it (-AHRSSlipSkid). NAN = invalid.
+     * @param[in] turn_rate_dps Rate of turn in degrees per second, + = right. NAN = invalid.
+     * @param[in] g_load Load factor in G (1.0 in level flight). NAN = invalid.
+     * @retval Number of Bytes written to to_buf.
+     */
+    uint16_t WriteGDL90StratuxAHRSMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes, float roll_deg, float pitch_deg,
+                                          float heading_deg, bool angle_valid, float slip_skid_deg = NAN,
+                                          float turn_rate_dps = NAN, float g_load = NAN);
+
+    /**
+     * Write a ForeFlight ID message (message ID 0x65, sub-ID 0x00). Identifies the device and advertises
+     * capabilities. ForeFlight recommends sending this roughly once per second. All multi-byte fields are big-endian.
+     * @param[out] to_buf Buffer to write to.
+     * @param[in] to_buf_num_bytes Size of the output buffer, in bytes.
+     * @param[in] device_serial 64-bit device serial number. 0xFFFFFFFFFFFFFFFF indicates invalid / unknown.
+     * @param[in] device_name Short device name, packed into an 8-byte space-padded field (truncated if longer).
+     * @param[in] device_long_name Long device name, packed into a 16-byte space-padded field (truncated if longer).
+     * @param[in] wgs84_geo_alt_datum true = geometric altitude datum is WGS-84 ellipsoid (capabilities bit 0 = 0),
+     * false = MSL / geoid (capabilities bit 0 = 1). Must match the datum of the Ownship Geometric Altitude message, which
+     * is WGS-84 here (BuildOwnshipGeometricAltitudeData).
+     * @retval Number of Bytes written to to_buf.
+     */
+    uint16_t WriteGDL90ForeFlightIDMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes,
+                                           uint64_t device_serial = 0xFFFFFFFFFFFFFFFFULL,
+                                           const char* device_name = "ADSBee",
+                                           const char* device_long_name = "ADSBee",
+                                           bool wgs84_geo_alt_datum = true);
+
+    /**
+     * Constructor.
+     * @param[in] baro_altitude_in The AircraftDictionary's baro altitude estimate (AircraftDictionary::baro_altitude),
+     * which BaroFt() reads. Kept as a reference rather than a copy to save RAM; it must outlive the reporter.
+     */
+    explicit GDL90Reporter(const BaroAltitude& baro_altitude_in) : baro_altitude(baro_altitude_in) {}
+
+    // Converts Remote ID and ADS-L geometric altitudes to baro altitude; not available: sent as geometric.
+    const BaroAltitude& baro_altitude;  // AircraftDictionary::baro_altitude, refilled by AircraftDictionary::Update().
+    int32_t BaroFt(int32_t geometric_ft) const {
+        baro_altitude.FromGeometric(geometric_ft, geometric_ft);
+        return geometric_ft;
+    }
 
     // Bit Flags for Message ID 0 (Heartbeat).
     bool uat_initialized = true;

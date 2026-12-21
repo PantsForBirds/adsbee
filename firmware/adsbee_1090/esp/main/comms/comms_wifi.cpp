@@ -32,7 +32,7 @@ void CommsManager::TallyWANQueueOverflow(const uint8_t* raw_packets_buf) {
     auto* header = reinterpret_cast<const CompositeArray::RawPackets::Header*>(raw_packets_buf);
     wan_queue_num_overflows_ += 1;
     wan_queue_dropped_mode_s_ += header->num_mode_s_packets;
-    wan_queue_dropped_uat_adsb_ += header->num_uat_adsb_packets;
+    wan_queue_dropped_uat_adsb_ += header->num_sub_ghz_packets;
     wan_queue_dropped_uat_uplink_ += header->num_uat_uplink_packets;
 }
 
@@ -418,7 +418,7 @@ bool CommsManager::WiFiInit() {
         CONSOLE_INFO("CommsManager::WiFiInit", "WiFi AP started. SSID:%s", wifi_ap_ssid);
         // Lazily create the AP broadcast queue now that the AP is actually enabled (see the CommsManager constructor).
         if (wifi_ap_message_queue_ == nullptr) {
-            wifi_ap_message_queue_ = xQueueCreate(kWiFiMessageQueueLen, sizeof(NetworkMessage));
+            wifi_ap_message_queue_ = PSRAMAlloc::QueueCreate(kWiFiMessageQueueLen, sizeof(NetworkMessage));
         }
         xTaskCreate(wifi_access_point_task, "wifi_ap_task", kWiFiAPTaskStackSizeBytes, &wifi_ap_task_handle, kWiFiAPTaskPriority, NULL);
     }

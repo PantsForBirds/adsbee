@@ -22,15 +22,38 @@
 AircraftDictionary& aircraft_dictionary = adsbee_server.aircraft_dictionary;
 #else
 #include "adsbee.hh"  // For access to the aircraft dictionary.
-#include "gnss_interface.hh"
-#ifndef ON_TI
-#include "esp32.hh"  // For UTC from SNTP on the ESP32.
+#ifdef ON_TI
+#include "gnss_receiver.hh"  // The m1421's GNSS receiver.
+#else
+#include "esp32.hh"           // For UTC from SNTP on the ESP32.
+#include "gnss_interface.hh"  // The GNSS receiver.
 #endif
 AircraftDictionary& aircraft_dictionary = adsbee.aircraft_dictionary;
 #endif
 
-GDL90Reporter gdl90;
+GDL90Reporter gdl90(aircraft_dictionary.baro_altitude);
 static ASTERIXReporter::TrackNumbers asterix_track_numbers;
+
+// The GNSS fix and the selected receiver position, which the RP2040 owns and sends to the ESP32 in its status.
+static GNSSFix CurrentGNSSFix() {
+#if defined(ON_ESP32)
+    return object_dictionary.composite_device_status.rp2040.gnss;
+#elif defined(ON_TI)
+    return gnss_receiver.Snapshot(get_time_since_boot_ms());
+#else
+    return gnss != nullptr ? gnss->Snapshot(get_time_since_boot_ms()) : GNSSFix();
+#endif
+}
+
+static const SettingsManager::RxPosition& CurrentRxPosition(bool& available) {
+#ifdef ON_ESP32
+    available = object_dictionary.composite_device_status.rp2040.rx_position_available;
+    return object_dictionary.composite_device_status.rp2040.rx_position;
+#else
+    available = adsbee.rx_position_available;
+    return adsbee.rx_position;
+#endif
+}
 
 // Failure tallies, one per reporting function. File scope rather than CommsManager members because
 // there is a single CommsManager per device and this keeps the three per-platform comms.hh headers
@@ -98,7 +121,7 @@ bool CommsManager::SendBufToSinks(const ReportSink* sinks, uint16_t num_sinks, c
 static constexpr size_t kMaxModeSPerCompositeArray =
     (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) / sizeof(RawModeSPacket);
 static constexpr size_t kMaxUATADSBPerCompositeArray =
-    (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) / sizeof(RawUATADSBPacket);
+    (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) / sizeof(RawSubGHzPacket);
 static constexpr size_t kMaxUATUplinkPerCompositeArray =
     (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) /
     sizeof(RawUATUplinkPacket);
@@ -416,8 +439,8 @@ bool CommsManager::ReportRaw(ReportSink* sinks, uint16_t num_sinks, const Compos
         BUILD_RAW_FRAME(BuildRawModeSFrame(packets.mode_s_packets[i], raw_batch_buf + batch_len),
                         kRawModeSFrameMaxNumChars);
     }
-    for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-        BUILD_RAW_FRAME(BuildRawUATADSBFrame(packets.uat_adsb_packets[i], raw_batch_buf + batch_len),
+    for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+        BUILD_RAW_FRAME(BuildRawSubGHzFrame(packets.sub_ghz_packets[i], raw_batch_buf + batch_len),
                         kRawUATADSBFrameMaxNumChars);
     }
     for (uint16_t i = 0; i < packets.header->num_uat_uplink_packets; i++) {
@@ -448,9 +471,9 @@ bool CommsManager::ReportRaw(ReportSink* sinks, uint16_t num_sinks, const Compos
         char raw_frame_buf[kRawModeSFrameMaxNumChars];
         SEND_RAW_FRAME(BuildRawModeSFrame(packets.mode_s_packets[i], raw_frame_buf), kRawModeSFrameMaxNumChars);
     }
-    for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
+    for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
         char raw_frame_buf[kRawUATADSBFrameMaxNumChars];
-        SEND_RAW_FRAME(BuildRawUATADSBFrame(packets.uat_adsb_packets[i], raw_frame_buf), kRawUATADSBFrameMaxNumChars);
+        SEND_RAW_FRAME(BuildRawSubGHzFrame(packets.sub_ghz_packets[i], raw_frame_buf), kRawUATADSBFrameMaxNumChars);
     }
     for (uint16_t i = 0; i < packets.header->num_uat_uplink_packets; i++) {
         char raw_frame_buf[kRawUATUplinkFrameMaxNumChars];
@@ -498,8 +521,10 @@ static uint16_t BuildBeastBatch(uint8_t* buf, size_t buf_size, const CompositeAr
                           BeastReporter::kModeSBeastFrameMaxLenBytes);
     }
     if (protocol != SettingsManager::kBeastNoUAT) {
-        for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-            BUILD_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(buf + batch_len, packets.uat_adsb_packets[i]),
+        for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+            if (packets.sub_ghz_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB)
+                continue;  // No ADS-L in Beast.
+            BUILD_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(buf + batch_len, packets.sub_ghz_packets[i]),
                               BeastReporter::kUATADSBBeastFrameMaxLenBytes);
         }
     }
@@ -577,8 +602,10 @@ bool CommsManager::ReportBeast(const ReportSinkInfo* sinks, uint16_t num_sinks,
                              BeastReporter::kModeSBeastFrameMaxLenBytes);
         }
         if (protocol != SettingsManager::kBeastNoUAT) {
-            for (uint16_t i = 0; i < packets.header->num_uat_adsb_packets; i++) {
-                SEND_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(beast_frame_buf, packets.uat_adsb_packets[i]),
+            for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+                // No ADS-L in Beast.
+                if (packets.sub_ghz_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;
+                SEND_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(beast_frame_buf, packets.sub_ghz_packets[i]),
                                  BeastReporter::kUATADSBBeastFrameMaxLenBytes);
             }
         }
@@ -647,10 +674,10 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
             message_len_bytes = WriteCSBeeModeSAircraftMessageStr(message, *mode_s_aircraft);
         } else if (UATAircraft* uat_aircraft = get_if<UATAircraft>(&(itr->second)); uat_aircraft) {
             message_len_bytes = WriteCSBeeUATAircraftMessageStr(message, *uat_aircraft);
-        } else if (get_if<RemoteIDAircraft>(&(itr->second))) {
-            // TODO: emit a dedicated CSBee "#R" Remote ID sentence. For now drones are reported via GDL90 and the
-            // Aircraft JSON output; skip them here rather than forcing a drone into the fixed #A/#U CSV schema.
-            continue;
+        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
+            message_len_bytes = WriteCSBeeADSLAircraftMessageStr(message, *adsl_aircraft);
+        } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
+            message_len_bytes = WriteCSBeeRemoteIDAircraftMessageStr(message, *remote_id_aircraft);
         } else {
             CONSOLE_WARNING("CommsManager::ReportCSBee", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
@@ -664,10 +691,7 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
             continue;  // Log error but do not abort the round; remaining aircraft still need reporting.
         }
         if (message_len_bytes >= kCSBeeMessageStrMaxLen) {
-            // The CSBee writers only return negative on an snprintf encoding error, never on truncation:
-            // the body is capped at kCSBeeMessageStrMaxLen - kCRCMaxNumChars - 1 and the CRC is then
-            // appended at the would-have-been offset. A length at or past the buffer size means the
-            // message was truncated and its CRC is bogus, so drop it rather than sending a corrupt frame.
+            // A length at or past the buffer size means the message was truncated and its CRC is bogus: drop it.
             csbee_tally.num_build_failures++;
             ret = false;
             continue;
@@ -758,10 +782,13 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
             adsb_vehicle_msg = ModeSAircraftToMAVLINKADSBVehicleMessage(*mode_s_aircraft);
         } else if (UATAircraft* uat_aircraft = get_if<UATAircraft>(&(itr->second)); uat_aircraft) {
             adsb_vehicle_msg = UATAircraftToMAVLINKADSBVehicleMessage(*uat_aircraft);
-        } else if (get_if<RemoteIDAircraft>(&(itr->second))) {
-            // TODO: report drones as ADSB_VEHICLE (emitter type UAV) or native OPEN_DRONE_ID_* messages. For now drones
-            // are surfaced via GDL90 and the Aircraft JSON output; skip them here.
-            continue;
+        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
+            if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
+                continue;  // The aircraft's own ADS-B is reported for this ICAO address.
+            }
+            adsb_vehicle_msg = ADSLAircraftToMAVLINKADSBVehicleMessage(*adsl_aircraft);
+        } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
+            adsb_vehicle_msg = RemoteIDAircraftToMAVLINKADSBVehicleMessage(*remote_id_aircraft);
         } else {
             CONSOLE_WARNING("CommsManager::ReportMAVLINK", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
@@ -809,47 +836,23 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
 
     // Send the HEARTBEAT and OWNSHIP REPORT once at the start of each round.
     if (gdl90_report_uid_index_ == 0) {
-        // Receiver position is owned by the RP2040. On the ESP32 it arrives in the composite
-        // device status alongside the position-available flag.
-#ifdef ON_ESP32
-        const SettingsManager::RxPosition& rx_position = object_dictionary.composite_device_status.rp2040.rx_position;
-        bool rx_position_available = object_dictionary.composite_device_status.rp2040.rx_position_available;
-        bool gnss_utc_time_valid = object_dictionary.composite_device_status.rp2040.gnss_utc_time_valid;
-        const ObjectDictionary::RP2040DeviceStatus& rp2040_status = object_dictionary.composite_device_status.rp2040;
-        uint32_t utc_sec_of_day =
-            (rp2040_status.gnss_utc_hour * 60u + rp2040_status.gnss_utc_minute) * 60u + rp2040_status.gnss_utc_second;
-        bool gnss_geoid_separation_valid = object_dictionary.composite_device_status.rp2040.gnss_geoid_separation_valid;
-        int32_t gnss_geoid_separation_cm = object_dictionary.composite_device_status.rp2040.gnss_geoid_separation_cm;
-        bool gnss_altitude_std_dev_valid = object_dictionary.composite_device_status.rp2040.gnss_altitude_std_dev_valid;
-        int32_t gnss_altitude_std_dev_cm = object_dictionary.composite_device_status.rp2040.gnss_altitude_std_dev_cm;
-#else
-        const SettingsManager::RxPosition& rx_position = adsbee.rx_position;
-        bool rx_position_available = adsbee.rx_position_available;
-        bool gnss_utc_time_valid = gnss != nullptr && gnss->fix().utc_time_valid;
-        uint32_t utc_sec_of_day = 0;
-        if (gnss_utc_time_valid) {
-            const auto& fix = gnss->fix();
-            utc_sec_of_day = (fix.utc_hour * 60u + fix.utc_minute) * 60u + fix.utc_second +
-                             (get_time_since_boot_ms() - fix.last_update_timestamp_ms) / 1000;
-        }
-        bool gnss_geoid_separation_valid = gnss != nullptr && gnss->fix().geoid_separation_valid;
-        int32_t gnss_geoid_separation_cm = gnss != nullptr ? gnss->fix().geoid_separation_cm : 0;
-        int32_t gnss_altitude_std_dev_cm = 0;
-        bool gnss_altitude_std_dev_valid = gnss != nullptr && gnss->GetAltitudeStdDevCm(gnss_altitude_std_dev_cm);
-#endif
+        bool rx_position_available;
+        const SettingsManager::RxPosition& rx_position = CurrentRxPosition(rx_position_available);
+        const GNSSFix gnss_fix = CurrentGNSSFix();
         // Build the ownship report up front: its validity also drives the heartbeat's GPS Position Valid flag.
         // Selecting RX_POSITION=GNSS routes the latest fresh GNSS fix populated by ADSBee::UpdateRxPosition().
         GDL90Reporter::GDL90TargetReportData ownship_data;
-        bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rx_position, rx_position_available);
+        bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rx_position, rx_position_available,
+                                                                   gnss_fix, aircraft_dictionary.baro_altitude);
         gdl90_ownship_icao_ = AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available);
 
         gdl90.gnss_position_valid = have_position;
-        gdl90.utc_timing_is_valid = gnss_utc_time_valid;
+        gdl90.utc_timing_is_valid = gnss_fix.utc_valid;
         gdl90.maintenance_required = false;
 
         // The heartbeat time stamp is UTC only when the UTC OK flag says so.
         msg_len = gdl90.WriteGDL90HeartbeatMessage(
-            buf, sizeof(buf), gnss_utc_time_valid ? utc_sec_of_day : get_time_since_boot_ms() / 1000,
+            buf, sizeof(buf), gnss_fix.utc_valid ? gnss_fix.utc_ms_of_day / 1000 : get_time_since_boot_ms() / 1000,
             aircraft_dictionary.metrics.valid_squitter_frames +
                 aircraft_dictionary.metrics.valid_extended_squitter_frames +
                 aircraft_dictionary.metrics.valid_uat_adsb_frames,
@@ -872,12 +875,8 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
 
         // Ownship Geometric Altitude, right after the ownship report (GNSS ownship only).
         GDL90Reporter::GDL90OwnshipGeometricAltitudeData geo_altitude_data;
-        if (GDL90Reporter::BuildOwnshipGeometricAltitudeData(
-                geo_altitude_data, rx_position, rx_position_available, gnss_geoid_separation_valid,
-                gnss_geoid_separation_cm,
-                gnss_altitude_std_dev_valid
-                    ? GDL90Reporter::VFOMFromAltitudeStdDevCm(gnss_altitude_std_dev_cm)
-                    : GDL90Reporter::GDL90OwnshipGeometricAltitudeData::kVFOMNotAvailable)) {
+        if (GDL90Reporter::BuildOwnshipGeometricAltitudeData(geo_altitude_data, rx_position, rx_position_available,
+                                                             gnss_fix)) {
             msg_len = gdl90.WriteGDL90OwnshipGeometricAltitudeMessage(buf, sizeof(buf), geo_altitude_data);
             if (msg_len == 0) {
                 gdl90_tally.num_build_failures++;
@@ -924,6 +923,11 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
                 continue;
             }
             msg_len = gdl90.WriteGDL90TargetReportMessage(buf, sizeof(buf), *remote_id_aircraft, false);
+        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
+            if (!adsl_aircraft->HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) {
+                continue;  // No position: a target at 0,0 that NIC wouldn't flag.
+            }
+            msg_len = gdl90.WriteGDL90TargetReportMessage(buf, sizeof(buf), *adsl_aircraft, false);
         } else {
             CONSOLE_WARNING("CommsManager::ReportGDL90", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
@@ -973,6 +977,8 @@ bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
             message_len_bytes = WriteAircraftJSONUATAircraftStr(message, *uat_aircraft, get_time_since_boot_ms());
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             message_len_bytes = WriteAircraftJSONRemoteIDAircraftStr(message, *remote_id_aircraft);
+        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
+            message_len_bytes = WriteAircraftJSONADSLAircraftStr(message, *adsl_aircraft, get_time_since_boot_ms());
         } else {
             CONSOLE_WARNING("CommsManager::ReportAircraftJSON", "Unknown aircraft type in dictionary for UID 0x%lx.",
                             uid);
@@ -1004,13 +1010,6 @@ static ASTERIXReporter::Clock GetASTERIXClock() {
     if (network_time.GetUTC(network_utc_ms_of_day, network_local_ms)) {
         clock.SetUTC(network_utc_ms_of_day, network_local_ms, ASTERIXReporter::Clock::kSourceNetwork);
     }
-    // The RP2040 sends its status on every main loop pass, with UTC brought forward to the time it was sent.
-    const ObjectDictionary::RP2040DeviceStatus& rp2040 = object_dictionary.composite_device_status.rp2040;
-    if (rp2040.gnss_utc_time_valid) {
-        clock.SetUTC(ASTERIXReporter::UTCMsOfDay(rp2040.gnss_utc_hour, rp2040.gnss_utc_minute, rp2040.gnss_utc_second,
-                                                 rp2040.gnss_utc_millisecond),
-                     get_time_since_boot_ms(), ASTERIXReporter::Clock::kSourceGNSS);
-    }
 #elif !defined(ON_TI)
     // The ESP32 status is read on every main loop pass while the ESP32 is up.
     static constexpr uint32_t kNetworkUTCMaxAgeMs = 10000;
@@ -1019,13 +1018,12 @@ static ASTERIXReporter::Clock GetASTERIXClock() {
         clock.SetUTC(esp32_ll.network_utc_ms_of_day, esp32_ll.network_utc_timestamp_ms,
                      ASTERIXReporter::Clock::kSourceNetwork);
     }
-    if (gnss != nullptr && gnss->fix().utc_time_valid) {
-        const NMEAParser::GNSSFix& fix = gnss->fix();
-        clock.SetUTC(
-            ASTERIXReporter::UTCMsOfDay(fix.utc_hour, fix.utc_minute, fix.utc_second, fix.utc_millisecond),
-            fix.last_update_timestamp_ms, ASTERIXReporter::Clock::kSourceGNSS);
-    }
 #endif
+    // GNSS UTC as of now (on the ESP32: as of the RP2040's last status, sent on every main loop pass).
+    const GNSSFix gnss_fix = CurrentGNSSFix();
+    if (gnss_fix.utc_valid) {
+        clock.SetUTC(gnss_fix.utc_ms_of_day, get_time_since_boot_ms(), ASTERIXReporter::Clock::kSourceGNSS);
+    }
     return clock;
 }
 
@@ -1112,8 +1110,11 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
             reportable = ASTERIXReporter::BuildCAT021Report(report, *mode_s_aircraft, ctx);
         } else if (UATAircraft* uat_aircraft = get_if<UATAircraft>(&(itr->second)); uat_aircraft) {
             reportable = ASTERIXReporter::BuildCAT021Report(report, *uat_aircraft, ctx);
+        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
+            reportable = ASTERIXReporter::BuildCAT021Report(report, *adsl_aircraft, ctx);
+        } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
+            reportable = ASTERIXReporter::BuildCAT021Report(report, *remote_id_aircraft, ctx);
         }
-        // Remote ID drones have no ASTERIX ADS-B report.
         if (!reportable) {
             continue;
         }

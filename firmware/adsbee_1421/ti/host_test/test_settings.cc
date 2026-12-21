@@ -37,8 +37,8 @@ TEST(Settings, R1090PreambleModeNamesSelectTheirModes) {
 }
 
 TEST(Settings, VersionNumberingModesIsCurrent) {
-    // Version 5 numbers R1090PreambleMode as above; versions 6 to 8 keep that numbering.
-    EXPECT_EQ(kSettingsVersion, 8u);
+    // Version 5 numbers R1090PreambleMode as above; versions 6 to 9 keep that numbering.
+    EXPECT_EQ(kSettingsVersion, 9u);
     SM::Settings settings;
     settings.Stamp();
     EXPECT_TRUE(settings.IsValid());
@@ -183,6 +183,45 @@ TEST(Settings, Version7BlobMigratesWithAWBPosition) {
     EXPECT_EQ(SM::MigrateFromOlderVersion(blob, out), 0u);
 }
 
+TEST(Settings, Version8BlobMigratesWithGNSSOff) {
+    // 0.4.0-rc4 settings: AWB position, no GNSS fields.
+    SM::Settings current;
+    current.rx_position.source = SM::RxPosition::kPositionSourceFixed;
+    current.rx_position.latitude_awb = FloatDegToAWB(47.5f);
+    current.rx_position.longitude_awb = FloatDegToAWB(-122.25f);
+    current.led_enabled = false;
+    current.filter_altitude_b_ft = 12000;
+    uint8_t blob[sizeof(SM::Settings)];
+    memset(blob, 0xFF, sizeof(blob));
+    memcpy(blob, static_cast<const void*>(&current), SM::kVersion8SettingsSize - sizeof(uint32_t));
+    const uint32_t version = 8;
+    memcpy(blob + offsetof(SM::Settings, settings_version), &version, sizeof(version));
+    const uint32_t crc = crc32_ieee_802_3(blob, SM::kVersion8SettingsSize - sizeof(uint32_t));
+    memcpy(blob + SM::kVersion8SettingsSize - sizeof(uint32_t), &crc, sizeof(crc));
+
+    SM::Settings out;
+    ASSERT_EQ(SM::MigrateFromOlderVersion(blob, out), 8u);
+    EXPECT_TRUE(out.IsValid());
+    EXPECT_FALSE(out.gnss_enabled);
+    EXPECT_EQ(out.gnss_receiver_type, SM::kGNSSReceiverNone);
+    EXPECT_FALSE(out.gnss_notify);
+    EXPECT_EQ(out.gnss_uart_baud_rate, 115200u);
+    SM::Settings expected = current;  // Position already AWB: copied as is.
+    expected.Stamp();
+    EXPECT_EQ(memcmp(&out, &expected, sizeof(out)), 0);
+
+    blob[SM::kVersion8SettingsSize - 5] ^= 1;
+    EXPECT_EQ(SM::MigrateFromOlderVersion(blob, out), 0u);
+}
+
+TEST(Settings, GNSSDefaultsOff) {
+    SM::Settings settings;
+    EXPECT_FALSE(settings.gnss_enabled);
+    EXPECT_EQ(settings.gnss_receiver_type, SM::kGNSSReceiverNone);
+    EXPECT_EQ(settings.gnss_uart_baud_rate, SM::Settings::kDefaultGNSSUARTBaudrate);
+    EXPECT_EQ(SM::Settings::kMaxGNSSUARTBaudrate, 115200u);
+}
+
 TEST(Settings, CurrentOrUnknownBlobsAreNotMigrated) {
     SM::Settings current;
     current.Stamp();
@@ -194,8 +233,8 @@ TEST(Settings, CurrentOrUnknownBlobsAreNotMigrated) {
 }
 
 TEST(Settings, CurrentBlobIsRejectedByOlderFirmware) {
-    // rc10 (version 6) and 0.4.0-rc3 (version 7) check magic, their version and the CRC, so a version 8 blob fails
-    // their check and they reset to defaults on a downgrade.
+    // rc10 (version 6), 0.4.0-rc3 (version 7) and 0.4.0-rc4 (version 8) check magic, their version and the CRC, so a
+    // version 9 blob fails their check and they reset to defaults on a downgrade.
     SM::Settings current;
     current.Stamp();
     uint32_t version;
@@ -203,6 +242,7 @@ TEST(Settings, CurrentBlobIsRejectedByOlderFirmware) {
            sizeof(version));
     EXPECT_NE(version, 6u);
     EXPECT_NE(version, 7u);
+    EXPECT_NE(version, 8u);
 }
 
 TEST(Settings, LEDsEnabledByDefault) { EXPECT_TRUE(SM::Settings().led_enabled); }
@@ -223,5 +263,5 @@ TEST(Settings, ASTERIXDataSourceDefaultsToZero) {
     SM::Settings settings;
     EXPECT_EQ(settings.asterix_sac, 0);
     EXPECT_EQ(settings.asterix_sic, 0);
-    EXPECT_EQ(sizeof(SM::Settings), 79u);
+    EXPECT_EQ(sizeof(SM::Settings), 86u);
 }

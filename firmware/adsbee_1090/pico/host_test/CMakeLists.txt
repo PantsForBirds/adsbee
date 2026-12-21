@@ -50,6 +50,8 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         main.cc
         settings.cc
         # test_ads_b_decoder.cc
+        test_adsl_packet.cc
+        test_adsl_aircraft.cc
         test_aircraft_dictionary_contact_modes.cc
         test_aircraft_dictionary_corrections.cc
         test_aircraft_dictionary_mode_s.cc
@@ -87,7 +89,8 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_mode_s_bit_error_correction.cc
         test_mode_s_single_bit_filter.cc
         test_nmea_parser.cc
-        ${CMAKE_SOURCE_DIR}/application/peripherals/gnss/nmea_parser.cc
+        test_gnss_at.cc
+        ${ADSBEE_COMMON_DIR}/gnss/nmea_parser.cc
         test_platform.cc
         test_reporting_aircraftjson.cc
         test_reporting_asterix.cc
@@ -99,6 +102,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_reporting_mavlink.cc
         test_reporting_raw.cc
         test_remote_id_guard.cc
+        test_remote_id_tx_altitude.cc
         test_settings.cc
         test_settings_hash.cc
         test_settings_release_blobs.cc
@@ -109,9 +113,11 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_wifi_network_selector.cc
         test_feed_datagram.cc
         test_flarm_nmea.cc
+        test_baro_altitude.cc
         test_swarm.cc
         test_feed_send_buffer.cc
         test_feed_receiver_id.cc
+        test_uuid.cc
         test_log_message.cc
         test_squitter_packets.cc
         test_transponder_packet.cc
@@ -123,6 +129,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         ${CMAKE_SOURCE_DIR}/application/mode_s_soft_demod.cc
         test_r1090_rssi.cc
         test_tl_learner.cc
+        test_esp32_module.cc
         ${CMAKE_SOURCE_DIR}/application/tl_learner.cc
     )
 
@@ -132,7 +139,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         ${ADSBEE_MODULES_DIR}/cppAT/settings # use default settings for testing
         ${ADSBEE_MODULES_DIR}/cppAT/src
         ${CMAKE_SOURCE_DIR}/application/peripherals/gnss
-        ${CMAKE_SOURCE_DIR}/../esp/main/remote_id # ble_adv_watchdog.hh, ble_scan_watchdog.hh
+        ${CMAKE_SOURCE_DIR}/../esp/main/remote_id # ble_adv_watchdog.hh, ble_scan_watchdog.hh, remote_id_tx.hh
         ${CMAKE_SOURCE_DIR}/../esp/main/mlat_sync # esp32_clock_math.hh
         ${CMAKE_SOURCE_DIR}/application/peripherals # sync_pulse_service.hh
         ${CMAKE_SOURCE_DIR}/../esp/main/ble # gdl90_ble_stream.hh, ble_output_buffers.hh
@@ -140,6 +147,12 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         mocks
     )
 endforeach()
+
+# Independent of the FPU, so in one binary. The PX4 EKF2 headers only for this test, so they cannot shadow others.
+set(PX4_EKF2_DIR ${ADSBEE_MODULES_DIR}/px4-ekf2)
+target_sources(host_test PRIVATE ${PX4_EKF2_DIR}/optimizations/test/test_predict_covariance_in_place.cc)
+set_source_files_properties(${PX4_EKF2_DIR}/optimizations/test/test_predict_covariance_in_place.cc PROPERTIES
+    INCLUDE_DIRECTORIES "${PX4_EKF2_DIR}/shim;${PX4_EKF2_DIR}/src/lib/matrix;${PX4_EKF2_DIR}/src/modules/ekf2/EKF/python")
 
 add_subdirectory(uat)
 

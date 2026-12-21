@@ -70,8 +70,8 @@ TEST(SettingsHash, SameSettingsSameHashWhateverThePadding) {
 TEST(SettingsHash, DefaultSettingsHashIsPinned) {
     // Host defaults (no device info, access point channel 1). Changes only with the Settings struct or its defaults.
     Settings settings;
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0xC08FFFCAu);
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xBA29784Eu);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0x35D1D60Cu);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x1DEADC57u);
 }
 
 TEST(SettingsHash, FixedPositionHashIsPinned) {
@@ -80,7 +80,7 @@ TEST(SettingsHash, FixedPositionHashIsPinned) {
     settings.rx_position.source = SettingsManager::RxPosition::kPositionSourceFixed;
     settings.rx_position.latitude_awb = 0x1A987654u;   // 37.4 deg.
     settings.rx_position.longitude_awb = 0xA92C5F93u;  // -122.1 deg.
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xA1EB7652u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xF4C23EF6u);
 }
 
 TEST(SettingsHash, StoredCRCDoesNotCount) {
@@ -197,7 +197,7 @@ TEST(SettingsHash, PerUnitSettingsChangeOnlyTheFullHash) {
     EXPECT_CHANGES_FULL_ONLY(strcpy(s.core_network_settings.hostname, "ADSBee1090-0240907986541"));
     EXPECT_CHANGES_FULL_ONLY(strcpy(s.core_network_settings.wifi_ap_ssid, "ADSBee1090-0240907986541"));
     EXPECT_CHANGES_FULL_ONLY(s.core_network_settings.wifi_ap_channel = 11);
-    EXPECT_CHANGES_FULL_ONLY(s.feed_receiver_ids[9][7] = 0x42);
+    EXPECT_CHANGES_FULL_ONLY(s.feed_uuids[9][7] = 0x42);
     EXPECT_CHANGES_FULL_ONLY(strcpy(s.remote_id_tx_uas_id, "SERIAL123"));
     EXPECT_CHANGES_FULL_ONLY(s.asterix_sic = 7);
 }

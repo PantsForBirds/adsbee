@@ -22,6 +22,7 @@
 #include "mqtt_client.h"
 #include "nvs_flash.h"
 #include "object_dictionary.hh"
+#include "psram_alloc.hh"
 #include "settings.hh"
 
 class CommsManager {
@@ -68,18 +69,18 @@ class CommsManager {
 
     CommsManager(CommsManagerConfig config_in) : config_(config_in) {
         wifi_clients_list_mutex_ = xSemaphoreCreateMutex();
-        // wifi_ap_message_queue_ (kWiFiMessageQueueLen * ~604 B ≈ 4.8 KB internal SRAM) is only used by the WiFi-AP
+        // wifi_ap_message_queue_ (kWiFiMessageQueueLen * ~604 B ≈ 4.8 KB, in PSRAM if any) is only used by the WiFi-AP
         // UDP-broadcast path, so it is created lazily in WiFiInit() when the AP is actually enabled — an Ethernet-only
         // (no-AP) unit never pays for it. See WiFiInit() / WiFiAccessPointSendMessageToAllStations().
         wifi_ap_message_queue_ = nullptr;
-        ip_wan_reporting_composite_array_queue_ =
-            xQueueCreate(kReportingCompositeArrayQueueNumElements, CompositeArray::RawPackets::kMaxLenBytes);
+        ip_wan_reporting_composite_array_queue_ = PSRAMAlloc::QueueCreate(kReportingCompositeArrayQueueNumElements,
+                                                                          CompositeArray::RawPackets::kMaxLenBytes);
     }
 
     ~CommsManager() {
         vSemaphoreDelete(wifi_clients_list_mutex_);
-        if (wifi_ap_message_queue_ != nullptr) vQueueDelete(wifi_ap_message_queue_);
-        vQueueDelete(ip_wan_reporting_composite_array_queue_);
+        if (wifi_ap_message_queue_ != nullptr) PSRAMAlloc::QueueDelete(wifi_ap_message_queue_);
+        PSRAMAlloc::QueueDelete(ip_wan_reporting_composite_array_queue_);
     }
 
     /**
@@ -155,6 +156,15 @@ class CommsManager {
     ObjectDictionary::ESP32NetworkInfo GetNetworkInfo();
 
     inline uint16_t GetNumWiFiClients() { return num_wifi_clients_; }
+
+    /**
+     * Returns whether the socket of a feed is connected. Safe to read from another task: a plain bool, at worst one loop
+     * stale.
+     * @param[in] feed_index Feed index, 0 .. SettingsManager::Settings::kMaxNumFeeds - 1.
+     */
+    inline bool FeedIsConnected(uint16_t feed_index) const {
+        return feed_index < SettingsManager::Settings::kMaxNumFeeds && feed_sock_is_connected_[feed_index];
+    }
 
     /**
      * Returns whether the ESP32 is connected to an external network via either Ethernet or WiFi, with an IPv4 address
@@ -281,12 +291,20 @@ class CommsManager {
     // Messages each feed dropped since boot: the feed was behind or memory was low. The stream stays whole.
     uint32_t feed_dropped[SettingsManager::Settings::kMaxNumFeeds] = {0};
 
+   private:
+    // Storage of the reporting queues below, in PSRAM if the module has it (psram_alloc.hh), so declared before them.
+    PSRAMAlloc::StaticArray<RawModeSPacket> raw_mode_s_packet_reporting_queue_buffer_{kMaxNumModeSPackets};
+    PSRAMAlloc::StaticArray<RawSubGHzPacket> raw_uat_adsb_packet_reporting_queue_buffer_{kMaxNumUATADSBPackets};
+    PSRAMAlloc::StaticArray<RawUATUplinkPacket> raw_uat_uplink_packet_reporting_queue_buffer_{kMaxNumUATUplinkPackets};
+
+   public:
     PFBQueue<RawModeSPacket> raw_mode_s_packet_reporting_queue = PFBQueue<RawModeSPacket>(
-        {.buf_len_num_elements = kMaxNumModeSPackets, .buffer = raw_mode_s_packet_reporting_queue_buffer_});
-    PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_reporting_queue = PFBQueue<RawUATADSBPacket>(
-        {.buf_len_num_elements = kMaxNumUATADSBPackets, .buffer = raw_uat_adsb_packet_reporting_queue_buffer_});
+        {.buf_len_num_elements = kMaxNumModeSPackets, .buffer = raw_mode_s_packet_reporting_queue_buffer_.data()});
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_reporting_queue = PFBQueue<RawSubGHzPacket>(
+        {.buf_len_num_elements = kMaxNumUATADSBPackets, .buffer = raw_uat_adsb_packet_reporting_queue_buffer_.data()});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_reporting_queue = PFBQueue<RawUATUplinkPacket>(
-        {.buf_len_num_elements = kMaxNumUATUplinkPackets, .buffer = raw_uat_uplink_packet_reporting_queue_buffer_});
+        {.buf_len_num_elements = kMaxNumUATUplinkPackets,
+         .buffer = raw_uat_uplink_packet_reporting_queue_buffer_.data()});
 
 #include "comms_reporting.hh"
 
@@ -509,11 +527,6 @@ class CommsManager {
     volatile uint32_t wan_queue_dropped_uat_adsb_ = 0;
     volatile uint32_t wan_queue_dropped_uat_uplink_ = 0;
     uint32_t wan_queue_overflow_last_log_timestamp_ms_ = 0;
-
-    // Queue for raw packets staged for reporting via comms interfaces.
-    RawModeSPacket raw_mode_s_packet_reporting_queue_buffer_[kMaxNumModeSPackets];
-    RawUATADSBPacket raw_uat_adsb_packet_reporting_queue_buffer_[kMaxNumUATADSBPackets];
-    RawUATUplinkPacket raw_uat_uplink_packet_reporting_queue_buffer_[kMaxNumUATUplinkPackets];
 
     // Reporting protocol timestamps
     // NOTE: Raw reporting interval used for RAW and BEAST protocols as well as internal functions.

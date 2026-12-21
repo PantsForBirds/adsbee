@@ -15,6 +15,7 @@ extern "C" {
 
 #include "bsp.hh"
 // #include "buffer_utils.hh"
+#include "adsl_packet.hh"
 #include "comms.hh"
 #include "settings.hh"
 #include "unit_conversions.hh"
@@ -112,6 +113,11 @@ public:
      */
     bool UplinkRxEnabled() const { return mode_ == SettingsManager::kSubGHzRadioModeUATRx; }
 
+    static bool ModeIsADSL(SettingsManager::SubGHzRadioMode mode) {
+        return mode == SettingsManager::kSubGHzRadioModeADSLRx868_2MHz ||
+               mode == SettingsManager::kSubGHzRadioModeADSLRx868_4MHz;
+    }
+
     /**
      * User enable/disable of the Sub-GHz receiver (AT+RX_ENABLE). Disabling aborts RX and closes the RF client
      * (which also releases its STANDBY power constraint); enabling re-opens it. The requested state survives
@@ -197,6 +203,13 @@ public:
     uint32_t rf_open_count = 0;
 
 private:
+    /**
+     * Receive handlers, one per receive format (HandlePacketRx() picks one): they turn a received data entry into a raw
+     * packet on the decoder's queues. Called in the RF callback's software interrupt.
+     */
+    bool HandleADSLPacketRx(const uint8_t *chips, uint16_t num_chip_bytes, int8_t rssi_dbm, uint32_t timestamp);
+    bool HandleUATPacketRx(uint8_t *packet_data, uint16_t packet_len_bytes, int8_t rssi_dbm, uint32_t timestamp);
+
     /**
      * Brings normal RX back up after Resume()/StopCWTest()/StopRssiScan() if the user has it enabled; otherwise
      * leaves the RF client closed.

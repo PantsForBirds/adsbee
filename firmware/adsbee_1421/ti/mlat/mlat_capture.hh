@@ -15,11 +15,17 @@ bool Running();
 // False while the system clock is not the 48 MHz crystal: captures are then not usable as timestamps.
 bool ClockIsCrystal();
 
+static constexpr uint32_t kCounterMask = 0x00FFFFFF;  // The timer counts 24 bits.
+
 // Timer value now. Only valid while running.
 uint32_t Counter();
 
 // DIO5 level: high while the LR2021's SyncwordValid latch is set.
 bool PinHigh();
+
+// Ticks since the newest capture (24 bits): interrupt-safe, reads no state Read() changes. A capture over one counter
+// period old reads as younger than it is.
+uint32_t NewestCaptureAge();
 
 static constexpr uint16_t kRingLen = 128;
 

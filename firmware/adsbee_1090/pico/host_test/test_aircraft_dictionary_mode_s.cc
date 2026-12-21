@@ -1149,7 +1149,8 @@ TEST(AircraftDictionary, MetricsToJSON) {
 \"raw_uat_adsb_frames\": 0, \"valid_uat_adsb_frames\": 0, \
 \"raw_uat_uplink_frames\": 0, \"valid_uat_uplink_frames\": 0, \
 \"raw_remote_id_frames\": 0, \"valid_remote_id_frames\": 0, \
-\"num_mode_s_aircraft\": 0, \"num_uat_aircraft\": 0, \"num_remote_id_aircraft\": 0, \
+\"raw_adsl_frames\": 0, \"valid_adsl_frames\": 0, \
+\"num_mode_s_aircraft\": 0, \"num_uat_aircraft\": 0, \"num_remote_id_aircraft\": 0, \"num_adsl_aircraft\": 0, \
 \"corrected_frames\": {\"extended_squitter_1_bit\": 0, \"extended_squitter_2_bit\": 0, \
 \"address_parity_1_bit\": 0, \"address_parity_2_bit\": 0, \"rejected\": 0, \"skipped\": 0, \
 \"offset_retry\": 0, \"offset_retry_address_parity\": 0}\
@@ -2346,4 +2347,33 @@ TEST_F(ValidityFlags, CorrectedVelocityFrameKeepsFlags) {
     EXPECT_TRUE(Ingest(kVelocityNoRate));  // Passed the parity check as received.
     EXPECT_FALSE(Has(ModeSAircraft::kBitFlagBaroVerticalRateValid));
     EXPECT_FALSE(Has(ModeSAircraft::kBitFlagGNSSAltitudeValid));
+}
+
+TEST(AircraftDictionaryMetrics, TakeRP2040CountsKeepsLocalDecodesAndTakesRP2040OnlyCounts) {
+    AircraftDictionary::Metrics local, rp2040;
+    local.valid_squitter_frames = 7;  // Decoded here: kept.
+    local.num_remote_id_aircraft = 3;
+    local.demods_1090_by_source[0] = 2;
+    rp2040.demods_1090 = 50;
+    rp2040.demods_1090_by_source[0] = 20;
+    rp2040.raw_squitter_frames = 10;
+    rp2040.raw_extended_squitter_frames = 30;
+    rp2040.raw_uat_adsb_frames = 4;
+    rp2040.valid_uat_uplink_frames = 1;
+    rp2040.raw_adsl_frames = 6;
+    rp2040.valid_adsl_frames = 5;
+    rp2040.corrected_frames[0] = 9;
+    rp2040.valid_squitter_frames = 99;  // Not taken.
+    local.TakeRP2040Counts(rp2040);
+    EXPECT_EQ(local.demods_1090, 50u);
+    EXPECT_EQ(local.demods_1090_by_source[0], 22);
+    EXPECT_EQ(local.raw_squitter_frames, 10u);
+    EXPECT_EQ(local.raw_extended_squitter_frames, 30u);
+    EXPECT_EQ(local.raw_uat_adsb_frames, 4);
+    EXPECT_EQ(local.valid_uat_uplink_frames, 1);
+    EXPECT_EQ(local.raw_adsl_frames, 6);
+    EXPECT_EQ(local.valid_adsl_frames, 5);
+    EXPECT_EQ(local.corrected_frames[0], 9);
+    EXPECT_EQ(local.valid_squitter_frames, 7u);
+    EXPECT_EQ(local.num_remote_id_aircraft, 3);
 }

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "uuid.hh"
 #include "beast_utils.hh"
 #include "composite_array.hh"
 #include "gtest/gtest.h"
@@ -105,7 +106,7 @@ std::string ModeS(const char* msg, uint64_t ts, int16_t dbm) {
 std::string UATADSB(const std::vector<uint8_t>& payload, uint64_t ts, int16_t dbm, uint16_t caps) {
     uint8_t buf[kUATADSBBeastFrameMaxLenBytes];
     std::vector<uint8_t> copy = payload;
-    RawUATADSBPacket packet(copy.data(), copy.size(), dbm, 0, ts << 2);
+    RawSubGHzPacket packet(copy.data(), copy.size(), dbm, 0, ts << 2);
     return ToHex(buf, BuildUATADSBBeastFrame(buf, packet, caps));
 }
 
@@ -135,8 +136,8 @@ std::string Caps(BeastCapsLetter letter, uint16_t bits) {
 
 std::string FeedStart() {
     uint8_t buf[2 + kUuidNumChars];
-    uint8_t id[8];
-    memcpy(id, kFeedId, 8);
+    uint8_t id[UUID::kNumBytes];
+    UUID::FromReceiverID(kFeedId, id);  // The vectors' UUID is an ADSBee receiver ID twice.
     return ToHex(buf, BuildFeedStartFrame(buf, id));
 }
 

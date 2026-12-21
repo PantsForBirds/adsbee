@@ -34,7 +34,7 @@ constexpr uint16_t kModeSBeastFrameMaxLenBytes =
     2 * RawModeSPacket::kExtendedSquitterPacketLenBytes /* Longest Mode S data + escapes */;  // [Bytes]
 constexpr uint16_t kUATADSBBeastFrameMaxLenBytes = 1 /* Frame Type */ + 1 /* UAT Message Type */ +
                                                    2 * 6 /* MLAT timestamp + escapes */ + 2 /* RSSI + escape */ +
-                                                   2 * RawUATADSBPacket::kADSBMessageMaxSizeBytes;  // [Bytes]
+                                                   2 * RawSubGHzPacket::kMaxPacketNumBytes;  // [Bytes]
 constexpr uint16_t kUATUplinkBeastFrameMaxLenBytes = 1 /* Frame Type */ + 1 /* UAT Message Type */ +
                                                      2 * 6 /* MLAT timestamp + escapes */ + 2 /* RSSI + escape */ +
                                                      2 * RawUATUplinkPacket::kUplinkMessageNumBytes;  // [Bytes]
@@ -111,7 +111,7 @@ constexpr int32_t kGPSTimeRateMax = 0x7FFFFF;
 constexpr uint16_t kGPSTimeBeastFrameMaxLenBytes = 2 + 1 + 2 * 15 + 1;  // [Bytes] 34
 
 constexpr uint16_t kUuidNumChars = 36;
-constexpr uint16_t kReceiverIDLenBytes = 8;
+constexpr uint16_t kReceiverIDLenBytes = 8;  // readsb's 0xe3 receiver ID: the first 8 bytes of the feed UUID.
 
 enum BeastFrameType {
     kBeastFrameTypeInvalid = 0x0,
@@ -170,7 +170,12 @@ BeastFrameType GetBeastFrameType(RawModeSPacket packet);
  */
 uint16_t WriteBufferWithBeastEscapes(uint8_t to_buf[], const uint8_t from_buf[], uint16_t from_buf_num_bytes);
 
-uint16_t BuildFeedStartFrame(uint8_t *beast_frame_buf, uint8_t *receiver_id);
+/**
+ * Writes the 0xe4 frame that starts a feed: the feed's UUID as 36 ASCII characters.
+ * @param[in] receiver_id 16-byte UUID, MSB first.
+ * @retval Number of bytes written (2 + kUuidNumChars).
+ */
+uint16_t BuildFeedStartFrame(uint8_t *beast_frame_buf, const uint8_t *receiver_id);
 
 /**
  * Writes the Beast power byte for a level in dBm: 61-entry table over -100 to -40 dBm, INT16_MIN (no level) as 0.
@@ -187,11 +192,11 @@ uint16_t WriteRSSIdBmAsBeastPowerLevel(uint8_t *buf, int16_t rssi_dbm);
 uint16_t BuildModeSBeastFrame(uint8_t *beast_frame_buf, const DecodedModeSPacket &packet);
 
 /**
- * Sends an Ingest Beast frame (0xe3) with a 16-Byte receiver ID prepended. This type of frame is used by readsb when
+ * Sends an Ingest Beast frame (0xe3) with an 8-Byte receiver ID prepended. This type of frame is used by readsb when
  * forwarding messages internally. For feeding, see BuildModeSBeastFrame.
  * @param[out] beast_frame_buf Pointer to byte buffer to fill with payload.
  * @param[in] packet Reference to DecodedModeSPacket to convert.
- * @param[in] receiver_id Pointer to 16-Byte receiver ID.
+ * @param[in] receiver_id Pointer to the feed UUID; its first kReceiverIDLenBytes are sent.
  * @retval Number of bytes written to beast_frame_buf.
  */
 uint16_t BuildModeSIngestBeastFrame(uint8_t *beast_frame_buf, const DecodedModeSPacket &packet,
@@ -200,14 +205,14 @@ uint16_t BuildModeSIngestBeastFrame(uint8_t *beast_frame_buf, const DecodedModeS
 /**
  * Write a UAT ADSB frame.
  * @param[out] beast_frame_buf Pointer to byte buffer to fill with payload.
- * @param[in] packet Reference to RawUATADSBPacket to write to the buffer. Takes the raw packet (not the decoded one) so
+ * @param[in] packet Reference to RawSubGHzPacket to write to the buffer. Takes the raw packet (not the decoded one) so
  * that callers holding raw packets don't trigger an implicit DecodedUATADSBPacket construction (a full RS decode on
  * FEC-capable platforms) just to build a frame.
  * @param[in] caps Agreed capability bits of the feed; 0 for plain Beast. kBeastCapUATModeSClock only changes the letter:
  * set it only when the packet's timestamp is on the Mode S clock.
  * @retval Number of bytes written to beast_frame_buf.
  */
-uint16_t BuildUATADSBBeastFrame(uint8_t *beast_frame_buf, const RawUATADSBPacket &packet, uint16_t caps = 0);
+uint16_t BuildUATADSBBeastFrame(uint8_t *beast_frame_buf, const RawSubGHzPacket &packet, uint16_t caps = 0);
 
 /**
  * Write a UAT uplink frame.

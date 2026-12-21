@@ -42,7 +42,7 @@ RF_Mode RF_prop =
 
 
 // Overrides for CMD_PROP_RADIO_DIV_SETUP
-uint32_t pOverrides[] =
+uint32_t pOverridesUAT[] =
 {
     // override_prop_common.xml
     // DC/DC regulator: In Tx, use DCDCCTL5[3:0]=0x7 (DITHER_EN=0 and IPEAK=7).
@@ -105,7 +105,7 @@ rfc_CMD_PROP_RADIO_DIV_SETUP_t RF_cmdPropRadioDivSetup =
     .config.bNoFsPowerUp = 0x0,
     .config.bSynthNarrowBand = 0x0,
     .txPower = 0x003F,
-    .pRegOverride = pOverrides,
+    .pRegOverride = pOverridesUAT,
     .centerFreq = 0x03D2,
     .intFreq = 0x0D99,
     .loDivider = 0x05

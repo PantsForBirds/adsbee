@@ -228,7 +228,8 @@ OutputGround OutputsOnGround(const ModeSAircraft& aircraft) {
     EXPECT_TRUE(ASTERIXReporter::BuildCAT021Report(report, positioned, ctx));
     out.asterix = report.on_ground;
 
-    GDL90Reporter gdl90;
+    const BaroAltitude no_baro_altitude;
+    GDL90Reporter gdl90(no_baro_altitude);
     uint8_t frame[GDL90Reporter::kGDL90MessageMaxLenBytes];
     uint16_t frame_len = gdl90.WriteGDL90TargetReportMessage(frame, sizeof(frame), aircraft, false);
     EXPECT_GT(frame_len, 0);
