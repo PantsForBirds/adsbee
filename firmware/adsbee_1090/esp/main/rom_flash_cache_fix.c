@@ -8,7 +8,13 @@
 // the same page number: a write to NVS (flash page 0) dropped dirty lines of PSRAM page 0 (vaddr 0x3C1A0000+, the PSRAM
 // heap header and VFS tables), and a 1090U rev H (-N4R2) with a blank NVS panicked ~1 s into every boot.
 //
-// This is the IDF behaviour: only pages mapped to FLASH are invalidated. Must stay in IRAM (runs inside flash ops).
+// This is the IDF behavior: only pages mapped to FLASH are invalidated. Must stay in IRAM (runs inside flash ops).
+//
+// Upstream: ESP-IDF fixed this in e400b5d6d6 ("fix(spi_flash): stop the ROM flush from invalidating PSRAM pages"),
+// on master only so far (not in v5.4.5, v5.5.7, v6.0.3 or v6.1.1; we build with 5.4.4). With CONFIG_SPIRAM, IDF then
+// builds its own memspi_host_flush_cache() and spi_flash_check_and_flush_cache() even with ROM_IMPL on. Once our IDF
+// has it, delete this file and its "-u" link line in main/CMakeLists.txt (IDF then defines both). To check:
+//   grep -n "CONFIG_SPI_FLASH_ROM_IMPL || CONFIG_SPIRAM" $IDF_PATH/components/spi_flash/memspi_host_driver.c
 #include "sdkconfig.h"
 
 #if CONFIG_SPI_FLASH_ROM_IMPL
