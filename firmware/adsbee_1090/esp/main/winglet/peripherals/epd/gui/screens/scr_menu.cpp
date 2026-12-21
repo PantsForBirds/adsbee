@@ -93,7 +93,7 @@ void OnKey(Ctx& ctx, Key k) {
     else if (k == Key::kOk) {
         const MenuRow& r = rows[ClampSel(n, st.menu_sel)];
         if (r.enabled) {
-            if (r.id == ScreenId::kDiag) st.diag_page = 0;
+            if (r.id == ScreenId::kDiag) { st.diag_page = 0; st.gnss_detail = false; }
             if (r.id == ScreenId::kGlist) { st.list_sel = 0; st.list_top = 0; }
             ctx.nav.OpenFromMenu(r.id);
         }

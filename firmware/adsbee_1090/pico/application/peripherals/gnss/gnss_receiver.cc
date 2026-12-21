@@ -6,6 +6,7 @@
 #include "comms.hh"             // For comms_manager (UART I/O + baud) and CONSOLE_* logging.
 #include "cpu_utils.hh"
 #include "geo_utils.hh"
+#include "gnss_interface.hh"  // For the application-wide `gnss` (GetGnssDiagForCoprocessor).
 #include "hal.hh"               // For get_time_since_boot_ms().
 
 void GNSSReceiver::ClaimUart() {
@@ -186,6 +187,8 @@ bool GNSSReceiver::Update() {
             if (result == NMEAParser::kSentenceChecksumFail) debug_cksum_fail_count_++;
         }
     }
+
+    UpdateVendor(now_ms);
 
     // TEMPORARY periodic debug print (remove once root cause found). Logged at INFO level, so it only shows with
     // AT+LOG_LEVEL=INFO.
@@ -417,3 +420,27 @@ GNSSFix GNSSReceiver::Snapshot(uint32_t now_ms) const {
 }
 
 bool GNSSReceiver::HasValidFix() const { return Snapshot(get_time_since_boot_ms()).position_valid; }
+
+// The last clear-assistance-data request (ClearGnssAssistData), stamped on every block.
+static uint8_t assist_clear_id = 0;
+static uint8_t assist_clear_result = GnssDiag::kAssistClearNone;
+
+GnssDiag& GetGnssDiagForCoprocessor() {
+    // Without an enabled receiver the block says so (module_present 0); the ESP32 shows "no GNSS diagnostics".
+    static GnssDiag diag;
+    if (gnss == nullptr || !gnss_enabled) {
+        diag = GnssDiag();
+    } else {
+        gnss->GetDiag(diag);
+    }
+    diag.assist_clear_id = assist_clear_id;
+    diag.assist_clear_result = assist_clear_result;
+    return diag;
+}
+
+bool ClearGnssAssistData(uint8_t id) {
+    const bool ok = gnss != nullptr && gnss_enabled && gnss->ClearAssistData();
+    assist_clear_id = id;
+    assist_clear_result = ok ? GnssDiag::kAssistCleared : GnssDiag::kAssistClearNoAnswer;
+    return ok;
+}

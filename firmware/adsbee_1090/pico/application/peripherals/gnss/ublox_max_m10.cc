@@ -188,8 +188,9 @@ void UbloxMAXM10::SetLinkBaudrate(uint32_t baudrate) {
 }
 
 void UbloxMAXM10::UpdateLabelDelay() {
-    pps_clock_.set_max_label_delay_us(link_baudrate_ >= kFastLinkMinBaudrate ? kFastLinkMaxLabelDelayUs
-                                                                             : PPSClock::kMaxLabelDelayUs);
+    pps_clock_.set_max_label_delay_us(GnssDiag::NominalBaud(link_baudrate_) >= kFastLinkMinBaudrate
+                                          ? kFastLinkMaxLabelDelayUs
+                                          : PPSClock::kMaxLabelDelayUs);
 }
 
 uint16_t UbloxMAXM10::ProbeBaudrates(uint32_t (&rates)[kMaxProbeBaudrates]) const {
@@ -310,6 +311,20 @@ bool UbloxMAXM10::CfgValSet(uint32_t key_id, uint64_t value, uint8_t value_size_
     return WaitForAck(kUbxClassCfg, kUbxIdCfgValset);
 }
 
+bool UbloxMAXM10::CfgValSetU1Many(const DiagOutput* items, uint16_t num_items, uint8_t layers) {
+    // Payload: version(0) + layers + reserved[2] + num_items x (key + U1 value).
+    uint8_t payload[4 + kNumDiagOutputs * 5];
+    if (num_items > kNumDiagOutputs) return false;
+    payload[0] = 0x00;
+    payload[1] = layers;
+    payload[2] = 0x00;
+    payload[3] = 0x00;
+    uint16_t len = 4;
+    for (uint16_t i = 0; i < num_items; i++) len = AppendCfgKeyValue(payload, len, items[i].key_id, items[i].rate, 1);
+    SendUbxFrame(kUbxClassCfg, kUbxIdCfgValset, payload, len);
+    return WaitForAck(kUbxClassCfg, kUbxIdCfgValset);
+}
+
 int32_t UbloxMAXM10::SyncConfigDefaults(uint32_t deadline_ms) {
     // Read-modify-write the firmware default configuration table into RAM + BBR. For each key, read
     // the current value with VALGET and only VALSET it when it differs. On an already-provisioned
@@ -374,6 +389,11 @@ bool UbloxMAXM10::SendInitCommands() {
     if (!ProbeLiveness()) {
         return false;
     }
+    // The config pass below turns the full diagnostics output off (CFG-MSGOUT defaults); UpdateVendor() turns it back
+    // on if the ESP32 still asks for it. The module's identity (MON-VER, SEC-UNIQID) is kept.
+    diag_parser_.Clear(false);
+    diag_output_on_ = false;
+    diag_last_attempt_ms_ = 0;
 
     // Move the link to the GNSS baud setting before the config pass: ~370 VALGET
     // round trips of ~33 B on the wire (16 B poll + 17-24 B reply) are ~13 s at 9600, more than
@@ -406,9 +426,8 @@ bool UbloxMAXM10::SendInitCommands() {
     // even after a genuine cold start (factory default is disabled).
     CfgValSetL(kCfgAnaUseAna, true, layers);
 
-    // TEMPORARY diagnostic: enable periodic UBX-MON-RF (antenna/AGC/noise) and UBX-NAV-SAT
-    // (per-satellite C/N0 + count) output so DebugDumpModuleStatus can report why no fix is acquired.
-    // Remove with the rest of the GNSS debug instrumentation.
+    // Periodic UBX-MON-RF (antenna/AGC/noise) and UBX-NAV-SAT (per-satellite C/N0 + count) output for GnssDiag and
+    // DebugDumpModuleStatus (why no fix is acquired).
     CfgValSetU1(kCfgMsgoutUbxMonRfUart1, 1, layers);
     CfgValSetU1(kCfgMsgoutUbxNavSatUart1, 1, layers);
 
@@ -420,106 +439,95 @@ void UbloxMAXM10::ResendRuntimeConfig() {
     // selection to RAM so sentences resume. Cheap and non-destructive -- no full config pass, so
     // the live fix is undisturbed.
     ApplyRuntimeMessageConfig(kCfgLayerRam);
-    // TEMPORARY: also restore the diagnostic UBX output (remove with the rest of the debug hooks).
+    // Also restore the UBX status output, and the full diagnostics output on the next UpdateVendor() if asked for.
     CfgValSetU1(kCfgMsgoutUbxMonRfUart1, 1, kCfgLayerRam);
     CfgValSetU1(kCfgMsgoutUbxNavSatUart1, 1, kCfgLayerRam);
+    diag_output_on_ = false;
+    diag_last_attempt_ms_ = 0;
+}
+
+void UbloxMAXM10::GetDiag(GnssDiag& out) {
+    diag_requested_ = true;
+    uint32_t now_ms = get_time_since_boot_ms();
+    diag_parser_.Snapshot(out, now_ms);
+    out.module_present = healthy_ ? 1 : 0;
+    out.link_baudrate = link_baudrate_;
+    out.full_output = diag_output_on_ ? 1 : 0;
+}
+
+bool UbloxMAXM10::ClearAssistData() {
+    if (!active_ || suspended_ || initializing_) return false;
+    uint8_t frame[UbxDiagParser::kCfgRstFrameLen];
+    UbxDiagParser::BuildCfgRst(UbxDiagParser::kNavBbrAssistData, UbxDiagParser::kResetModeGnssOnly, frame);
+    for (uint8_t b : frame) comms_manager.iface_putc(SettingsManager::kGNSSUART, static_cast<char>(b));
+    // CFG-RST is not acknowledged (M10 SPG 5.10 3.10.2). A GNSS-only reset leaves the processor, UART and RAM
+    // configuration running; MON-VER shows the module is still there.
+    comms_manager.FlushUARTTx(SettingsManager::kGNSSUART, kUartTxFlushTimeoutMs);
+    sleep_ms(kBaudSwitchSettleMs);
+    const bool answered = PollMonVer(kProbeRounds);
+    // Drop the old solution from the block (identity kept), restore the RAM output config, and send the diagnostics
+    // VALSET again on the next UpdateVendor() (RAM only: belt and braces, the GNSS-only reset keeps the RAM layer).
+    diag_parser_.Clear(false);
+    if (answered) ResendRuntimeConfig();
+    diag_output_on_ = false;
+    diag_last_attempt_ms_ = 0;
+    CONSOLE_INFO("UbloxMAXM10::ClearAssistData", "GNSS assistance data cleared (navBbrMask 0x%04x); module %s.",
+                 UbxDiagParser::kNavBbrAssistData, answered ? "answered" : "did not answer");
+    return answered;
+}
+
+void UbloxMAXM10::UpdateVendor(uint32_t now_ms) {
+    // Nominal rate (FullOutputFits): a GNSS baud setting stored before #222 is the hardware-rounded 38399 for 38400
+    // (Winglet board 1); a plain `< 38400` kept the output off there without a word.
+    if (!diag_requested_ || diag_output_on_ || !healthy_) return;
+    if (!GnssDiag::FullOutputFits(link_baudrate_)) {
+        if (!diag_baud_warned_) {
+            diag_baud_warned_ = true;
+            CONSOLE_WARNING("UbloxMAXM10::UpdateVendor",
+                            "GNSS diagnostics need the GNSS UART at %lu baud or faster (now %lu): MON-RF + NAV-SAT only.",
+                            static_cast<unsigned long>(kDiagMinBaudrate), static_cast<unsigned long>(link_baudrate_));
+        }
+        return;
+    }
+    if (diag_last_attempt_ms_ != 0 && now_ms - diag_last_attempt_ms_ < kDiagRetryIntervalMs) return;
+    diag_last_attempt_ms_ = now_ms;
+    // One VALSET into RAM only: the outputs end with a reboot, and the config pass (RAM + BBR defaults) turns them off.
+    // The ACK wait drops the NMEA received meanwhile (one epoch at most), like every VALSET after init.
+    diag_output_on_ = CfgValSetU1Many(kDiagOutputs, kNumDiagOutputs, kCfgLayerRam);
+    if (!diag_output_on_) {
+        CONSOLE_WARNING("UbloxMAXM10::UpdateVendor", "GNSS module refused the diagnostics output; retrying in %lu ms.",
+                        static_cast<unsigned long>(kDiagRetryIntervalMs));
+        return;
+    }
+    // Module identity, polled once: the replies are parsed from the stream like the periodic output.
+    SendUbxFrame(kUbxClassMon, kUbxIdMonVer, nullptr, 0);
+    SendUbxFrame(kUbxClassSec, kUbxIdSecUniqId, nullptr, 0);
 }
 
 void UbloxMAXM10::DebugIngestByte(char c) {
-    // TEMPORARY non-blocking UBX sniffer (remove with the rest of the GNSS debug instrumentation).
-    // Runs the same UBX framing as ScanForUbxMessage but one byte per call, keeping leading payload
-    // bytes for MON-RF and computing numSvs / max-C/N0 on the fly for NAV-SAT (which can be large).
-    uint8_t b = static_cast<uint8_t>(c);
-    switch (sniff_state_) {
-        case UbxSniffState::kSync1:
-            if (b == kUbxSync1) sniff_state_ = UbxSniffState::kSync2;
-            break;
-        case UbxSniffState::kSync2:
-            sniff_state_ = (b == kUbxSync2) ? UbxSniffState::kClass : UbxSniffState::kSync1;
-            break;
-        case UbxSniffState::kClass:
-            sniff_class_ = b;
-            sniff_state_ = UbxSniffState::kId;
-            break;
-        case UbxSniffState::kId:
-            sniff_id_ = b;
-            sniff_state_ = UbxSniffState::kLen1;
-            break;
-        case UbxSniffState::kLen1:
-            sniff_payload_len_ = b;
-            sniff_state_ = UbxSniffState::kLen2;
-            break;
-        case UbxSniffState::kLen2:
-            sniff_payload_len_ |= static_cast<uint16_t>(b) << 8;
-            sniff_payload_idx_ = 0;
-            sniff_nav_sat_numsvs_ = 0;
-            sniff_nav_sat_max_cno_ = 0;
-            sniff_state_ = (sniff_payload_len_ == 0) ? UbxSniffState::kCkA : UbxSniffState::kPayload;
-            break;
-        case UbxSniffState::kPayload: {
-            // Buffer leading bytes (for MON-RF block-0 fields).
-            if (sniff_payload_idx_ < kSniffBufLen) sniff_buf_[sniff_payload_idx_] = b;
-            // Streaming NAV-SAT decode: numSvs at off 5; per-SV (12 B from off 8): cno at +2.
-            if (sniff_class_ == kUbxClassNav && sniff_id_ == kUbxIdNavSat) {
-                if (sniff_payload_idx_ == 5) {
-                    sniff_nav_sat_numsvs_ = b;
-                } else if (sniff_payload_idx_ >= 8) {
-                    uint16_t off = sniff_payload_idx_ - 8;
-                    if (off % 12 == 2) {  // cno byte of an SV record.
-                        if (b > sniff_nav_sat_max_cno_) sniff_nav_sat_max_cno_ = b;
-                    }
-                }
-            }
-            if (++sniff_payload_idx_ >= sniff_payload_len_) sniff_state_ = UbxSniffState::kCkA;
-            break;
-        }
-        case UbxSniffState::kCkA:
-            sniff_state_ = UbxSniffState::kCkB;
-            break;
-        case UbxSniffState::kCkB:
-            DebugDecodeSniffedFrame();
-            sniff_state_ = UbxSniffState::kSync1;
-            break;
-    }
-}
-
-void UbloxMAXM10::DebugDecodeSniffedFrame() {
-    // TEMPORARY: store a snapshot from the just-completed sniffed frame.
-    if (sniff_class_ == kUbxClassMon && sniff_id_ == kUbxIdMonRf && sniff_payload_len_ >= 4 + 24) {
-        // Block 0 starts at payload offset 4; fields relative to block base: +1 flags(jam bits1..0),
-        // +2 antStatus, +3 antPower, +12 noisePerMS(u2), +14 agcCnt(u2), +18 magI, +20 magQ.
-        const uint8_t* blk = &sniff_buf_[4];
-        mon_rf_jamming_ = blk[1] & 0x03;
-        mon_rf_ant_status_ = blk[2];
-        mon_rf_ant_power_ = blk[3];
-        mon_rf_noise_ = static_cast<uint16_t>(blk[12] | (blk[13] << 8));
-        mon_rf_agc_ = static_cast<uint16_t>(blk[14] | (blk[15] << 8));
-        mon_rf_mag_i_ = blk[18];
-        mon_rf_mag_q_ = blk[20];
-        mon_rf_valid_ = true;
-    } else if (sniff_class_ == kUbxClassNav && sniff_id_ == kUbxIdNavSat) {
-        nav_sat_numsvs_ = sniff_nav_sat_numsvs_;
-        nav_sat_max_cno_ = sniff_nav_sat_max_cno_;
-        nav_sat_valid_ = true;
-    }
+    // UBX frames interleaved with the NMEA: the diagnostics output and polled replies (UbxDiagParser).
+    diag_parser_.Ingest(static_cast<uint8_t>(c), get_time_since_boot_ms());
 }
 
 void UbloxMAXM10::DebugDumpModuleStatus() {
-    // TEMPORARY: print the latest sniffed MON-RF + NAV-SAT snapshot (remove with the rest of the
-    // GNSS debug instrumentation).
-    if (mon_rf_valid_) {
+    // TEMPORARY: print the latest MON-RF + NAV-SAT (remove with the rest of the GNSS debug instrumentation).
+    const GnssDiag& d = diag_parser_.diag();
+    if (d.Has(GnssDiag::kMsgMonRf)) {
         static const char* kAntStatusStr[] = {"INIT", "DONTKNOW", "OK", "SHORT", "OPEN"};
         static const char* kAntPowerStr[] = {"OFF", "ON", "DONTKNOW"};
-        const char* ant_status_s = mon_rf_ant_status_ < 5 ? kAntStatusStr[mon_rf_ant_status_] : "?";
-        const char* ant_power_s = mon_rf_ant_power_ < 3 ? kAntPowerStr[mon_rf_ant_power_] : "?";
+        const GnssDiag::MonRf& rf = d.rf;
+        const char* ant_status_s = rf.ant_status < 5 ? kAntStatusStr[rf.ant_status] : "?";
+        const char* ant_power_s = rf.ant_power < 3 ? kAntPowerStr[rf.ant_power] : "?";
         CONSOLE_INFO("UbloxMAXM10::DebugDumpModuleStatus", "GNSS RF: jam=%u antStatus=%u(%s) antPower=%u(%s) noise=%u agc=%u(/8191) magI=%u magQ=%u\r\n",
-                       mon_rf_jamming_, mon_rf_ant_status_, ant_status_s, mon_rf_ant_power_, ant_power_s, mon_rf_noise_,
-                       mon_rf_agc_, mon_rf_mag_i_, mon_rf_mag_q_);
+                       rf.jamming_state, rf.ant_status, ant_status_s, rf.ant_power, ant_power_s, rf.noise_per_ms,
+                       rf.agc_cnt, rf.mag_i, rf.mag_q);
     } else {
         CONSOLE_INFO("UbloxMAXM10::DebugDumpModuleStatus", "GNSS RF: waiting for UBX-MON-RF frame...\r\n");
     }
-    if (nav_sat_valid_) {
-        CONSOLE_INFO("UbloxMAXM10::DebugDumpModuleStatus", "GNSS SAT: numSvs=%u maxCno=%u dBHz\r\n", nav_sat_numsvs_, nav_sat_max_cno_);
+    if (d.Has(GnssDiag::kMsgNavSat)) {
+        uint8_t max_cno = 0;
+        for (uint8_t i = 0; i < d.num_sats; i++) max_cno = d.sats[i].cno > max_cno ? d.sats[i].cno : max_cno;
+        CONSOLE_INFO("UbloxMAXM10::DebugDumpModuleStatus", "GNSS SAT: numSvs=%u maxCno=%u dBHz\r\n", d.num_svs, max_cno);
     } else {
         CONSOLE_INFO("UbloxMAXM10::DebugDumpModuleStatus", "GNSS SAT: waiting for UBX-NAV-SAT frame...\r\n");
     }

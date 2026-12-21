@@ -455,6 +455,21 @@ CPP_AT_CALLBACK(CommsManager::ATGNSSCallback) {
     CPP_AT_ERROR("Operator '%c' not supported.", op);
 }
 
+CPP_AT_CALLBACK(CommsManager::ATGNSSClearAssistCallback) {
+    // AT+GNSS_CLEAR_ASSIST[=<id>]: id 1-255 is echoed in the GNSS diagnostics block (the Winglet's GNSS options waits
+    // for it); from the console it is left out (0). Nothing happens without an enabled u-blox receiver.
+    if (op == '?') CPP_AT_ERROR("Use AT+GNSS_CLEAR_ASSIST or AT+GNSS_CLEAR_ASSIST=<id>.");
+    uint32_t id = 0;
+    if (op == '=' && CPP_AT_HAS_ARG(0)) {
+        CPP_AT_TRY_ARG2NUM(0, id);
+        if (id > 255) CPP_AT_ERROR("Request id must be 0-255.");
+    }
+    if (!ClearGnssAssistData(static_cast<uint8_t>(id))) {
+        CPP_AT_ERROR("GNSS receiver did not answer (GNSS off, not u-blox, or not responding).");
+    }
+    CPP_AT_SUCCESS();
+}
+
 CPP_AT_CALLBACK(CommsManager::ATGNSSFixCallback) {
     if (op != '?') {
         CPP_AT_ERROR("Only AT+GNSS_FIX? is supported.");
@@ -2852,6 +2867,15 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "Type is optional, when not present the last configured type is reused, default is NONE; GNSS cannot be enabled while the saved type is NONE."
                     "\r\n\tAT+GNSS?\r\n\tQuery the GNSS system state, type, and notification setting",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGNSSCallback, comms_manager)},
+    {.command = "GNSS_CLEAR_ASSIST",
+     .min_args = 0,
+     .max_args = 1,
+     .help_string = "AT+GNSS_CLEAR_ASSIST[=<id>]\r\n\tu-blox receivers: clear the assistance data in the module's "
+                    "battery-backed RAM (ephemeris, almanac, health, Klobuchar, last position, clock drift, AssistNow "
+                    "Autonomous orbits; UBX-CFG-RST navBbrMask 0x803F) and restart its navigation (GNSS only). The "
+                    "configuration, oscillator / RTC calibration and UTC parameters are kept. The next fix takes "
+                    "longer (cold start). id (0-255) is reported to the ESP32 with the result.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGNSSClearAssistCallback, comms_manager)},
     {.command = "GNSS_FIX",
      .min_args = 0,
      .max_args = 0,

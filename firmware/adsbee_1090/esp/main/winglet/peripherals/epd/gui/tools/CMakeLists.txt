@@ -15,7 +15,7 @@ file(GLOB WINGLET_SCREENS ${G}/screens/scr_*.cpp)
 file(GLOB WINGLET_PFONT ${E}/fonts/pfont/*.cpp)
 set(WINGLET_UI ${G}/ui_model.cpp ${G}/ui_text.cpp ${G}/ui_draw.cpp ${G}/ui_shell.cpp ${G}/ui_scope.cpp
     ${WINGLET_SCREENS} ${G}/canvas.cpp ${G}/ui_primitives.cpp ${WINGLET_PFONT})
-set(WINGLET_UI_INC ${CMAKE_CURRENT_SOURCE_DIR}/parity/stubs ${G} ${G}/screens ${E}/fonts ${E}/fonts/pfont)
+set(WINGLET_UI_INC ${G}/../../../../../../../common/coprocessor ${CMAKE_CURRENT_SOURCE_DIR}/parity/stubs ${G} ${G}/screens ${E}/fonts ${E}/fonts/pfont)
 
 function(winglet_ui_test name)
     add_executable(winglet_${name} ${ARGN})
