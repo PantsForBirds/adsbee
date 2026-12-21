@@ -21,7 +21,6 @@ class AutoUpdateManager : public AutoUpdatePlatform {
     static constexpr uint32_t kTaskStackSizeBytes = 8192;
     static constexpr UBaseType_t kTaskPriority = tskIDLE_PRIORITY;  // Same as the feed task: never ahead of SPI or feeds.
     static constexpr uint16_t kConsoleRxBufLenBytes = 512;  // Holds replies only (see OnConsoleOutput).
-    static constexpr uint32_t kIdentityTimeoutMs = 5000;
     // A manual AT+OTA seen this recently means an update is in progress.
     static constexpr uint32_t kUserOTAHoldoffMs = 10 * 60 * 1000;
     // Free internal heap needed to start a check: its 40 kB peak plus what the network stacks need meanwhile.
