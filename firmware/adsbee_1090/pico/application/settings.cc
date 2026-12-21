@@ -68,6 +68,9 @@ bool SettingsManager::GetDeviceIdentity(DeviceIdentity& identity) {
     return true;
 }
 
+// Board-specific settings decided by bsp.
+static void ApplyBoardSpecificSettings(SettingsManager::Settings& settings) { settings.subg_supply = bsp.subg_supply; }
+
 bool SettingsManager::Load() {
     if (bsp.has_eeprom) {
         // Load settings from external EEPROM.
@@ -153,6 +156,8 @@ bool SettingsManager::Load() {
         }
     }
 
+    ApplyBoardSpecificSettings(settings);
+
     // Persist if migration/reset/sanitization/repair changed anything, so subsequent boots match the current version and
     // don't re-trigger the same fix-up every time.
     if (needs_persist) {
@@ -223,7 +228,7 @@ void SettingsManager::ResetToDefaults() {
     settings = default_settings;
 
     // Override default settings with board-specific defaults.
-    // NOTE: This section is not currently used.
+    ApplyBoardSpecificSettings(settings);
     DeviceInfo device_info;
     if (GetDeviceInfo(device_info)) {
         switch (device_info.GetPartNumber()) {

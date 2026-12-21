@@ -45,6 +45,7 @@ class BSP {
             switch (device_info.GetPartNumber()) {
                 case SettingsManager::DeviceInfo::kPNADSBeeWinglet:
                     gnss_module_type = kGNSSModuleUbloxMAXM10;
+                    subg_supply = SettingsManager::kSubGHzSupplyGLDO;  // The DC/DC desenses the GNSS receiver.
                     [[fallthrough]];  // Winglet is a 1090 variant with a MAX-M10 populated; shares ESP32 / Sub-GHz
                                       // support below.
                 case SettingsManager::DeviceInfo::kPNADSBee1090:
@@ -144,6 +145,8 @@ class BSP {
 
     uint16_t subg_bootloader_backdoor_pin =
         5;  // Pin for CC1312 bootloader backdoor (CC1312 DIO number, NOT RP2040 GPIO number).
+    // Sub-GHz radio power source, sent to the CC1312 in Settings.
+    SettingsManager::SubGHzSupply subg_supply = SettingsManager::kDefaultSubGHzSupply;
 };
 
 extern BSP bsp;

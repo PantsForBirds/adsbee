@@ -134,6 +134,13 @@ class SettingsManager : public GNSSSettingsOptions {
         return mode == kSubGHzRadioModeADSLRx868_2MHz || mode == kSubGHzRadioModeADSLRx868_4MHz;
     }
 
+    // Power source for the Sub-GHz radio. Append new sources, don't renumber: 0 must stay DC/DC.
+    enum SubGHzSupply : uint8_t {
+        kSubGHzSupplyDCDC = 0,  // Internal DC/DC (TI default).
+        kSubGHzSupplyGLDO = 1,  // Global LDO.
+    };
+    static constexpr SubGHzSupply kDefaultSubGHzSupply = kSubGHzSupplyDCDC;  // Applies here and in pico bsp.hh
+
     // Broadcast Remote ID transports, as a bitmask stored in Settings::remote_id_transports. Whether a requested
     // transport actually runs additionally depends on the hardware build (PSRAM vs not) and the WiFi/ethernet state;
     // the ESP32 reports the resolved live state back in ObjectDictionary::ESP32DeviceStatus::remote_id_status.
@@ -343,6 +350,7 @@ class SettingsManager : public GNSSSettingsOptions {
         bool gnss_enabled = false;
         GNSSReceiverType gnss_receiver_type = kGNSSReceiverNone;
         bool gnss_notify = false;
+        SubGHzSupply subg_supply = kDefaultSubGHzSupply;  // Set by pico bsp.hh
 
         // CommunicationsManager settings
         LogLevel log_level = LogLevel::kWarnings;
@@ -1050,6 +1058,7 @@ static_assert(offsetof(SettingsManager::Settings, core_network_settings) == 4, "
 static_assert(offsetof(SettingsManager::Settings, led_enabled) == 260, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, feeds_enabled) == 261, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, gnss_notify) == 264, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, subg_supply) == 265, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, log_level) == 266, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, baud_rates) == 276, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, subg_mode) == 291, "Settings layout changed. See above.");
