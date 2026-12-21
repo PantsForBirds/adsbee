@@ -562,7 +562,7 @@ CPP_AT_CALLBACK(CommsManager::ATDeviceInfoCallback) {
                     CPP_AT_PRINTF("ESP32 PSRAM: %u KB (%u KB free)\r\n", esp32_ll.psram_total_kb,
                                   esp32_ll.psram_free_kb);
                 } else {
-                    CPP_AT_PRINTF("ESP32 PSRAM: NONE\r\n");
+                    CPP_AT_PRINTF("ESP32 PSRAM: NONE%s\r\n", bsp.esp32_has_psram ? " (EXPECTED ON THIS BOARD)" : "");
                 }
                 CPP_AT_PRINTF("ESP32 Heap: %lu KB free, %lu KB largest block\r\n",
                               (unsigned long)(esp32_ll.heap_free_bytes / 1024),

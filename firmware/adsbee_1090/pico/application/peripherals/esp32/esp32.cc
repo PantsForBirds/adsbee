@@ -60,6 +60,13 @@ bool ESP32::Update() {
         remote_id_status = device_status.remote_id_status;
         ble_output_status = device_status.ble_output_status;
         hardware_capabilities = device_status.hardware_capabilities;
+        if (!psram_checked_ && (hardware_capabilities & ObjectDictionary::kESP32HWCapReported)) {
+            psram_checked_ = true;
+            // A missing PSRAM on a board built with it means a wrong or faulty ESP32 module.
+            if (bsp.esp32_has_psram && !(hardware_capabilities & ObjectDictionary::kESP32HWCapPSRAM)) {
+                CONSOLE_ERROR("ESP32::Update", "ESP32 reports no PSRAM, but this board's ESP32 module has PSRAM.");
+            }
+        }
         psram_total_kb = device_status.psram_total_kb;
         psram_free_kb = device_status.psram_free_kb;
         heap_free_bytes = device_status.heap_free_bytes;

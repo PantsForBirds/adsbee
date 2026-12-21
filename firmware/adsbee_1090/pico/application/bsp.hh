@@ -5,6 +5,7 @@
 #include "hardware/spi.h"
 #include "hardware/uart.h"
 #include "pico/stdlib.h"
+#include "peripherals/esp32/esp32_module.hh"
 #include "settings.hh"
 #include "stdint.h"
 
@@ -65,6 +66,7 @@ class BSP {
             }
 
             r1090_rf_frontend_version = device_info.GetRFFrontendVersion();
+            esp32_has_psram = ESP32ModuleHasPSRAM(device_info);
         }
     }
 
@@ -96,6 +98,7 @@ class BSP {
     bool copro_spi_pulldown = true;
 
     bool has_esp32 = false;
+    bool esp32_has_psram = false;  // Board built with an ESP32 module that has PSRAM (ESP32ModuleHasPSRAM()).
     uint16_t esp32_enable_pin = 14;
     uint16_t esp32_spi_cs_pin = 9;
     uint16_t esp32_spi_handshake_pin = 13;
