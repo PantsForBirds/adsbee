@@ -13,7 +13,6 @@
 #include "comms.hh"
 #include "aircraftjson_utils.hh"
 #include "auto_update_manager.hh"
-#include "board_identity.hh"
 #include "swarm_manager.hh"
 #include "feed_ram_budget.hh"
 #include "network_time.hh"
@@ -240,6 +239,13 @@ bool ADSBeeServer::Init() {
         return false;
     }
 
+    // Device info and identity for the board type, auto-update and swarm. Requests are served in order, so the settings callback
+    // below also means it arrived.
+    object_dictionary.RequestSCCommand(
+        ObjectDictionary::SCCommandRequest{.command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
+                                           .addr = ObjectDictionary::Address::kAddrDeviceIdentity,
+                                           .offset = 0,
+                                           .len = sizeof(SettingsManager::DeviceIdentity)});
     object_dictionary.RequestSCCommand(ObjectDictionary::SCCommandRequestWithCallback{
         .request =
             ObjectDictionary::SCCommandRequest{.command = ObjectDictionary::SCCommand::kCmdWriteToSlaveRequireAck,
@@ -552,9 +558,11 @@ bool ADSBeeServer::ReportGDL90() {
     message.len = 0;
 
     // ForeFlight ID: names the device and declares the datum of the Ownship Geometric Altitude message (WGS-84).
-    message.len = gdl90.WriteGDL90ForeFlightIDMessage(message.data, CommsManager::NetworkMessage::kMaxLenBytes,
-                                                      BoardIdentity::SerialNumber(), "ADSBee",
-                                                      BoardIdentity::ProductName(), /*wgs84_geo_alt_datum=*/true);
+    SettingsManager::DeviceInfo device_info;
+    settings_manager.GetDeviceInfo(device_info);  // Blank until the RP2040 sent it: "ADSBee", no serial number.
+    message.len = gdl90.WriteGDL90ForeFlightIDMessage(
+        message.data, CommsManager::NetworkMessage::kMaxLenBytes, device_info.GetSerialNumber(), "ADSBee",
+        SettingsManager::DeviceInfo::ProductName(device_info.GetPartNumber()), /*wgs84_geo_alt_datum=*/true);
     SendGDL90(message);
     message.len = 0;
 

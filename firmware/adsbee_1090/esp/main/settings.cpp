@@ -5,6 +5,28 @@
 #include "ble/ble_output.hh"
 #include "remote_id/remote_id_manager.hh"
 
+// The device identity from the RP2040, the ESP32's source of device info. Not a member, so copies of the
+// SettingsManager don't carry the OTA keys.
+static SettingsManager::DeviceIdentity device_identity;
+static volatile bool device_identity_received = false;  // Written in the SPI task, read by others.
+
+void SettingsManager::SetDeviceIdentity(const uint8_t* buf, uint16_t buf_len, uint16_t offset) {
+    memcpy((uint8_t*)&device_identity + offset, buf, buf_len);
+    if (offset + buf_len == sizeof(device_identity)) device_identity_received = true;
+}
+
+bool SettingsManager::GetDeviceIdentity(DeviceIdentity& identity) {
+    identity = device_identity;
+    return device_identity_received;
+}
+
+bool SettingsManager::GetDeviceInfo(DeviceInfo& device_info) {
+    if (!device_identity_received) return false;
+    memcpy(device_info.part_code, device_identity.part_code, sizeof(device_info.part_code));
+    memcpy(device_info.ota_keys, device_identity.ota_keys, sizeof(device_info.ota_keys));
+    return true;
+}
+
 bool SettingsManager::Apply() {
     bool ethernet_restart_required = false;
     bool wifi_sta_restart_required = false;
