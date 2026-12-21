@@ -27,6 +27,8 @@ Once per second:
    - Service 2: UAT ADS-B (type 3, UAT).
    - Service 3: 1090 MHz TIS-B and ADS-R rebroadcasts, DF18 CF=2, 5 and 6 (type 5, TIS-B 1090 ES).
    - Service 4: UAT TIS-B and ADS-R rebroadcasts, address qualifiers 2, 3 and 6 (type 6, TIS-B UAT).
+
+   ADS-L (service 5) and Remote ID (service 6) get no service status report: CAT023 has no service type for them.
 2. CAT021 data blocks with one record per aircraft. Blocks are at most 1024 bytes, so each fits in one UDP
    datagram.
 
@@ -42,19 +44,27 @@ category, 008 TCAS RA and single antenna, 132 signal strength.
 How each target is heard:
 
 - I021/015 service identification is the service of the target's position: 1 or 2 for ADS-B, 3 or 4 for TIS-B and
-  ADS-R. CAT021 has no TIS-B or ADS-R flag, so use I021/015 to tell rebroadcasts apart.
+  ADS-R, 5 for ADS-L, 6 for Remote ID. CAT021 has no TIS-B, ADS-R, ADS-L or Remote ID flag, so use I021/015 to tell
+  them apart.
 - I021/040 ATP (address type) is 0 (ICAO address) for DF17, DF18 CF=0 and ICAO-addressed TIS-B and ADS-R, and 3
   (anonymous) for DF18 CF=1, TIS-B track files and other non-ICAO addresses. UAT surface vehicles are 2, and fixed
-  beacons set RAB (report from a field monitor).
-- I021/210 (ADS-B version) is left out for 1090 MHz TIS-B targets, whose messages carry none.
+  beacons set RAB (report from a field monitor). ADS-L senders are 0 with an ICAO address and 3 otherwise (random,
+  FLARM, OGN, FANET, manufacturer). Remote ID drones are 3; their I021/080 address is derived from the transmitter's
+  MAC address.
+- I021/210 (ADS-B version) is left out for 1090 MHz TIS-B targets, whose messages carry none, and for ADS-L and
+  Remote ID.
+- ADS-L and Remote ID report geometric height and vertical rate only (no flight level, Mode 3/A or airspeed). ADS-L
+  quality indicators come from its integrity and accuracy codes; Remote ID's are 0 (unknown). ADS-L emergencies and
+  Remote ID emergency status set I021/200. I021/170 holds the last 8 characters of a Remote ID UAS ID; ADS-L has no
+  callsign.
 - An aircraft heard both directly and through a rebroadcast is reported once, from the direct source while its data
   is fresh.
 
 Not reported:
 
 - Aircraft without a position.
-- Mode S aircraft that don't send ADS-B, and Remote ID drones. CAT021 is ADS-B only. Monoradar categories
-  (CAT048, CAT010) need a measured range and bearing and multilateration (CAT020) needs several receivers.
+- Mode S aircraft that don't send ADS-B. Monoradar categories (CAT048, CAT010) need a measured range and bearing and
+  multilateration (CAT020) needs several receivers.
 - Ground speed and heading of aircraft on the ground (CAT021 puts these in its Reserved Expansion Field).
 
 Track numbers stay with an aircraft while it is reported and are reused 60 s after it was last reported. The
