@@ -20,7 +20,7 @@ class CommsManager {
         sizeof(RawModeSPacket);  // 124 packets = 3968 B payload
     static constexpr uint16_t kUATADSBPacketReportingQueueDepth =
         (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) /
-        sizeof(RawUATADSBPacket);  // 62 packets = 3968 B payload
+        sizeof(RawSubGHzPacket);  // 62 packets = 3968 B payload
     static constexpr uint16_t kUATUplinkPacketReportingQueueDepth =
         (CompositeArray::RawPackets::kMaxLenBytes - sizeof(CompositeArray::RawPackets::Header)) /
         sizeof(RawUATUplinkPacket);  // 7 packets = 3976 B payload
@@ -41,6 +41,9 @@ class CommsManager {
     static constexpr uint32_t kUARTTxStallTimeoutMs = 50;
 
     static constexpr uint32_t kOTAWriteTimeoutMs = 5000;  // ms until OTA write command exits if all bytes not received.
+    // Largest AT+OTA=WRITE payload: one flash sector. The payload buffer is static, since core 0's stack is only 4 kB.
+    static constexpr uint32_t kOTAWriteMaxLenBytes = 4096;
+    static_assert(kOTAWriteMaxLenBytes % 256 == 0, "Payload buffer must hold whole flash pages.");
     static constexpr uint16_t kMaxForceFlushIterations = 3;
 
     struct CommsManagerConfig {
@@ -137,6 +140,7 @@ class CommsManager {
     CPP_AT_CALLBACK(ATRxPositionCallback);
     CPP_AT_CALLBACK(ATSettingsCallback);
     CPP_AT_CALLBACK(ATSubGEnableCallback);
+    CPP_AT_CALLBACK(ATSubGModeCallback);
     CPP_AT_CALLBACK(ATSubGFlashCallback);
     CPP_AT_CALLBACK(ATTLReadCallback);
     CPP_AT_CALLBACK(ATTLSetCallback);
@@ -220,11 +224,10 @@ class CommsManager {
                 return true;
                 break;
             case SettingsManager::kGNSSUART:
-                // Program the hardware, but persist the requested baudrate (not the
-                // hardware-rounded value uart_set_baudrate() returns) so settings round-trip
-                // exactly.
-                uart_set_baudrate(config_.gnss_uart_handle, baudrate);
+                // Persist the requested baudrate, then let the GNSS receiver program the hardware (UbloxMAXM10 also
+                // commands its module to it). Protocol output on the GNSS UART shares that rate.
                 settings_manager.settings.baud_rates[SettingsManager::SerialInterface::kGNSSUART] = baudrate;
+                ApplyGNSSUARTBaudRate();
                 return true;
                 break;
             default:
@@ -232,6 +235,18 @@ class CommsManager {
         }
         return false;  // Should never get here.
     }
+
+    /**
+     * Programs the GNSS UART hardware for the stored GNSS baud setting (through the GNSS receiver, see SetBaudRate()).
+     */
+    void ApplyGNSSUARTBaudRate();
+
+    /**
+     * Waits until everything queued for a UART interface has left the wire (TX queue empty, FIFO and shifter idle), so
+     * its baud rate can change without garbling bytes in flight.
+     * @retval False if the queue didn't drain within timeout_ms, or iface is not a UART.
+     */
+    bool FlushUARTTx(SettingsManager::SerialInterface iface, uint32_t timeout_ms);
 
     /**
      * Returns the currently set baudrate for a serial interface.
@@ -284,7 +299,7 @@ class CommsManager {
     // Queue for storing transponder packets before they get reported.
     PFBQueue<RawModeSPacket> mode_s_packet_reporting_queue = PFBQueue<RawModeSPacket>(
         {.buf_len_num_elements = kModeSPacketReportingQueueDepth, .buffer = mode_s_packet_reporting_queue_buffer_});
-    PFBQueue<RawUATADSBPacket> uat_adsb_packet_reporting_queue = PFBQueue<RawUATADSBPacket>(
+    PFBQueue<RawSubGHzPacket> sub_ghz_packet_reporting_queue = PFBQueue<RawSubGHzPacket>(
         {.buf_len_num_elements = kUATADSBPacketReportingQueueDepth, .buffer = uat_adsb_packet_reporting_queue_buffer_});
     PFBQueue<RawUATUplinkPacket> uat_uplink_packet_reporting_queue =
         PFBQueue<RawUATUplinkPacket>({.buf_len_num_elements = kUATUplinkPacketReportingQueueDepth,
@@ -325,6 +340,7 @@ class CommsManager {
     ATConsoleGuard at_console_guard_;
     ATLineAssembler<kATCommandBufMaxLen> stdio_at_line_ = ATLineAssembler<kATCommandBufMaxLen>(at_console_guard_);
     ATLineAssembler<kATCommandBufMaxLen> network_at_line_ = ATLineAssembler<kATCommandBufMaxLen>(at_console_guard_);
+    alignas(4) uint8_t ota_write_buf_[kOTAWriteMaxLenBytes];  // AT+OTA=WRITE payload.
 
     // Queues for incoming / outgoing network console characters.
     char esp32_console_rx_queue_buffer_[kNetworkConsoleBufMaxLen];
@@ -341,7 +357,7 @@ class CommsManager {
 
     // Queue for holding new transponder packets before they get reported.
     RawModeSPacket mode_s_packet_reporting_queue_buffer_[kModeSPacketReportingQueueDepth];
-    RawUATADSBPacket uat_adsb_packet_reporting_queue_buffer_[kUATADSBPacketReportingQueueDepth];
+    RawSubGHzPacket uat_adsb_packet_reporting_queue_buffer_[kUATADSBPacketReportingQueueDepth];
     RawUATUplinkPacket uat_uplink_packet_reporting_queue_buffer_[kUATUplinkPacketReportingQueueDepth];
 
     // Reporting protocol timestamps

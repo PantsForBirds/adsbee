@@ -1,5 +1,7 @@
 # ADSBee 1090 Web Console
 
+Online: <https://adsbee.aero/console/1090>
+
 A single-file, self-contained web console for the ADSBee 1090 that vendors the
 device's ESP32-served web interface
 (`firmware/adsbee_1090/esp/main/server/web/`) and connects to the device either
@@ -44,7 +46,7 @@ server needed), pick **USB Serial** or **Network** in the tab bar, and click
   own web page, `http://<host>/` (any `:port` kept), in a new tab. It is the
   way in when this page can't reach the device: Safari and every iPhone/iPad
   browser block `ws://` sockets from an `https://` page (such as
-  `https://adsbee.aero/console`) as mixed content, while the device's own page
+  `https://adsbee.aero/console/1090`) as mixed content, while the device's own page
   works on the same network. In those browsers the button is yellow and a bar
   under the tab bar says so as soon as there is a host. Elsewhere the bar
   appears after a scan or a serial conversion (with an outlined button), and

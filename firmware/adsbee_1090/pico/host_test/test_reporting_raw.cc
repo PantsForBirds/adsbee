@@ -19,8 +19,8 @@ TEST(RawUtils, BuildRawModeSFrame) {
 
 TEST(RawUtils, BuildRawUATFrame) {
     // Test with UAT long ADS-B packet.
-    RawUATADSBPacket raw_packet =
-        RawUATADSBPacket("00a66ef135445d525a0c05191190212048006cb82bc4d53a5b2bb0a8ec6e", -60, 5, 0x123456);
+    RawSubGHzPacket raw_packet =
+        RawSubGHzPacket("00a66ef135445d525a0c05191190212048006cb82bc4d53a5b2bb0a8ec6e", -60, 5, 0x123456);
 
     char constructed_frame[kRawUATADSBFrameMaxNumChars];
     const char* expected_frame =

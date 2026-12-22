@@ -26,6 +26,8 @@ class RawModeSPacket {
     // A corrected frame that the aircraft dictionary forwards but keeps out of aircraft data. Tells the ESP32's
     // dictionary to leave it out too.
     static const uint8_t kFlagSkipAircraftDictionary = 1 << 1;
+    // sigs_dbm is a receiver's saturation level: the signal was at least that strong.
+    static const uint8_t kFlagSigsSaturated = 1 << 2;
 
     RawModeSPacket(const char* rx_string, int16_t source_in = -1, int16_t sigs_dbm_in = INT16_MIN,
                    int16_t sigq_db_in = INT16_MIN, uint64_t mlat_48mhz_64bit_counts = 0);

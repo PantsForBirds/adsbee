@@ -1,7 +1,10 @@
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 #include "asterix_utils.hh"
+#include "awb_test_utils.hh"
 #include "gtest/gtest.h"
 
 using CAT021TargetReport = ASTERIXReporter::CAT021TargetReport;
@@ -31,8 +34,8 @@ ModeSAircraft AirborneModeSAircraft() {
     ModeSAircraft aircraft(0xA1B2C3);
     aircraft.WriteBitFlag(ModeSAircraft::kBitFlagIsAirborne, true);
     aircraft.WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
-    aircraft.latitude_deg = 37.4f;
-    aircraft.longitude_deg = -122.1f;
+    aircraft.latitude_awb = DegToAWB(37.4f);
+    aircraft.longitude_awb = DegToAWB(-122.1f);
     aircraft.last_position_update_ms = 1000;
     aircraft.WriteBitFlag(ModeSAircraft::kBitFlagBaroAltitudeValid, true);
     aircraft.baro_altitude_ft = 35025;
@@ -166,8 +169,8 @@ TEST(ASTERIXUtils, CAT021RecordMatchesHandEncoding) {
     r.has_service_id = true;
     r.service_id = 1;
     r.has_position = true;
-    r.latitude_deg = 37.4;
-    r.longitude_deg = -122.1;
+    r.latitude_awb = DegToAWB(37.4);
+    r.longitude_awb = DegToAWB(-122.1);
     r.position_time_of_day = kTimeOfDayTicks;
     r.address = 0xA1B2C3;
     r.has_geometric_height = true;
@@ -204,19 +207,19 @@ TEST(ASTERIXUtils, CAT021RecordMatchesHandEncoding) {
         0x00,                                            // I021/040 ATP 0, ARC 25 ft.
         0x01, 0x23,                                      // I021/161 track 291.
         0x01,                                            // I021/015 service 1.
-        0x0D, 0x4C, 0x3B, 0x2A, 0xD4, 0x96, 0x2F, 0xC9,  // I021/131 37.4, -122.1.
+        0x0D, 0x4C, 0x3B, 0x2A, 0xD4, 0x96, 0x2F, 0xCA,  // I021/131 37.4, -122.1 (from AWB, rounded).
         0xA1, 0xB2, 0xC3,                                // I021/080.
         0x58, 0x78, 0x65,                                // I021/073 12:34:56.789.
         0x16, 0x80,                                      // I021/140 36000 ft.
-        0x31, 0xF3, 0x13, 0xB0,                          // I021/090 NACv 1 NIC 8 | NICbaro 1 SIL 3 NACp 9 | SDA 2 GVA 1 | PIC 11.
-        0x12,                                            // I021/210 version 2, 1090 ES.
-        0x02, 0x80,                                      // I021/070 1200.
-        0x05, 0x79,                                      // I021/145 FL 350.25.
-        0x7F, 0x60,                                      // I021/155 -1000 ft/min.
-        0x08, 0x00, 0xC0, 0x00,                          // I021/160 450 kt, 270 degrees.
-        0x54, 0x13, 0x31, 0xCB, 0x38, 0x20,              // I021/170 "UAL123  ".
-        0x03,                                            // I021/020.
-        0xC4,                                            // I021/132 -60 dBm.
+        0x31, 0xF3, 0x13, 0xB0,              // I021/090 NACv 1 NIC 8 | NICbaro 1 SIL 3 NACp 9 | SDA 2 GVA 1 | PIC 11.
+        0x12,                                // I021/210 version 2, 1090 ES.
+        0x02, 0x80,                          // I021/070 1200.
+        0x05, 0x79,                          // I021/145 FL 350.25.
+        0x7F, 0x60,                          // I021/155 -1000 ft/min.
+        0x08, 0x00, 0xC0, 0x00,              // I021/160 450 kt, 270 degrees.
+        0x54, 0x13, 0x31, 0xCB, 0x38, 0x20,  // I021/170 "UAL123  ".
+        0x03,                                // I021/020.
+        0xC4,                                // I021/132 -60 dBm.
     };
     EXPECT_EQ(Record(r), expected);
 }
@@ -259,8 +262,8 @@ TEST(ASTERIXUtils, CAT021ClampsAndRangeChecks) {
     r.has_amplitude = true;
     r.amplitude_dbm = -200;
     r.has_position = true;
-    r.latitude_deg = -90.0;
-    r.longitude_deg = 180.0;
+    r.latitude_awb = DegToAWB(-90.0);
+    r.longitude_awb = DegToAWB(180.0);
     std::vector<uint8_t> rec = Record(r);
     // FSPEC FRN 1, 2, 7 | 11, 12 | 17 | 24, 26 | none | 38.
     ASSERT_EQ(rec.size(), 6u + 2 + 1 + 8 + 3 + 3 + 1 + 2 + 4 + 1);
@@ -270,7 +273,7 @@ TEST(ASTERIXUtils, CAT021ClampsAndRangeChecks) {
     EXPECT_EQ(rec[3], 0x29);
     size_t i = 6 + 2 + 1;
     EXPECT_EQ(std::vector<uint8_t>(rec.begin() + i, rec.begin() + i + 8),
-              (std::vector<uint8_t>{0xE0, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00}));  // -90, 180.
+              (std::vector<uint8_t>{0xE0, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00}));  // -90, -180 (= 180).
     i += 8 + 3 + 3 + 1;
     EXPECT_EQ(rec[i], 0xBF);  // Range exceeded, largest climb.
     EXPECT_EQ(rec[i + 1], 0xFF);
@@ -302,8 +305,8 @@ TEST(ASTERIXUtils, BuildCAT021ReportFromModeSAircraft) {
     EXPECT_FALSE(r.on_ground);
     EXPECT_EQ(r.service_id, ASTERIXReporter::kServiceID1090ES);
     EXPECT_TRUE(r.has_position);
-    EXPECT_NEAR(r.latitude_deg, 37.4, 1e-5);
-    EXPECT_NEAR(r.longitude_deg, -122.1, 1e-5);
+    EXPECT_NEAR(AWBToDeg(r.latitude_awb), 37.4, 1e-5);
+    EXPECT_NEAR(AWBToDeg(r.longitude_awb), -122.1, 1e-5);
     EXPECT_EQ(r.position_time_of_day, kTimeOfDayTicks);
     EXPECT_TRUE(r.has_velocity_time);
     EXPECT_EQ(r.velocity_time_of_day, kTimeOfDayTicks + 64);
@@ -394,8 +397,8 @@ TEST(ASTERIXUtils, BuildCAT021ReportFromUATAircraft) {
     UATAircraft aircraft(0xA00001);
     aircraft.WriteBitFlag(UATAircraft::kBitFlagIsAirborne, true);
     aircraft.WriteBitFlag(UATAircraft::kBitFlagPositionValid, true);
-    aircraft.latitude_deg = 40.0f;
-    aircraft.longitude_deg = -105.0f;
+    aircraft.latitude_awb = DegToAWB(40.0f);
+    aircraft.longitude_awb = DegToAWB(-105.0f);
     aircraft.last_position_update_ms = 2000;
     aircraft.WriteBitFlag(UATAircraft::kBitFlagHorizontalSpeedValid, true);
     aircraft.WriteBitFlag(UATAircraft::kBitFlagDirectionValid, true);
@@ -567,4 +570,121 @@ TEST(ASTERIXUtils, DataBlockHeader) {
     EXPECT_EQ(buf[1], 0x01);
     EXPECT_EQ(buf[2], 0x2C);
     EXPECT_EQ(ASTERIXReporter::BeginDataBlock(buf, 2, 23), 0);
+}
+
+TEST(ASTERIXUtils, BuildCAT021ReportFromADSLAircraft) {
+    ASTERIXReporter::ReportContext ctx = Context(3000);
+    ADSLAircraft aircraft(ADSLAircraft::AddressToUID(0xBEE001, DecodedADSLPacket::kAddressMappingFLARM));
+    CAT021TargetReport r;
+    EXPECT_FALSE(ASTERIXReporter::BuildCAT021Report(r, aircraft, ctx));  // No position.
+
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagPositionValid, true);
+    aircraft.latitude_awb = DegToAWB(46.5f);
+    aircraft.longitude_awb = DegToAWB(7.25f);
+    aircraft.last_position_update_ms = 2000;
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid, true);
+    aircraft.gnss_altitude_ft = 6500;
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid, true);
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagDirectionValid, true);
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagGNSSVerticalRateValid, true);
+    aircraft.speed_kts = 54;
+    aircraft.direction_deg = 180;
+    aircraft.gnss_vertical_rate_fpm = -400;
+    aircraft.last_velocity_update_ms = 2000;
+    aircraft.flight_state = DecodedADSLPacket::kFlightStateAirborne;
+    aircraft.category = DecodedADSLPacket::kCategoryGlider;
+    aircraft.emergency = DecodedADSLPacket::kEmergencyMedical;
+    aircraft.navigation_integrity = 9;  // NIC 8.
+    aircraft.horizontal_accuracy = 5;   // NACp 9.
+    aircraft.velocity_accuracy = 2;
+    aircraft.source_integrity_level = 3;
+    aircraft.vertical_accuracy = 1;
+    aircraft.design_assurance = 2;
+    aircraft.last_message_signal_strength_dbm = -70;
+    ASSERT_TRUE(ASTERIXReporter::BuildCAT021Report(r, aircraft, ctx));
+    EXPECT_EQ(r.address, 0xBEE001u);
+    EXPECT_EQ(r.address_type, ASTERIXReporter::kAddressTypeAnonymous);  // FLARM address.
+    EXPECT_EQ(r.altitude_reporting_capability, ASTERIXReporter::kARCUnknown);
+    EXPECT_EQ(r.service_id, ASTERIXReporter::kServiceIDADSL);
+    EXPECT_FALSE(r.on_ground);
+    EXPECT_EQ(r.position_time_of_day, kTimeOfDayTicks + 128);
+    EXPECT_TRUE(r.has_geometric_height);
+    EXPECT_FALSE(r.has_flight_level);
+    EXPECT_FALSE(r.has_mops_version);
+    EXPECT_FALSE(r.has_squawk);
+    EXPECT_TRUE(r.has_ground_vector);
+    EXPECT_TRUE(r.has_geometric_vertical_rate);
+    EXPECT_FALSE(r.has_baro_vertical_rate);
+    EXPECT_EQ(r.nic, 8);
+    EXPECT_EQ(r.nac_p, 9);
+    EXPECT_EQ(r.nac_v, 2);
+    EXPECT_EQ(r.sil, 3);
+    EXPECT_EQ(r.gva, 1);
+    EXPECT_EQ(r.sda, 2);
+    EXPECT_EQ(r.priority_status, 2);      // Medical.
+    EXPECT_EQ(r.emitter_category, 11);    // Glider / sailplane.
+    EXPECT_FALSE(r.has_callsign);
+    EXPECT_EQ(r.amplitude_dbm, -70);
+    EXPECT_GT(Record(r).size(), 0u);
+
+    // ICAO address mapping: ATP 0. On the ground: no airborne velocity. No emergency: no I021/200.
+    ADSLAircraft icao(ADSLAircraft::AddressToUID(0xBEE002, DecodedADSLPacket::kAddressMappingICAO));
+    icao.WriteBitFlag(ADSLAircraft::kBitFlagPositionValid, true);
+    icao.flight_state = DecodedADSLPacket::kFlightStateOnGround;
+    icao.emergency = DecodedADSLPacket::kEmergencyNone;
+    icao.last_velocity_update_ms = 2000;
+    icao.WriteBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid, true);
+    icao.WriteBitFlag(ADSLAircraft::kBitFlagDirectionValid, true);
+    ASSERT_TRUE(ASTERIXReporter::BuildCAT021Report(r, icao, ctx));
+    EXPECT_EQ(r.address_type, ASTERIXReporter::kAddressTypeICAO);
+    EXPECT_TRUE(r.on_ground);
+    EXPECT_FALSE(r.has_ground_vector);
+    EXPECT_FALSE(r.has_target_status);
+}
+
+TEST(ASTERIXUtils, BuildCAT021ReportFromRemoteIDAircraft) {
+    ASTERIXReporter::ReportContext ctx = Context(3000);
+    RemoteIDAircraft aircraft(0xBEE042);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid, true);
+    strcpy(aircraft.uas_id, "ADSBEEBENCHB");
+    CAT021TargetReport r;
+    EXPECT_FALSE(ASTERIXReporter::BuildCAT021Report(r, aircraft, ctx));  // Identity only, no position.
+
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagPositionValid, true);
+    aircraft.latitude_awb = DegToAWB(37.5f);
+    aircraft.longitude_awb = DegToAWB(-122.25f);
+    aircraft.last_position_update_ms = 2000;
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagGNSSAltitudeValid, true);
+    aircraft.gnss_altitude_ft = 400;
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagHorizontalSpeedValid, true);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagDirectionValid, true);
+    aircraft.speed_kts = 20;
+    aircraft.direction_deg = 45;
+    aircraft.last_velocity_update_ms = 2000;
+    aircraft.operational_status = ASTERIXReporter::kRemoteIDStatusEmergency;
+    aircraft.last_message_signal_strength_dbm = -55;
+    ASSERT_TRUE(ASTERIXReporter::BuildCAT021Report(r, aircraft, ctx));
+    EXPECT_EQ(r.address, 0xBEE042u);
+    EXPECT_EQ(r.address_type, ASTERIXReporter::kAddressTypeAnonymous);
+    EXPECT_EQ(r.service_id, ASTERIXReporter::kServiceIDRemoteID);
+    EXPECT_FALSE(r.on_ground);
+    EXPECT_EQ(r.position_time_of_day, kTimeOfDayTicks + 128);
+    EXPECT_TRUE(r.has_geometric_height);
+    EXPECT_TRUE(r.has_ground_vector);
+    EXPECT_EQ(r.nic, 0);
+    EXPECT_EQ(r.nac_p, 0);
+    EXPECT_EQ(r.priority_status, 1);  // General emergency.
+    EXPECT_EQ(r.emitter_category, 13);  // Unmanned aerial vehicle.
+    EXPECT_TRUE(r.has_callsign);
+    EXPECT_STREQ(r.callsign, "EEBENCHB");  // Last 8 characters of the UAS ID.
+    // I021/170 "EEBENCHB" in 6-bit characters.
+    std::vector<uint8_t> record = Record(r);
+    const uint8_t kCallsign[] = {0x14, 0x50, 0x85, 0x38, 0x32, 0x02};
+    EXPECT_NE(std::search(record.begin(), record.end(), kCallsign, kCallsign + sizeof(kCallsign)), record.end());
+
+    aircraft.operational_status = ASTERIXReporter::kRemoteIDStatusGround;
+    ASSERT_TRUE(ASTERIXReporter::BuildCAT021Report(r, aircraft, ctx));
+    EXPECT_TRUE(r.on_ground);
+    EXPECT_FALSE(r.has_ground_vector);
+    EXPECT_FALSE(r.has_target_status);
 }

@@ -15,8 +15,17 @@ TEST(SettingsHash, SameSettingsSameHash) {
 TEST(SettingsHash, DefaultSettingsHashIsPinned) {
     // Changes only with the Settings struct or its defaults.
     SM::Settings settings;
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0x7102C14Du);
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xCF87D3D8u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0xC5D2EB56u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x2E88C3D2u);
+}
+
+TEST(SettingsHash, FixedPositionHashIsPinned) {
+    // A fixed receiver position counts in kScopeFull as its AWB latitude and longitude.
+    SM::Settings settings;
+    settings.rx_position.source = SM::RxPosition::kPositionSourceFixed;
+    settings.rx_position.latitude_awb = 0x1A987654u;   // 37.4 deg.
+    settings.rx_position.longitude_awb = 0xA92C5F93u;  // -122.1 deg.
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xC46BB128u);
 }
 
 TEST(SettingsHash, MagicAndStoredCRCDoNotCount) {
@@ -57,6 +66,10 @@ TEST(SettingsHash, EverySettingChangesBothHashes) {
                       [](SM::Settings& s) { s.rx_position.source = SM::RxPosition::kPositionSourceGNSS; });
     ExpectChangesBoth("asterix_sac", [](SM::Settings& s) { s.asterix_sac = 25; });
     ExpectChangesBoth("led_enabled", [](SM::Settings& s) { s.led_enabled = false; });
+    ExpectChangesBoth("gnss_enabled", [](SM::Settings& s) { s.gnss_enabled = true; });
+    ExpectChangesBoth("gnss_receiver_type", [](SM::Settings& s) { s.gnss_receiver_type = SM::kGNSSReceiverUBXMIA; });
+    ExpectChangesBoth("gnss_notify", [](SM::Settings& s) { s.gnss_notify = true; });
+    ExpectChangesBoth("gnss_uart_baud_rate", [](SM::Settings& s) { s.gnss_uart_baud_rate = 9600; });
     ExpectChangesBoth("uat_strict_timing", [](SM::Settings& s) { s.uat_strict_timing = true; });
 }
 
@@ -70,7 +83,7 @@ TEST(SettingsHash, ASTERIXSICCountsOnlyInTheFullHash) {
 TEST(SettingsHash, ReceiverPositionCountsOnlyWhenItIsASetting) {
     // Followed aircraft and GNSS overwrite the position while running.
     SM::Settings a, b;
-    b.rx_position.latitude_deg = 47.5f;
+    b.rx_position.latitude_awb = FloatDegToAWB(47.5f);
     b.rx_position.icao_address = 0xBEE001;
     EXPECT_EQ(SettingsHash::Compute(a, kScopeFull), SettingsHash::Compute(b, kScopeFull));
 

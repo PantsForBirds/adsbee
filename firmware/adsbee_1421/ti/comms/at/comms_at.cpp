@@ -7,6 +7,10 @@
 #include "adsbee.hh"
 #include "ccfg_bootloader_flash.hh"
 #include "comms.hh"
+#include "csbee_utils.hh"  // kCSBeeProtocolVersion for AT+PROTOCOL_OUT help
+#include "geo_utils.hh"
+#include "gnss/gnss_at.hh"
+#include "gnss_receiver.hh"
 #include "mlat/mlat_clear_dma.hh"
 #include "object_dictionary.hh"
 #include "packet_decoder.hh"
@@ -58,19 +62,35 @@ int CppAT::cpp_at_printf(const char* format, ...) {
 CPP_AT_CALLBACK(CommsManager::ATBaudRateCallback) {
     switch (op) {
         case '?':
-            // Prints "BAUD_RATE=CONSOLE,<baud>".
+            // Prints "BAUD_RATE=CONSOLE,<baud>" and "BAUD_RATE=GNSS_UART,<baud>".
             CPP_AT_CMD_PRINTF("=%s,%lu",
                               SettingsManager::kSerialInterfaceStrs[SettingsManager::SerialInterface::kConsole],
                               (unsigned long)GetBaudRate());
+            CPP_AT_CMD_PRINTF("=GNSS_UART,%lu", (unsigned long)settings_manager.settings.gnss_uart_baud_rate);
             CPP_AT_SILENT_SUCCESS();
             break;
         case '=': {
             if (!(CPP_AT_HAS_ARG(0) && CPP_AT_HAS_ARG(1))) {
-                CPP_AT_ERROR("Requires two arguments: AT+BAUD_RATE=CONSOLE,<baud>.");
+                CPP_AT_ERROR("Requires two arguments: AT+BAUD_RATE=<CONSOLE|GNSS_UART>,<baud>.");
+            }
+            if (args[0].compare("GNSS_UART") == 0) {
+                uint32_t gnss_baud;
+                CPP_AT_TRY_ARG2NUM(1, gnss_baud);
+                if (gnss_baud < SettingsManager::Settings::kMinGNSSUARTBaudrate ||
+                    gnss_baud > SettingsManager::Settings::kMaxGNSSUARTBaudrate) {
+                    CPP_AT_ERROR("GNSS_UART baud rate must be %lu-%lu.",
+                                 (unsigned long)SettingsManager::Settings::kMinGNSSUARTBaudrate,
+                                 (unsigned long)SettingsManager::Settings::kMaxGNSSUARTBaudrate);
+                }
+                settings_manager.settings.gnss_uart_baud_rate = gnss_baud;
+                if (!gnss_receiver.ApplySettings()) {
+                    CPP_AT_ERROR("Unable to set baud rate %lu on GNSS_UART.", (unsigned long)gnss_baud);
+                }
+                CPP_AT_SUCCESS();
             }
             if (args[0].compare(
                     SettingsManager::kSerialInterfaceStrs[SettingsManager::SerialInterface::kConsole]) != 0) {
-                CPP_AT_ERROR("Invalid interface %s; only CONSOLE is supported.", args[0].data());
+                CPP_AT_ERROR("Invalid interface %s; must be CONSOLE or GNSS_UART.", args[0].data());
             }
             uint32_t baud;
             CPP_AT_TRY_ARG2NUM(1, baud);
@@ -91,6 +111,45 @@ CPP_AT_CALLBACK(CommsManager::ATBaudRateCallback) {
         }
     }
     CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
+CPP_AT_CALLBACK(CommsManager::ATGNSSCallback) {
+    auto& settings = settings_manager.settings;
+    switch (op) {
+        case '?':
+            CPP_AT_CMD_PRINTF("=%d,%s,%d", settings.gnss_enabled,
+                              SettingsManager::GNSSReceiverTypeToStr(settings.gnss_receiver_type), settings.gnss_notify);
+            CPP_AT_SILENT_SUCCESS();
+            break;
+        case '=': {
+            bool enabled, notify;
+            SettingsManager::GNSSReceiverType type;
+            if (const char* error =
+                    ParseATGNSSArgs(args, num_args, settings.gnss_receiver_type, enabled, type, notify)) {
+                CPP_AT_ERROR("%s", error);
+            }
+            const bool ok = gnss_receiver.Configure(enabled, type, settings.gnss_uart_baud_rate);
+            settings.gnss_enabled = enabled && type != SettingsManager::kGNSSReceiverNone;
+            settings.gnss_receiver_type = type;
+            settings.gnss_notify = notify;
+            if (!ok) CPP_AT_ERROR("GNSS receiver did not initialize successfully.");
+            CPP_AT_SUCCESS();
+            break;
+        }
+    }
+    CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
+CPP_AT_CALLBACK(CommsManager::ATGNSSFixCallback) {
+    if (op != '?') {
+        CPP_AT_ERROR("Only AT+GNSS_FIX? is supported.");
+    }
+    char fields[kGNSSFixFieldsMaxLen];
+    FormatGNSSFixFields(fields, sizeof(fields), gnss_receiver.HasValidFix(), gnss_receiver.fix(),
+                        gnss_receiver.pps_count());
+    // The last four fields are the 1090's GNSS time on the MLAT counter: no PPS fit on the m1421 yet.
+    CPP_AT_CMD_PRINTF("=%s,0,0.000,0,0", fields);
+    CPP_AT_SILENT_SUCCESS();
 }
 
 CPP_AT_CALLBACK(CommsManager::ATDeviceInfoCallback) {
@@ -580,7 +639,7 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
                 (unsigned long)mlat_clear_dma::counters().wait_timeouts);
             CPP_AT_PRINTF(
                 ",two_bit_found=%lu,fixed_es_1bit=%lu,fixed_es_2bit=%lu,fixed_ap_1bit=%lu,fixed_ap_2bit=%lu,"
-                "fixes_rejected=%lu,fixes_skipped=%lu\r\n",
+                "fixes_rejected=%lu,fixes_skipped=%lu,",
                 (unsigned long)packet_decoder.two_bit_fixed_count,
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionExtendedSquitter1Bit),
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionExtendedSquitter2Bit),
@@ -588,6 +647,15 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionAddressParity2Bit),
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionRejected),
                 (unsigned long)adsbee.CorrectedFrames(AircraftDictionary::kCorrectionSkipped));
+            static const char* const kRssiPatchStateStrs[] = {"NOT_TRIED", "LOADED", "OFF_OTHER_ROM", "OFF_LOAD_FAILED"};
+            CPP_AT_PRINTF(
+                "lr_version=0x%04X,rssi_patch=%s,chain_rssi=%s,rssi_missing=%lu,rssi_chain=%lu,rssi_realigns=%lu,"
+                "mlat_timed_sweeps=%lu,mlat_timed_requests=%lu,mlat_timed_late=%lu,mlat_held_requests=%lu\r\n",
+                adsbee.lr2021.chip_version(), kRssiPatchStateStrs[static_cast<uint8_t>(adsbee.lr2021.rssi_patch_state())],
+                adsbee.lr2021.chain_rssi_ok() ? "OK" : "OFF", (unsigned long)adsbee.lr2021_rssi_missing_count,
+                (unsigned long)adsbee.lr2021_rssi_chain_count, (unsigned long)adsbee.lr2021_rssi_levels().realign_count,
+                (unsigned long)adsbee.mlat_timed_sweeps, (unsigned long)adsbee.lr2021.mlat_timed_requests,
+                (unsigned long)adsbee.lr2021.mlat_timed_late, (unsigned long)adsbee.lr2021.mlat_held_requests);
             CPP_AT_SILENT_SUCCESS();
             break;
         }
@@ -599,6 +667,9 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
                 CPP_AT_ERROR("Failed to reset LR2021 Rx stats.");
             }
             adsbee.lr2021_fifo_full_count = 0;
+            adsbee.lr2021_rssi_missing_count = 0;
+            adsbee.lr2021_rssi_chain_count = 0;
+            adsbee.lr2021_rssi_levels().realign_count = 0;
             adsbee.ResetMlatCounters();
             packet_decoder.raw_queue_overflow_count = 0;
             packet_decoder.bitflips_fixed_count = 0;
@@ -705,6 +776,7 @@ CPP_AT_HELP_CALLBACK(CommsManager::ATProtocolOutHelpCallback) {
     for (uint16_t protocol = 0; protocol < SettingsManager::ReportingProtocol::kNumProtocols; protocol++) {
         CPP_AT_PRINTF("\t\t%s ", SettingsManager::kReportingProtocolStrs[protocol]);
     }
+    CPP_AT_PRINTF("\r\n\tCSBEE writes CSBee protocol version %u (#A, #U, #L, #R, #S).", kCSBeeProtocolVersion);
     CPP_AT_PRINTF("\r\n\tQuery the reporting protocol used on all interfaces:\r\n");
     CPP_AT_PRINTF("\tAT+PROTOCOL_OUT?\r\n\tPROTOCOL_OUT=<iface>,<protocol>\r\n\t...\r\n");
 }
@@ -875,12 +947,12 @@ CPP_AT_CALLBACK(CommsManager::ATRxEnableCallback) {
 
 CPP_AT_HELP_CALLBACK(CommsManager::ATRxEnableHelpCallback) {
     CPP_AT_PRINTF(
-        "RX_ENABLE=<all_enabled [1,0]>,<1090_enabled [1,0]>,<subg_enabled [1,0]>\r\n\tOK\r\n\tEnables or disables the "
-        "receiver(s) "
-        "from receiving messages. First arg overrides others if present.\r\n\tAT+RX_ENABLE?\r\n\t1090 Receiver: "
-        "<1090_enabled [ENABLED,DISABLED]>\r\n\tSubG Receiver: <subg_enabled [ENABLED,DISABLED]>\r\n\tQuery whether "
-        "the "
-        "receiver(s) are enabled.\r\n");
+        "AT+RX_ENABLE=<all_enabled [1,0]>,<1090_enabled [1,0]>,<subg_enabled [1,0]>\r\n\tOK\r\n\tEnables or "
+        "disables the receivers. Every argument is optional: leave one empty to keep that receiver as it is. "
+        "all_enabled, if given, sets every receiver and the other arguments are ignored.\r\n\tAT+RX_ENABLE=,1,0 "
+        "1090MHz only. AT+RX_ENABLE=,0,1 Sub-GHz only. AT+RX_ENABLE=0 all off. AT+RX_ENABLE=1 all on.\r\n\t"
+        "AT+RX_ENABLE?\r\n\t1090 Receiver: <1090_enabled [ENABLED,DISABLED]>\r\n\tSubG Receiver: <subg_enabled "
+        "[ENABLED,DISABLED]>\r\n\tQuery whether the receivers are enabled.\r\n");
 }
 
 void ATRxPositionHelpCallback() {
@@ -912,21 +984,23 @@ void ATRxPositionHelpCallback() {
 CPP_AT_CALLBACK(CommsManager::ATRxPositionCallback) {
     switch (op) {
         case '?': {
+            char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
+            FormatAWBDeg(lat_str, sizeof(lat_str), adsbee.rx_position.latitude_awb, 6);
+            FormatAWBDeg(lon_str, sizeof(lon_str), adsbee.rx_position.longitude_awb, 6);
             CPP_AT_PRINTF(
                 "Receiver Position:\r\n"
                 "\tSource: %s [%s] \r\n"
-                "\tLatitude: %.6f deg\r\n"
-                "\tLongitude: %.6f deg\r\n"
+                "\tLatitude: %s deg\r\n"
+                "\tLongitude: %s deg\r\n"
                 "\tGNSS Altitude: %d ft\r\n"
                 "\tBarometric Altitude: %d ft\r\n"
                 "\tHeading: %.1f deg\r\n"
                 "\tSpeed: %d kts\r\n"
                 "\tICAO: 0x%06X [%s]\r\n",
                 SettingsManager::RxPosition::kPositionSourceStrs[adsbee.rx_position.source],
-                adsbee.rx_position_available ? "OK" : "NOT AVAILABLE", adsbee.rx_position.latitude_deg,
-                adsbee.rx_position.longitude_deg, adsbee.rx_position.gnss_altitude_ft,
-                adsbee.rx_position.baro_altitude_ft, adsbee.rx_position.heading_deg, adsbee.rx_position.speed_kts,
-                adsbee.rx_position.icao_address,
+                adsbee.rx_position_available ? "OK" : "NOT AVAILABLE", lat_str, lon_str,
+                adsbee.rx_position.gnss_altitude_ft, adsbee.rx_position.baro_altitude_ft,
+                adsbee.rx_position.heading_deg, adsbee.rx_position.speed_kts, adsbee.rx_position.icao_address,
                 adsbee.rx_position.source ==
                         SettingsManager::RxPosition::PositionSource::kPositionSourceAircraftMatchingICAO
                     ? "IN USE"
@@ -957,21 +1031,27 @@ CPP_AT_CALLBACK(CommsManager::ATRxPositionCallback) {
 
                                 if (CPP_AT_HAS_ARG(1)) {
                                     // Set latitude.
-                                    float latitude_deg;
-                                    CPP_AT_TRY_ARG2NUM(1, latitude_deg);
-                                    if (latitude_deg < -90.0 || latitude_deg > 90.0) {
-                                        CPP_AT_ERROR("Latitude %.6f out of range (-90.0 to 90.0).", latitude_deg);
+                                    int32_t latitude_e7;
+                                    if (!ParseDegE7(args[1], latitude_e7)) {
+                                        CPP_AT_ERROR("Error converting argument 1.");
                                     }
-                                    adsbee.rx_position.latitude_deg = latitude_deg;
+                                    if (latitude_e7 < -900000000 || latitude_e7 > 900000000) {
+                                        CPP_AT_ERROR("Latitude %.*s out of range (-90.0 to 90.0).",
+                                                     static_cast<int>(args[1].size()), args[1].data());
+                                    }
+                                    adsbee.rx_position.latitude_awb = DegE7ToAWB(latitude_e7);
                                 }
                                 if (CPP_AT_HAS_ARG(2)) {
                                     // Set longitude.
-                                    float longitude_deg;
-                                    CPP_AT_TRY_ARG2NUM(2, longitude_deg);
-                                    if (longitude_deg < -180.0 || longitude_deg > 180.0) {
-                                        CPP_AT_ERROR("Longitude %.6f out of range (-180.0 to 180.0).", longitude_deg);
+                                    int32_t longitude_e7;
+                                    if (!ParseDegE7(args[2], longitude_e7)) {
+                                        CPP_AT_ERROR("Error converting argument 2.");
                                     }
-                                    adsbee.rx_position.longitude_deg = longitude_deg;
+                                    if (longitude_e7 < -1800000000 || longitude_e7 > 1800000000) {
+                                        CPP_AT_ERROR("Longitude %.*s out of range (-180.0 to 180.0).",
+                                                     static_cast<int>(args[2].size()), args[2].data());
+                                    }
+                                    adsbee.rx_position.longitude_awb = DegE7ToAWB(longitude_e7);
                                 }
                                 if (CPP_AT_HAS_ARG(3)) {
                                     // Set GNSS altitude.
@@ -1079,12 +1159,15 @@ static void PrintSettingsJSON() {
                   SettingsManager::kR1090PreambleModeStrs[adsbee.GetR1090PreambleMode()]);
     CPP_AT_PRINTF("\"R1090_RX_BOOST\":[%u],", adsbee.GetR1090RxBoost());
     CPP_AT_PRINTF("\"RX_ENABLE\":[%d,%d],", adsbee.Rx1090IsEnabled(), adsbee.RxSubGHzIsEnabled());
-    CPP_AT_PRINTF("\"RX_POSITION\":[\"%s\",\"%s\",%.6f,%.6f,%d,%d,%.1f,%d,\"%06X\"],",
+    char rx_lat_str[kAWBDegStrMaxLen], rx_lon_str[kAWBDegStrMaxLen];
+    FormatAWBDeg(rx_lat_str, sizeof(rx_lat_str), adsbee.rx_position.latitude_awb, 6);
+    FormatAWBDeg(rx_lon_str, sizeof(rx_lon_str), adsbee.rx_position.longitude_awb, 6);
+    CPP_AT_PRINTF("\"RX_POSITION\":[\"%s\",\"%s\",%s,%s,%d,%d,%.1f,%d,\"%06X\"],",
                   SettingsManager::RxPosition::kPositionSourceStrs[adsbee.rx_position.source],
-                  adsbee.rx_position_available ? "OK" : "NOT AVAILABLE", adsbee.rx_position.latitude_deg,
-                  adsbee.rx_position.longitude_deg, (int)adsbee.rx_position.gnss_altitude_ft,
-                  (int)adsbee.rx_position.baro_altitude_ft, adsbee.rx_position.heading_deg,
-                  (int)adsbee.rx_position.speed_kts, (unsigned)adsbee.rx_position.icao_address);
+                  adsbee.rx_position_available ? "OK" : "NOT AVAILABLE", rx_lat_str, rx_lon_str,
+                  (int)adsbee.rx_position.gnss_altitude_ft, (int)adsbee.rx_position.baro_altitude_ft,
+                  adsbee.rx_position.heading_deg, (int)adsbee.rx_position.speed_kts,
+                  (unsigned)adsbee.rx_position.icao_address);
     CPP_AT_PRINTF("\"SUBG_MODE\":[\"%s\"],", SettingsManager::kSubGHzModeStrs[subg_radio.GetMode()]);
     CPP_AT_PRINTF("\"UAT_STRICT_TIMING\":[%d],", s.uat_strict_timing);
     CPP_AT_PRINTF("\"WATCHDOG\":[%lu]", (unsigned long)adsbee.GetWatchdogTimeoutSec());
@@ -1436,6 +1519,7 @@ CPP_AT_CALLBACK(CommsManager::ATRxCWCallback) {
             CPP_AT_ERROR("Frequency %u MHz out of range for LRLF (%u-%u MHz).", freq_mhz, kLrLfMinMHz, kLrLfMaxMHz);
         }
         band = kBandLrLf;
+        adsbee.BeginDirectLR2021Access();  // Stop MLAT: its uDMA clear would corrupt SPI across the reset.
         if (!adsbee.lr2021.StartRssiScan(/*use_hf_path=*/false, (uint32_t)freq_mhz * 1000000u)) {
             adsbee.Init();  // Don't leave the receiver half-configured.
             CPP_AT_ERROR("Failed to start RSSI scan on LRLF.");
@@ -1445,6 +1529,7 @@ CPP_AT_CALLBACK(CommsManager::ATRxCWCallback) {
             CPP_AT_ERROR("Frequency %u MHz out of range for LRHF (%u-%u MHz).", freq_mhz, kLrHfMinMHz, kLrHfMaxMHz);
         }
         band = kBandLrHf;
+        adsbee.BeginDirectLR2021Access();  // Stop MLAT: its uDMA clear would corrupt SPI across the reset.
         if (!adsbee.lr2021.StartRssiScan(/*use_hf_path=*/true, (uint32_t)freq_mhz * 1000000u)) {
             adsbee.Init();  // Don't leave the receiver half-configured.
             CPP_AT_ERROR("Failed to start RSSI scan on LRHF.");
@@ -1544,12 +1629,15 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "BAUD_RATE",
      .min_args = 0,
      .max_args = 2,
-     .help_string = "AT+BAUD_RATE=CONSOLE,<baud [9600-3000000]>\r\n\tChange the console baud rate (within 2%, "
+     .help_string = "AT+BAUD_RATE=GNSS_UART,<baud [4800-115200]>\r\n\tSet the GNSS UART baud rate, default 115200. A "
+                    "u-blox MAX-M10 is switched to it; set a GENERIC module's own rate (most power up at 9600). "
+                    "Persists after AT+SETTINGS=SAVE.\r\n\t"
+                    "AT+BAUD_RATE=CONSOLE,<baud [9600-3000000]>\r\n\tChange the console baud rate (within 2%, "
                     "e.g. 57600, 115200). Prints OK at the old rate, then switches and sends \"UU\". Through the "
                     "ADSBee 1421 Programmer, keep the port open and wait for OK before the next command. Persists only "
                     "after AT+SETTINGS=SAVE. Boot default is 1000000; AT+SETTINGS=RESET restores it. A break on the "
                     "console RX line gets \"UU\" at the current rate.\r\n\t"
-                    "AT+BAUD_RATE?\r\n\tQuery the current console baud rate.",
+                    "AT+BAUD_RATE?\r\n\tQuery the current console and GNSS UART baud rates.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATBaudRateCallback, comms_manager)},
     {.command = "BOOTLOADER_PIN",
      .min_args = 0,
@@ -1602,6 +1690,26 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "no receiver position, see AT+RX_POSITION) are always kept. Default: 0,100.0 (off).\r\n\t"
                     "AT+FILTER_DISTANCE_NM?\r\n\tQuery whether the filter is enabled and its distance.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATFilterDistanceNMCallback, comms_manager)},
+    {.command = "GNSS",
+     .min_args = 0,
+     .max_args = 3,
+     .help_string = "AT+GNSS=enable: <0|1>[, type: <NONE|GENERIC|UBX_MIA>[,notify: <0|1>]]\r\n\tEnable or disable the "
+                    "GNSS receiver on pads 12 (TX), 13 (RX) and 14 (PPS), optionally select the GNSS type, and enable "
+                    "GNSS_FIX log messages for when the GNSS fix becomes valid or invalid. Notify defaults to off. "
+                    "Notifications are INFO-level log messages: they only appear on the console with AT+LOG_LEVEL=INFO. "
+                    "Poll AT+GNSS_FIX? to read the fix programmatically. Type is optional, when not present the last "
+                    "configured type is reused, default is NONE; GNSS cannot be enabled while the saved type is NONE. "
+                    "Persists after AT+SETTINGS=SAVE.\r\n\tAT+GNSS?\r\n\tQuery the GNSS system state, type, and "
+                    "notification setting",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGNSSCallback, comms_manager)},
+    {.command = "GNSS_FIX",
+     .min_args = 0,
+     .max_args = 0,
+     .help_string = "AT+GNSS_FIX?\r\n\tReturn fix validity, latitude and longitude in degrees, altitude in feet, "
+                    "heading in degrees true, groundspeed in knots, active satellites, UTC time, PPS count "
+                    "since the last GNSS enable or disable operation, then four fields of GNSS time on the MLAT counter "
+                    "as on the ADSBee 1090 (always 0,0.000,0,0 on the m1421).",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGNSSFixCallback, comms_manager)},
     {.command = "LED_BLINK",
      .min_args = 2,
      .max_args = 4,
@@ -1704,7 +1812,15 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "/ run between sweep frames / that did not end in time); two_bit_found = extended squitters "
                     "with a two bit fix, before the track check; fixed_* = frames accepted after a one or two bit "
                     "fix (es = extended squitter, ap = address parity reply); fixes_rejected = fixes turned down "
-                    "by the track checks; fixes_skipped = searches skipped under load or over the 250/s limit."
+                    "by the track checks; fixes_skipped = searches skipped under load or over the 250/s limit; "
+                    "lr_version = LR2021 GetVersion; rssi_patch = per-packet signal level patch LOADED, or why not "
+                    "(OFF_OTHER_ROM, OFF_LOAD_FAILED: off until reboot); chain_rssi = OK when IRQ-paced chain reads get "
+                    "their levels from the GetAndClearFifoIrqFlags answer; rssi_missing = packets read without a "
+                    "signal level; rssi_chain = chain read packets with a level; rssi_realigns = signal level "
+                    "packet counts lined up again; mlat_timed_sweeps = sweeps started under a young sync edge, with a "
+                    "timed level request; mlat_timed_requests / mlat_timed_late = those requests the timer "
+                    "sent / left to the main loop; mlat_held_requests = level requests timed again for a sync edge "
+                    "too young when the request was due."
                     "\r\n\tAT+RX_STATS=RESET\r\n\t"
                     "Reset all Rx stats counters.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATRxStatsCallback, comms_manager)},
@@ -1722,9 +1838,11 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "SUBG_MODE",
      .min_args = 0,
      .max_args = 1,
-     .help_string = "AT+SUBG_MODE=<mode [UAT_RX UAT_RX_NO_UPLINK]>\r\n\tSet the Sub-GHz receiver protocol mode. "
-                    "UAT_RX receives 978MHz UAT ADS-B and ground uplink messages; UAT_RX_NO_UPLINK receives ADS-B "
-                    "only (uplink sync word disabled at the RF core). Takes effect immediately; persist with "
+     .help_string = "AT+SUBG_MODE=<mode [UAT_RX UAT_RX_NO_UPLINK ADSL_RX_868_2 ADSL_RX_868_4]>\r\n\tSet the Sub-GHz "
+                    "receiver protocol mode. UAT_RX receives 978MHz UAT ADS-B and ground uplink messages; "
+                    "UAT_RX_NO_UPLINK receives ADS-B only (uplink sync word disabled at the RF core). ADSL_RX_868_2 and "
+                    "ADSL_RX_868_4 receive ADS-L on 868.2 or 868.4 MHz; ADS-L senders are reported in CSBEE (#L), "
+                    "MAVLINK, GDL90, AIRCRAFT_JSON and ASTERIX. Takes effect immediately; persist with "
                     "AT+SETTINGS=SAVE.\r\n\tAT+SUBG_MODE?\r\n\tQuery the current mode.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATSubGRxModeCallback, comms_manager)},
 #ifdef HARDWARE_UNIT_TESTS

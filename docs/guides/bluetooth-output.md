@@ -42,9 +42,9 @@ SkyDemon, SeeYou Navigator and Enroute read Bluetooth traffic as FLARM NMEA: use
 | Sentence | Sent | Content |
 |---|---|---|
 | `GPRMC`, `GPGGA` | Ownship known and UTC time known (GNSS, or NTP) | Ownship position, speed, track; GNSS altitude (mean sea level) |
-| `PGRMZ` | Ownship from its own ADS-B | Ownship pressure altitude |
+| `PGRMZ` | Ownship from its own ADS-B, or GNSS ownship with 3+ ADS-B aircraft nearby (median GNSS minus baro difference) | Ownship pressure altitude |
 | `PFLAU` | Always | Heartbeat: number of aircraft received, GPS state. `TX` is 0 and there are no alarms |
-| `PFLAA` | Ownship known, aircraft altitude comparable (below) | One per aircraft, nearest first: position relative to ownship, track, speed, climb, aircraft type, source (ADS-B, ADS-R, TIS-B), signal strength |
+| `PFLAA` | Ownship known, aircraft altitude comparable (below) | One per aircraft, ADS-L sender or Remote ID drone, nearest first: position relative to ownship, track, speed, climb, aircraft type, source (ADS-B, ADS-R, TIS-B) and signal strength (both left out for ADS-L and Remote ID, which FTD-012 has no source code for) |
 
 FLARM positions are relative to ownship, so traffic needs ownship from `AT+RX_POSITION` source `GNSS` (a GNSS fix) or
 `ICAO` (the tracked aircraft with your own ICAO address). A fixed position or the lowest aircraft is not ownship.

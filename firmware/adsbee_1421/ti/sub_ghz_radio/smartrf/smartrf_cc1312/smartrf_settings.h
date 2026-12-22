@@ -24,6 +24,6 @@ extern rfc_CMD_PROP_RX_t RF_cmdPropRx;
 extern rfc_CMD_PROP_RX_ADV_t RF_cmdPropRxAdv;
 
 // RF Core API Overrides
-extern uint32_t pOverrides[];
+extern uint32_t pOverridesUAT[];
 
 #endif // _SMARTRF_SETTINGS_H_

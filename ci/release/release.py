@@ -66,7 +66,7 @@ def parse_tag(tag):
 
 
 def source_version(object_dictionary_path):
-    """Same parse as firmware/adsbee_1421/cmake/fw_version.cmake and the CI workflow."""
+    """Same parse as firmware/common/cmake/fw_version.cmake and the CI workflow."""
     with open(object_dictionary_path, "r") as f:
         text = f.read()
     fields = {}

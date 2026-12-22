@@ -34,9 +34,15 @@ class RemoteIDGuard {
     // Internal heap kept free for the web server, settings and OTA while Remote ID runs.
     static constexpr uint32_t kReserveFreeBytes = 48 * 1024;
     static constexpr uint32_t kReserveLargestBlockBytes = 16 * 1024;
-    // After a pause, Remote ID restarts only after a hold-off that doubles with each pause (capped).
-    static constexpr uint32_t kResumeHoldOffMs = 60 * 1000;
+    // A web page load takes 10-15 kB of the reserve for under a second, so a pause needs kLowSamplesToPause samples in a
+    // row under the reserve, or one under the floor.
+    static constexpr uint32_t kFloorFreeBytes = 40 * 1024;
+    static constexpr uint8_t kLowSamplesToPause = 3;
+    // After a pause, Remote ID restarts after a hold-off that doubles with each pause (capped). Pauses are forgotten
+    // once Remote ID has run this long without another.
+    static constexpr uint32_t kResumeHoldOffMs = 10 * 1000;
     static constexpr uint32_t kResumeHoldOffMaxMs = 64 * 60 * 1000;
+    static constexpr uint32_t kPauseForgetMs = 10 * 60 * 1000;
 
     // Transport bits, as in SettingsManager::kRemoteIDTransport*.
     static constexpr uint8_t kTransportsBLE = 0b011;
@@ -145,7 +151,7 @@ class RemoteIDGuard {
     }
 
     /**
-     * Runtime safety net: pauses Remote ID when the heap falls below the reserve, allows a restart after the hold-off.
+     * Runtime safety net: pauses Remote ID when the heap stays below the reserve, allows a restart after the hold-off.
      * Starting a transport still needs its own start threshold (RemoteIDManager), which sits above the reserve.
      */
     class HeapWatch {
@@ -156,12 +162,18 @@ class RemoteIDGuard {
          * @retval True if Remote ID must stay paused.
          */
         bool Update(uint32_t free_bytes, uint32_t largest_block_bytes, uint32_t now_ms, bool running) {
-            if (running && HeapBelowReserve(free_bytes, largest_block_bytes)) {
+            const bool low = running && HeapBelowReserve(free_bytes, largest_block_bytes);
+            num_low_samples_ = low ? num_low_samples_ + 1 : 0;
+            if (num_low_samples_ >= kLowSamplesToPause || (low && free_bytes < kFloorFreeBytes)) {
                 if (num_pauses_ < UINT8_MAX) num_pauses_++;
+                num_low_samples_ = 0;
                 paused_ = true;
-                paused_at_ms_ = now_ms;
-            } else if (paused_ && now_ms - paused_at_ms_ >= HoldOffMs()) {
+                changed_at_ms_ = now_ms;
+            } else if (paused_ && now_ms - changed_at_ms_ >= HoldOffMs()) {
                 paused_ = false;
+                changed_at_ms_ = now_ms;
+            } else if (!paused_ && num_pauses_ > 0 && now_ms - changed_at_ms_ >= kPauseForgetMs) {
+                num_pauses_ = 0;
             }
             return paused_;
         }
@@ -170,6 +182,7 @@ class RemoteIDGuard {
         void Reset() {
             paused_ = false;
             num_pauses_ = 0;
+            num_low_samples_ = 0;
         }
 
         bool IsPaused() const { return paused_; }
@@ -184,7 +197,8 @@ class RemoteIDGuard {
        private:
         bool paused_ = false;
         uint8_t num_pauses_ = 0;
-        uint32_t paused_at_ms_ = 0;
+        uint8_t num_low_samples_ = 0;
+        uint32_t changed_at_ms_ = 0;  // Last pause or resume.
     };
 
     /**

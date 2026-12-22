@@ -4,6 +4,7 @@
 #include "adsbee.hh"
 #endif
 #include "comms.hh"
+#include "geo_utils.hh"
 
 // A bool loaded from raw flash can hold any byte, and reading one that isn't 0 or 1 is undefined behavior. Check the
 // raw byte and rewrite nonzero values as true.
@@ -268,6 +269,12 @@ bool SettingsManager::Sanitize() {
         settings.rx_position.source = RxPosition::kPositionSourceLowestAircraft;
         changed = true;
     }
+    if (!AWBIsLatitude(settings.rx_position.latitude_awb)) {
+        CONSOLE_ERROR("SettingsManager::Sanitize", "rx_position latitude 0x%08lx out of range, resetting to 0.",
+                      static_cast<unsigned long>(settings.rx_position.latitude_awb));
+        settings.rx_position.latitude_awb = 0;
+        changed = true;
+    }
 
     return changed;
 }
@@ -316,7 +323,8 @@ void SettingsManager::Print() {
     print_buf_len += snprintf(print_buf + print_buf_len, sizeof(print_buf) - print_buf_len, "\t1090 Receiver: %s\r\n",
                               settings.r1090_rx_enabled ? "ENABLED" : "DISABLED");
     print_buf_len += snprintf(print_buf + print_buf_len, sizeof(print_buf) - print_buf_len,
-                              "\tSub-GHz Receiver: %s\r\n", settings.subg_rx_enabled ? "ENABLED" : "DISABLED");
+                              "\tSub-GHz Receiver: %s (%s)\r\n", settings.subg_rx_enabled ? "ENABLED" : "DISABLED",
+                              kSubGHzModeStrs[settings.subg_mode < kNumSubGHzRadioModes ? settings.subg_mode : 0]);
     print_buf_len += snprintf(print_buf + print_buf_len, sizeof(print_buf) - print_buf_len,
                               "\tRemote ID Receiver: %s (transports 0x%02X) [EXPERIMENTAL]\r\n",
                               settings.remote_id_rx_enabled ? "ENABLED" : "DISABLED", settings.remote_id_transports);
@@ -455,15 +463,13 @@ void SettingsManager::Print() {
     CONSOLE_PRINTF("\tFeed URIs:\r\n");
     for (uint16_t i = 0; i < Settings::kMaxNumFeeds; i++) {
         print_buf_len += snprintf(print_buf + print_buf_len, sizeof(print_buf) - print_buf_len,
-                                  "\t\t%d URI:%s Port:%d %s Protocol:%s Transport:%s ID:0x", i,
+                                  "\t\t%d URI:%s Port:%d %s Protocol:%s Transport:%s ID:", i,
                                   settings.feed_uris[i], settings.feed_ports[i],
                                   settings.feed_is_active[i] ? "ACTIVE" : "INACTIVE",
                                   kReportingProtocolStrs[settings.feed_protocols[i]],
                                   kFeedTransportStrs[settings.feed_transports[i]]);
-        for (int16_t feeder_id_byte_index = 0; feeder_id_byte_index < Settings::kFeedReceiverIDNumBytes;
-             feeder_id_byte_index++) {
-            print_buf_len += snprintf(print_buf + print_buf_len, sizeof(print_buf) - print_buf_len, "%02x",
-                                      settings.feed_receiver_ids[i][feeder_id_byte_index]);
+        if (sizeof(print_buf) - print_buf_len > kFeedUUIDStrLen) {
+            FeedUUIDToStr(settings.feed_uuids[i], print_buf + print_buf_len);
         }
         CONSOLE_PRINTF("%s\r\n", print_buf);
         print_buf_len = 0;
@@ -523,6 +529,10 @@ void SettingsManager::PrintAT() {
 
     // AT+SUBG_ENABLE
     CONSOLE_PRINTF("AT+SUBG_ENABLE=%s\r\n", SettingsManager::EnableStateToATValueStr(settings.subg_enabled));
+
+    // AT+SUBG_MODE
+    CONSOLE_PRINTF("AT+SUBG_MODE=%s\r\n",
+                   kSubGHzModeStrs[settings.subg_mode < kNumSubGHzRadioModes ? settings.subg_mode : 0]);
 
     // AT+TL_OFFSET
     CONSOLE_PRINTF("AT+TL_OFFSET=%u\r\n", settings.tl_offset_mv);

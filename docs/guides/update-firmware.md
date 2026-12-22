@@ -26,7 +26,7 @@ These steps update the firmware on an ADSBee 1090. Firmware images are published
 
 ## Check for updates
 
-Newer firmware shows the installed version at the top right of the device's webpage and of the web consoles, with a dot that tells whether an update is waiting. The page checks by itself when it loads (the consoles: when they connect) and a few times a day after that. It needs internet access in the browser.
+Newer firmware shows the installed version at the top right of the device's webpage and of the web consoles ([ADSBee 1090 Web Console](https://adsbee.aero/console/1090), [ADSBee 1421 Web Console](https://adsbee.aero/console/1421)), with a dot that tells whether an update is waiting. The page checks by itself when it loads (the consoles: when they connect) and a few times a day after that. It needs internet access in the browser.
 
 | Dot | Meaning |
 |---|---|

@@ -21,21 +21,25 @@ uint16_t FLARMNMEAReporter::Finish(char* buf, uint16_t buf_len, int body_len) {
 }
 
 bool FLARMNMEAReporter::OwnshipFromRxPosition(Ownship& own, const SettingsManager::RxPosition& rx_position,
-                                              bool rx_position_available, bool geoid_separation_valid,
-                                              int32_t geoid_separation_cm) {
+                                              bool rx_position_available, const GNSSFix& gnss,
+                                              const BaroAltitude& baro_altitude) {
     own = {};
     if (!rx_position_available || !GDL90Reporter::IsValidOwnshipSource(rx_position.source)) return false;
-    own.lat_awb = FloatDegToAWB(rx_position.latitude_deg);
-    own.lon_awb = FloatDegToAWB(rx_position.longitude_deg);
+    own.lat_awb = rx_position.latitude_awb;
+    own.lon_awb = rx_position.longitude_awb;
     if (rx_position.source == SettingsManager::RxPosition::kPositionSourceGNSS) {
         own.msl_altitude_valid = true;
         own.msl_altitude_ft = rx_position.gnss_altitude_ft;
+        own.num_satellites = gnss.num_satellites;
+        own.hdop_valid = gnss.hdop_valid;
+        own.hdop_hundredths = gnss.hdop_hundredths;
         // HAE, comparable with ADS-B and Remote ID geometric altitudes; none without the geoid separation.
-        own.geometric_altitude_valid = GDL90Reporter::GNSSHeightAboveEllipsoidFt(
-            rx_position.gnss_altitude_ft, geoid_separation_valid, geoid_separation_cm, own.geometric_altitude_ft);
+        own.geometric_altitude_valid =
+            gnss.HeightAboveEllipsoidFt(rx_position.gnss_altitude_ft, own.geometric_altitude_ft);
         if (own.geometric_altitude_valid) {
             own.geoid_separation_valid = true;
-            own.geoid_separation_cm = geoid_separation_cm;
+            own.geoid_separation_cm = gnss.geoid_separation_cm;
+            own.baro_altitude_valid = baro_altitude.FromGeometric(own.geometric_altitude_ft, own.baro_altitude_ft);
         }
     }
     own.track_deg = rx_position.heading_deg;
@@ -166,6 +170,37 @@ bool FLARMNMEAReporter::TargetFromAircraft(Target& target, const RemoteIDAircraf
     return true;
 }
 
+bool FLARMNMEAReporter::TargetFromAircraft(Target& target, const ADSLAircraft& aircraft) {
+    target = {};
+    if (!aircraft.HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) return false;
+    target.id = aircraft.address & 0xFFFFFF;
+    switch (aircraft.address_mapping) {
+        case DecodedADSLPacket::kAddressMappingICAO:
+            break;
+        case DecodedADSLPacket::kAddressMappingFLARM:
+            target.id_type = kIDTypeFLARM;
+            break;
+        default:
+            target.id_type = kIDTypeRandom;
+            break;
+    }
+    target.source = kSourceNone;  // FTD-012 has no ADS-L source code.
+    target.distance_valid = aircraft.distance_m != Aircraft::kDistanceUnknown;
+    target.distance_m = aircraft.distance_m;
+    target.bearing_bam16 = aircraft.bearing_bam16;
+    target.geometric_altitude_valid = aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid);
+    target.geometric_altitude_ft = aircraft.gnss_altitude_ft;
+    target.track_valid = aircraft.HasBitFlag(ADSLAircraft::kBitFlagDirectionValid);
+    target.track_deg = aircraft.direction_deg;
+    target.speed_valid = aircraft.HasBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid);
+    target.speed_kts = aircraft.speed_kts;
+    target.on_ground = aircraft.IsOnGround();
+    target.vertical_rate_valid = aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSVerticalRateValid);
+    target.vertical_rate_fpm = aircraft.gnss_vertical_rate_fpm;
+    target.type = AircraftTypeFromEmitterCategory(aircraft.GetEmitterCategory());
+    return true;
+}
+
 bool FLARMNMEAReporter::Relative(const Ownship& own, const Target& target, RelativePosition& relative) {
     if (!target.distance_valid) return false;
     int32_t delta_ft;
@@ -277,6 +312,14 @@ uint16_t FLARMNMEAReporter::WriteGPRMC(char* buf, uint16_t buf_len, const Ownshi
     return Finish(buf, buf_len, n);
 }
 
+// "1.23", or empty without a valid HDOP. Capped at 99.99, the largest a receiver reports.
+static void WriteHDOP(char* out, size_t out_len, const FLARMNMEAReporter::Ownship& own) {
+    out[0] = '\0';
+    if (!own.hdop_valid) return;
+    const unsigned hdop = own.hdop_hundredths > 9999 ? 9999u : own.hdop_hundredths;
+    snprintf(out, out_len, "%u.%02u", hdop / 100, hdop % 100);
+}
+
 uint16_t FLARMNMEAReporter::WriteGPGGA(char* buf, uint16_t buf_len, const Ownship& own, const UTCTime& utc) {
     if (!utc.time_valid) return 0;
     char lat[24], lon[24];
@@ -291,9 +334,46 @@ uint16_t FLARMNMEAReporter::WriteGPGGA(char* buf, uint16_t buf_len, const Ownshi
     if (own.geoid_separation_valid) {
         WriteTenths(sep, sizeof(sep), DivRound(own.geoid_separation_cm, 10));  // Decimeters.
     }
-    const int n = snprintf(buf, buf_len, "$GPGGA,%02u%02u%02u.00,%s,%s,1,,,%s,M,%s,M,,", utc.hour, utc.minute,
-                           utc.second, lat, lon, alt, sep);
+    char sats[8] = "";
+    if (own.num_satellites > 0) snprintf(sats, sizeof(sats), "%02u", own.num_satellites);
+    char hdop[16];
+    WriteHDOP(hdop, sizeof(hdop), own);
+    const int n = snprintf(buf, buf_len, "$GPGGA,%02u%02u%02u.00,%s,%s,1,%s,%s,%s,M,%s,M,,", utc.hour, utc.minute,
+                           utc.second, lat, lon, sats, hdop, alt, sep);
     return Finish(buf, buf_len, n);
+}
+
+uint16_t FLARMNMEAReporter::WriteGPGSA(char* buf, uint16_t buf_len, const Ownship& own) {
+    // <Mode>,<FixMode>, 12 satellite IDs, <PDOP>,<HDOP>,<VDOP>.
+    char hdop[16];
+    WriteHDOP(hdop, sizeof(hdop), own);
+    const int n =
+        snprintf(buf, buf_len, "$GPGSA,A,%c,,,,,,,,,,,,,,%s,", own.msl_altitude_valid ? '3' : '2', hdop);
+    return Finish(buf, buf_len, n);
+}
+
+void FLARMNMEAReporter::SetDateFromUnixSeconds(UTCTime& utc, uint64_t unix_seconds) {
+    constexpr int64_t kSecondsPerDay = 86400;
+    int64_t days = static_cast<int64_t>(unix_seconds / kSecondsPerDay);
+    if (utc.time_valid) {
+        const int64_t time_of_day = static_cast<int64_t>(unix_seconds % kSecondsPerDay);
+        const int64_t utc_time_of_day = utc.hour * 3600 + utc.minute * 60 + utc.second;
+        if (utc_time_of_day - time_of_day < -kSecondsPerDay / 2) days++;  // utc is after midnight.
+        if (utc_time_of_day - time_of_day > kSecondsPerDay / 2) days--;   // utc is before midnight.
+    }
+    // Civil date from days since 1970-01-01 (Howard Hinnant's civil_from_days).
+    const int64_t z = days + 719468;
+    const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const int64_t doe = z - era * 146097;
+    const int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const int64_t mp = (5 * doy + 2) / 153;
+    const int64_t day = doy - (153 * mp + 2) / 5 + 1;
+    const int64_t month = mp < 10 ? mp + 3 : mp - 9;
+    utc.year = static_cast<uint16_t>(yoe + era * 400 + (month <= 2 ? 1 : 0));
+    utc.month = static_cast<uint8_t>(month);
+    utc.day = static_cast<uint8_t>(day);
+    utc.date_valid = true;
 }
 
 uint16_t FLARMNMEAReporter::WritePGRMZ(char* buf, uint16_t buf_len, const Ownship& own) {

@@ -15,7 +15,9 @@ extern "C" {
 
 #include "bsp.hh"
 // #include "buffer_utils.hh"
+#include "adsl_packet.hh"
 #include "comms.hh"
+#include "settings.hh"
 #include "mlat_time_sync.hh"
 #include "object_dictionary.hh"
 #include "unit_conversions.hh"
@@ -80,6 +82,13 @@ public:
      */
     bool HandlePacketRx(rfc_dataEntryPartial_t *filled_entry);
 
+    /**
+     * Requests a Sub-GHz protocol mode (AT+SUBG_MODE). Safe from the SPI callback: Update() re-opens the RF client in
+     * the new mode from the main loop. Out-of-range values fall back to UAT_RX.
+     */
+    void SetMode(SettingsManager::SubGHzRadioMode mode);
+    SettingsManager::SubGHzRadioMode GetMode() const { return mode_; }
+
     bool rx_enabled = true;
 
     /**
@@ -112,11 +121,18 @@ public:
 private:
     /**
      * Posts the receive command. Main-loop or RF callback context.
-     * @param[in] exact True to start at an exact time (UATRxStart::ChipTiming::lead_rat after now), false to start
-     * immediately.
+     * @param[in] exact True to start UAT reception at an exact time (UATRxStart::ChipTiming::lead_rat after now), false
+     * to start immediately. ADS-L reception always starts immediately: it has no phase table.
      * @retval True if the command was posted.
      */
     bool PostPacketRx(bool exact);
+
+    /**
+     * Receive handlers, one per receive format (HandlePacketRx() picks one): they turn a received data entry into a raw
+     * packet on the decoder's queues. Called in the RF callback's software interrupt.
+     */
+    bool HandleADSLPacketRx(const uint8_t *chips, uint16_t num_chip_bytes, int8_t rssi_dbm, uint32_t timestamp);
+    bool HandleUATPacketRx(uint8_t *packet_data, uint16_t packet_len_bytes, int8_t rssi_dbm, uint32_t timestamp);
 
     // Routes the sync pin to the radio timer and captures its rising edges. The RAT restarts with the RF client, so
     // this also restarts the fit.
@@ -134,8 +150,16 @@ private:
 
     SubGHzRadioConfig config_;
 
-    RF_Handle rf_handle_;
+    /**
+     * Applies a mode requested with SetMode(): aborts reception and re-opens the RF client with the mode's PHY.
+     */
+    bool ApplyRequestedMode();
+
+    RF_Handle rf_handle_ = nullptr;  // nullptr while the RF client is closed.
     RF_Object rf_object_;
+
+    SettingsManager::SubGHzRadioMode mode_ = SettingsManager::kSubGHzRadioModeUATRx;
+    volatile SettingsManager::SubGHzRadioMode requested_mode_ = SettingsManager::kSubGHzRadioModeUATRx;
 
     rfc_dataEntryPartial_t *current_data_entry_; // Pointer to the data entry being processed (not held by the RF core).
     rfc_propRxOutput_t rx_statistics_;

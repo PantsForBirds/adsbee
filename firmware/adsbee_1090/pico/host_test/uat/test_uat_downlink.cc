@@ -1,4 +1,5 @@
 #include "aircraft_dictionary.hh"
+#include "awb_test_utils.hh"
 #include "buffer_utils.hh"
 #include "fec.hh"
 #include "gtest/gtest.h"
@@ -13,18 +14,18 @@
  * Encodes a UAT downlink test frame into a byte buffer with FEC applied.
  * @param[in] frame Pointer to the test frame to encode.
  * @param[out] encoded_data_frame Pointer to the buffer to write the encoded frame to. Must be at least
- * RawUATADSBPacket::kADSBMessageMaxSizeBytes in size.
+ * RawSubGHzPacket::kMaxPacketNumBytes in size.
  * @retval Length of the encoded frame in bytes, including FEC parity bytes.
  */
 uint16_t EncodeDownlinkFrame(const uat_downlink_test_frame_t* frame, uint8_t* encoded_data_frame) {
     HexStringToByteBuffer(encoded_data_frame, frame->frame_data_hex, frame->frame_length);
     uint16_t frame_length_with_fec;
-    if (frame->frame_length == RawUATADSBPacket::kShortADSBMessagePayloadNumBytes) {
+    if (frame->frame_length == RawSubGHzPacket::kUATShortADSBMessagePayloadNumBytes) {
         uat_rs.EncodeShortADSBMessage(encoded_data_frame);
-        frame_length_with_fec = RawUATADSBPacket::kShortADSBMessageNumBytes;
+        frame_length_with_fec = RawSubGHzPacket::kUATShortADSBMessageNumBytes;
     } else {
         uat_rs.EncodeLongADSBMessage(encoded_data_frame);
-        frame_length_with_fec = RawUATADSBPacket::kLongADSBMessageNumBytes;
+        frame_length_with_fec = RawSubGHzPacket::kUATLongADSBMessageNumBytes;
     }
     return frame_length_with_fec;
 }
@@ -44,14 +45,14 @@ TEST(UATDecoderTest, DownlinkFrames) {
 
 #ifdef USE_FEC
         // Create encoded data frame.
-        uint8_t encoded_data_frame[RawUATADSBPacket::kADSBMessageMaxSizeBytes] = {0};
+        uint8_t encoded_data_frame[RawSubGHzPacket::kMaxPacketNumBytes] = {0};
         uint16_t frame_length_with_fec = EncodeDownlinkFrame(frame, encoded_data_frame);
         PrintByteBuffer("Encoded downlink message:", encoded_data_frame, frame_length_with_fec);
         int16_t sigs_dbm = -10;                // Dummy signal strength.
         int16_t sigq_bits = 0;                 // Dummy signal quality.
         uint64_t mlat_48mhz_64bit_counts = 0;  // Dummy timestamp.
         DecodedUATADSBPacket packet(
-            RawUATADSBPacket(encoded_data_frame, frame_length_with_fec, sigs_dbm, sigq_bits, mlat_48mhz_64bit_counts));
+            RawSubGHzPacket(encoded_data_frame, frame_length_with_fec, sigs_dbm, sigq_bits, mlat_48mhz_64bit_counts));
 #else
         // Create the packet, force it as valid (no FEC included in test data), ingest into dictionary.
         DecodedUATADSBPacket packet(frame->frame_data_hex);
@@ -74,8 +75,8 @@ TEST(UATDecoderTest, DownlinkFrames) {
             if (frame->position_valid) {
                 EXPECT_TRUE(aircraft.HasBitFlag(UATAircraft::kBitFlagPositionValid));
                 EXPECT_TRUE(aircraft.HasBitFlag(UATAircraft::kBitFlagUpdatedPosition));
-                EXPECT_FLOAT_EQ(aircraft.latitude_deg, frame->lat);
-                EXPECT_FLOAT_EQ(aircraft.longitude_deg, frame->lon);
+                EXPECT_FLOAT_EQ(AWBToDeg(aircraft.latitude_awb), frame->lat);
+                EXPECT_FLOAT_EQ(AWBToDeg(aircraft.longitude_awb), frame->lon);
             } else {
                 EXPECT_FALSE(aircraft.HasBitFlag(UATAircraft::kBitFlagPositionValid));
                 EXPECT_FALSE(aircraft.HasBitFlag(UATAircraft::kBitFlagUpdatedPosition));

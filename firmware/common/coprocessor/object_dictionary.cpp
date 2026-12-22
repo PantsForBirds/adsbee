@@ -12,7 +12,7 @@
 #include "esp_system.h"
 #include "network_time.hh"
 #include "pico.hh"               // pico_ll.ForceBlinkNetworkLED() for kAddrLEDBlink.
-#include "remote_id_manager.hh"  // remote_id_manager.GetOutQueue() for the ESP32 -> RP2040 Remote ID pull.
+#include "remote_id_manager.hh"  // remote_id_manager.WithOutQueue() for the ESP32 -> RP2040 Remote ID pull.
 #include "task_utils.hh"
 #ifdef CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
 #include "esp_core_dump.h"
@@ -30,7 +30,7 @@ const uint8_t ObjectDictionary::kFirmwareVersionMajor = 0;
 const uint8_t ObjectDictionary::kFirmwareVersionMinor = 10;
 const uint8_t ObjectDictionary::kFirmwareVersionPatch = 0;
 // NOTE: Indicate a final release with RC = 0.
-const uint8_t ObjectDictionary::kFirmwareVersionReleaseCandidate = 2;
+const uint8_t ObjectDictionary::kFirmwareVersionReleaseCandidate = 5;
 
 const uint32_t ObjectDictionary::kFirmwareVersion = (kFirmwareVersionMajor << 24) | (kFirmwareVersionMinor << 16) |
                                                     (kFirmwareVersionPatch << 8) | kFirmwareVersionReleaseCandidate;
@@ -197,7 +197,7 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
                 return false;
             }
             CompositeArray::UnpackRawPacketsBufferToQueues(buf, buf_len, &(adsbee_server.raw_mode_s_packet_in_queue),
-                                                           &(adsbee_server.raw_uat_adsb_packet_in_queue),
+                                                           &(adsbee_server.raw_sub_ghz_packet_in_queue),
                                                            &(adsbee_server.raw_uat_uplink_packet_in_queue));
             break;
         }
@@ -207,6 +207,13 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
                     "ObjectDictionary::SetBytes",
                     "Buffer length %d and offset %d for writing CompositeDeviceStatus must be exactly %d and 0.",
                     buf_len, offset, sizeof(CompositeDeviceStatus));
+                return false;
+            }
+            // Same size but another GNSSFix layout: an RP2040 image newer than this one, which reflashes us next.
+            uint8_t gnss_layout = reinterpret_cast<const CompositeDeviceStatus*>(buf)->rp2040.gnss.layout_version;
+            if (gnss_layout != GNSSFix::kLayoutVersion) {
+                CONSOLE_ERROR("ObjectDictionary::SetBytes", "CompositeDeviceStatus has GNSSFix layout %d, expected %d.",
+                              gnss_layout, GNSSFix::kLayoutVersion);
                 return false;
             }
             memcpy(&composite_device_status, buf, sizeof(CompositeDeviceStatus));
@@ -228,13 +235,10 @@ bool ObjectDictionary::SetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
         }
         case kAddrDeviceIdentity: {
             if (!CheckObjectBounds("ObjectDictionary::SetBytes", "device identity", offset, buf_len,
-                                   sizeof(device_identity))) {
+                                   sizeof(SettingsManager::DeviceIdentity))) {
                 return false;
             }
-            memcpy((uint8_t*)&device_identity + offset, buf, buf_len);
-            if (offset + buf_len == sizeof(device_identity)) {
-                device_identity_valid = true;
-            }
+            settings_manager.SetDeviceIdentity(buf, buf_len, offset);
             break;
         }
 #elif defined(ON_TI)
@@ -529,8 +533,10 @@ bool ObjectDictionary::GetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
                 return false;
             }
 
-            CompositeArray::RawPackets raw_packets = CompositeArray::PackRawPacketsBuffer(
-                buf, buf_len, nullptr, nullptr, nullptr, remote_id_manager.GetOutQueue());
+            CompositeArray::RawPackets raw_packets =
+                remote_id_manager.WithOutQueue([&](PFBQueue<RawRemoteIDPacket>* out_queue) {
+                    return CompositeArray::PackRawPacketsBuffer(buf, buf_len, nullptr, nullptr, nullptr, out_queue);
+                });
             if (raw_packets.IsValid() == false) {
                 CONSOLE_ERROR("ObjectDictionary::GetBytes",
                               "Failed to pack CompositeArray::RawPackets into buffer for reading.");
@@ -554,7 +560,7 @@ bool ObjectDictionary::GetBytes(Address addr, uint8_t* buf, uint16_t buf_len, ui
             }
 
             CompositeArray::RawPackets raw_packets = CompositeArray::PackRawPacketsBuffer(
-                buf, buf_len, nullptr, &raw_uat_adsb_packet_queue, &raw_uat_uplink_packet_queue);
+                buf, buf_len, nullptr, &raw_sub_ghz_packet_queue, &raw_uat_uplink_packet_queue);
             if (raw_packets.IsValid() == false) {
                 CONSOLE_ERROR("ObjectDictionary::GetBytes",
                               "Failed to pack CompositeArray::RawPackets into buffer for reading.");
@@ -642,8 +648,10 @@ void ObjectDictionary::UpdateDeviceStatus() {
     // Length of Remote ID packets queued for the RP2040 to pull (header-only == nothing pending). The RP2040 polls this
     // in ESP32::Update() and issues a kAddrCompositeArrayRawPackets read when it exceeds the header size. Mirrors the
     // CC1312's pending_raw_packets_len_bytes pull mechanism (see the ON_TI branch below).
-    device_status.pending_raw_packets_len_bytes = CompositeArray::CalculateRawPacketsBufferLength(
-        nullptr, nullptr, nullptr, remote_id_manager.GetOutQueue());
+    device_status.pending_raw_packets_len_bytes =
+        remote_id_manager.WithOutQueue([](PFBQueue<RawRemoteIDPacket>* out_queue) {
+            return CompositeArray::CalculateRawPacketsBufferLength(nullptr, nullptr, nullptr, out_queue);
+        });
     static constexpr uint32_t kMsPerDay = 86400000;
     uint32_t utc_ms_of_day, utc_local_ms;
     device_status.network_utc_time_valid = network_time.GetUTC(utc_ms_of_day, utc_local_ms);
@@ -660,11 +668,11 @@ void ObjectDictionary::UpdateDeviceStatus() {
         .queued_log_messages_packed_size_bytes = static_cast<uint32_t>(num_log_messages * LogMessage::kHeaderSize),
         .num_queued_sc_command_requests = sc_command_request_queue.Length(),
         .pending_raw_packets_len_bytes =
-            static_cast<uint16_t>(raw_uat_adsb_packet_queue.Length() * sizeof(RawUATADSBPacket) +
+            static_cast<uint16_t>(raw_sub_ghz_packet_queue.Length() * sizeof(RawSubGHzPacket) +
                                   raw_uat_uplink_packet_queue.Length() * sizeof(RawUATUplinkPacket) +
                                   sizeof(CompositeArray::RawPackets::Header)),
-        .num_raw_uat_adsb_packets = metrics.num_raw_uat_adsb_packets,
-        .num_valid_uat_adsb_packets = metrics.num_valid_uat_adsb_packets,
+        .num_raw_sub_ghz_packets = metrics.num_raw_sub_ghz_packets,
+        .num_valid_sub_ghz_packets = metrics.num_valid_sub_ghz_packets,
         .num_raw_uat_uplink_packets = metrics.num_raw_uat_uplink_packets,
         .num_valid_uat_uplink_packets = metrics.num_valid_uat_uplink_packets};
     device_status.mlat_sync_flags = subg_radio.GetMLATSyncFlags();

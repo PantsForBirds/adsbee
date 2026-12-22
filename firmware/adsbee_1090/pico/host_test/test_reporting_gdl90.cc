@@ -1,9 +1,11 @@
+#include "awb_test_utils.hh"
 #include "fec.hh"
 #include "gdl90_utils.hh"
 #include "gtest/gtest.h"
 #include "unit_conversions.hh"
 
-GDL90Reporter gdl90;
+static const BaroAltitude kNoBaroAltitude;  // Empty: never available.
+GDL90Reporter gdl90(kNoBaroAltitude);
 
 TEST(GDL90Utils, TestWriteBufferWithEscapes) {
     uint8_t to_buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
@@ -391,8 +393,8 @@ static float DecodeLatLon24(const uint8_t* bytes) {
 TEST(GDL90Utils, OwnshipReportFromGNSS) {
     SettingsManager::RxPosition rx_position;
     rx_position.source = SettingsManager::RxPosition::kPositionSourceGNSS;
-    rx_position.latitude_deg = 37.5f;
-    rx_position.longitude_deg = -122.0f;
+    rx_position.latitude_awb = DegToAWB(37.5f);
+    rx_position.longitude_awb = DegToAWB(-122.0f);
     rx_position.gnss_altitude_ft = 1500;
     rx_position.baro_altitude_ft = 1234;  // Stale: must NOT leak into a GNSS ownship report.
     rx_position.heading_deg = 90.0f;
@@ -403,8 +405,8 @@ TEST(GDL90Utils, OwnshipReportFromGNSS) {
     ASSERT_TRUE(GDL90Reporter::BuildOwnshipReportData(data, rx_position, /*rx_position_available=*/true));
     EXPECT_EQ(data.address_type, GDL90Reporter::GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress);
     EXPECT_EQ(data.participant_address, 0u);
-    EXPECT_FLOAT_EQ(data.latitude_deg, 37.5f);
-    EXPECT_FLOAT_EQ(data.longitude_deg, -122.0f);
+    EXPECT_FLOAT_EQ(AWBToDeg(data.latitude_awb), 37.5f);
+    EXPECT_FLOAT_EQ(AWBToDeg(data.longitude_awb), -122.0f);
     EXPECT_EQ(data.altitude_ft, INT32_MIN);  // Pressure altitude unknown from GNSS: invalid, never GNSS altitude.
     EXPECT_FLOAT_EQ(data.speed_kts, 45.0f);
     EXPECT_FLOAT_EQ(data.direction_deg, 90.0f);
@@ -438,8 +440,8 @@ TEST(GDL90Utils, OwnshipReportFromGNSS) {
 TEST(GDL90Utils, OwnshipReportFromTrackedAircraft) {
     SettingsManager::RxPosition rx_position;
     rx_position.source = SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO;
-    rx_position.latitude_deg = 40.0f;
-    rx_position.longitude_deg = -75.0f;
+    rx_position.latitude_awb = DegToAWB(40.0f);
+    rx_position.longitude_awb = DegToAWB(-75.0f);
     rx_position.gnss_altitude_ft = 3100;
     rx_position.baro_altitude_ft = 3000;
     rx_position.heading_deg = 180.0f;
@@ -455,18 +457,18 @@ TEST(GDL90Utils, OwnshipReportFromTrackedAircraft) {
 
 TEST(GDL90Utils, OwnshipReportWithoutPosition) {
     SettingsManager::RxPosition rx_position;
-    rx_position.latitude_deg = 37.5f;
-    rx_position.longitude_deg = -122.0f;
+    rx_position.latitude_awb = DegToAWB(37.5f);
+    rx_position.longitude_awb = DegToAWB(-122.0f);
     rx_position.speed_kts = 100;
     rx_position.icao_address = 0xABCDEF;
 
     // A GNSS source with no fresh fix must not send its last coordinates.
     rx_position.source = SettingsManager::RxPosition::kPositionSourceGNSS;
     GDL90Reporter::GDL90TargetReportData data;
-    data.latitude_deg = 1.0f;  // Prove the builder resets stale contents.
+    data.latitude_awb = DegToAWB(1.0f);  // Prove the builder resets stale contents.
     EXPECT_FALSE(GDL90Reporter::BuildOwnshipReportData(data, rx_position, /*rx_position_available=*/false));
-    EXPECT_FLOAT_EQ(data.latitude_deg, 0.0f);
-    EXPECT_FLOAT_EQ(data.longitude_deg, 0.0f);
+    EXPECT_FLOAT_EQ(AWBToDeg(data.latitude_awb), 0.0f);
+    EXPECT_FLOAT_EQ(AWBToDeg(data.longitude_awb), 0.0f);
     EXPECT_EQ(data.navigation_integrity_category, 0);  // GDL90 "no position" convention: lat, lon, NIC all zero.
     EXPECT_EQ(data.participant_address, 0u);
     EXPECT_EQ(data.address_type, GDL90Reporter::GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress);
@@ -479,7 +481,7 @@ TEST(GDL90Utils, OwnshipReportWithoutPosition) {
         EXPECT_FALSE(GDL90Reporter::IsValidOwnshipSource(source));
         EXPECT_FALSE(GDL90Reporter::BuildOwnshipReportData(data, rx_position, /*rx_position_available=*/true))
             << "source " << static_cast<int>(source);
-        EXPECT_FLOAT_EQ(data.latitude_deg, 0.0f);
+        EXPECT_FLOAT_EQ(AWBToDeg(data.latitude_awb), 0.0f);
         EXPECT_EQ(data.navigation_integrity_category, 0);
     }
     EXPECT_TRUE(GDL90Reporter::IsValidOwnshipSource(SettingsManager::RxPosition::kPositionSourceGNSS));
@@ -590,54 +592,70 @@ TEST(GDL90Utils, VFOMFromAltitudeStdDev) {
     EXPECT_EQ(GDL90Reporter::VFOMFromAltitudeStdDevCm(-1), kNA);
 }
 
+// A GNSS fix with a geoid separation and, optionally, an altitude error.
+static GNSSFix FixWithGeoid(bool geoid_valid, int32_t geoid_cm, bool std_dev_valid = false, int32_t std_dev_cm = 0) {
+    GNSSFix fix;
+    fix.geoid_separation_valid = geoid_valid;
+    fix.geoid_separation_cm = geoid_cm;
+    fix.altitude_std_dev_valid = std_dev_valid;
+    fix.altitude_std_dev_cm = std_dev_cm;
+    return fix;
+}
+
 TEST(GDL90Utils, OwnshipGeometricAltitudeFromGNSS) {
     SettingsManager::RxPosition rx_position;
     rx_position.source = SettingsManager::RxPosition::kPositionSourceGNSS;
     rx_position.gnss_altitude_ft = 1500;  // MSL.
     rx_position.baro_altitude_ft = 1234;
 
-    // HAE = MSL + geoid separation: -32.5 m = -106.6 ft -> 1393 ft.
+    // HAE = MSL + geoid separation: -32.5 m = -106.6 ft -> 1393 ft. VFOM = 1.96 x 5 m, rounded up.
     GDL90Reporter::GDL90OwnshipGeometricAltitudeData data;
     ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, /*rx_position_available=*/true,
-                                                                 /*geoid_separation_valid=*/true, -3250, 10));
+                                                                 FixWithGeoid(true, -3250, true, 500)));
     EXPECT_EQ(data.geo_altitude_ft, 1393);
     EXPECT_EQ(data.vfom_m, 10);
     EXPECT_FALSE(data.vertical_warning);
 
-    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, 4690,
-                                                                 GDL90Reporter::GDL90OwnshipGeometricAltitudeData::kVFOMNotAvailable));
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, 4690)));
     EXPECT_EQ(data.geo_altitude_ft, 1654);  // 1500 + 153.9.
     EXPECT_EQ(data.vfom_m, GDL90Reporter::GDL90OwnshipGeometricAltitudeData::kVFOMNotAvailable);
 
     // No geoid separation: an MSL value would be misread as HAE, so nothing is sent.
-    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, false, 0, 10));
+    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(false, 0)));
     // No fresh fix.
-    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, false, true, -3250, 10));
+    EXPECT_FALSE(
+        GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, false, FixWithGeoid(true, -3250)));
 
     // Geoid separation rounds to the nearest foot: 15 cm = 0.49 ft, 16 cm = 0.52 ft.
-    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, 15, 10));
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, 15)));
     EXPECT_EQ(data.geo_altitude_ft, 1500);
-    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, 16, 10));
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, 16)));
     EXPECT_EQ(data.geo_altitude_ft, 1501);
-    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, -16, 10));
+    ASSERT_TRUE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, -16)));
     EXPECT_EQ(data.geo_altitude_ft, 1499);
     // A geoid separation beyond 1 km is a bad sentence.
-    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, 100001, 10));
-    EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, -100001, 10));
+    EXPECT_FALSE(
+        GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, 100001)));
+    EXPECT_FALSE(
+        GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, FixWithGeoid(true, -100001)));
 }
 
-TEST(GDL90Utils, GNSSHeightAboveEllipsoid) {
+TEST(GNSSFix, HeightAboveEllipsoid) {
     int32_t hae_ft = 0;
-    ASSERT_TRUE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(1500, true, -3250, hae_ft));
+    ASSERT_TRUE(FixWithGeoid(true, -3250).HeightAboveEllipsoidFt(1500, hae_ft));
     EXPECT_EQ(hae_ft, 1393);
-    ASSERT_TRUE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(-200, true, 3048, hae_ft));
+    ASSERT_TRUE(FixWithGeoid(true, 3048).HeightAboveEllipsoidFt(-200, hae_ft));
     EXPECT_EQ(hae_ft, -100);
+    GNSSFix fix = FixWithGeoid(true, 3048);
+    fix.altitude_msl_ft = 1000;
+    ASSERT_TRUE(fix.HeightAboveEllipsoidFt(hae_ft));  // The fix's own altitude.
+    EXPECT_EQ(hae_ft, 1100);
     hae_ft = 7;
-    EXPECT_FALSE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(1500, false, -3250, hae_ft));
-    EXPECT_FALSE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(1500, true, 100001, hae_ft));
+    EXPECT_FALSE(FixWithGeoid(false, -3250).HeightAboveEllipsoidFt(1500, hae_ft));
+    EXPECT_FALSE(FixWithGeoid(true, 100001).HeightAboveEllipsoidFt(1500, hae_ft));
     EXPECT_EQ(hae_ft, 7);  // Untouched without an answer.
     // Bounded: no overflow from an absurd MSL altitude.
-    ASSERT_TRUE(GDL90Reporter::GNSSHeightAboveEllipsoidFt(INT32_MAX, true, 100000, hae_ft));
+    ASSERT_TRUE(FixWithGeoid(true, 100000).HeightAboveEllipsoidFt(INT32_MAX, hae_ft));
     EXPECT_EQ(hae_ft, 1000000 + 3281);
     // CentimetersToFeetRounded matches the old x25/762 half-away-from-zero rounding everywhere in range.
     for (int32_t cm = -100000; cm <= 100000; cm += 7) {
@@ -657,13 +675,10 @@ TEST(GDL90Utils, OwnshipGeometricAltitudeOnlyForGNSS) {
                         SettingsManager::RxPosition::kPositionSourceAircraftMatchingICAO}) {
         rx_position.source = source;
         GDL90Reporter::GDL90OwnshipGeometricAltitudeData data;
-        EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true, true, -3250, 10))
+        EXPECT_FALSE(GDL90Reporter::BuildOwnshipGeometricAltitudeData(data, rx_position, true,
+                                                                      FixWithGeoid(true, -3250, true, 500)))
             << "source " << static_cast<int>(source);
     }
-}
-
-TEST(GDL90Utils, TrafficReport) {
-    // TODO: Add tests here!
 }
 
 TEST(GDL90Utils, ModeSEmitterCategoryUsesDecodedEnum) {
@@ -715,8 +730,8 @@ TEST(GDL90Utils, RemoteIDTrackValidOnlyWhenDirectionValid) {
     // Remote ID reports direction independently of position, so a drone with a valid position but no direction must
     // NOT be reported as having a true track angle — otherwise a stale/default heading reads as a real track.
     RemoteIDAircraft ac(0x123456);
-    ac.latitude_deg = 37.5f;
-    ac.longitude_deg = -122.3f;
+    ac.latitude_awb = DegToAWB(37.5f);
+    ac.longitude_awb = DegToAWB(-122.3f);
     ac.direction_deg = 90.0f;  // Stale value that must not be presented as a valid track.
     ac.WriteBitFlag(RemoteIDAircraft::kBitFlagPositionValid, true);
 
@@ -735,8 +750,8 @@ TEST(GDL90Utils, RemoteIDVerticalRateUnavailableWhenNotReceived) {
     // A Remote ID Location message may omit vertical speed. That must encode as the GDL90 "not available" sentinel
     // (0x800), not as a real 0 fpm.
     RemoteIDAircraft ac(0x123456);
-    ac.latitude_deg = 37.5f;
-    ac.longitude_deg = -122.3f;
+    ac.latitude_awb = DegToAWB(37.5f);
+    ac.longitude_awb = DegToAWB(-122.3f);
     ac.WriteBitFlag(RemoteIDAircraft::kBitFlagPositionValid, true);
     ac.gnss_vertical_rate_fpm = 0;  // Default/stale: no vertical rate was ever received.
 
@@ -753,11 +768,518 @@ TEST(GDL90Utils, RemoteIDVerticalRateUnavailableWhenNotReceived) {
     vertical_rate_encoded = ((msg[15] & 0x0F) << 8) | msg[16];
     EXPECT_EQ(vertical_rate_encoded, 640 / 64);
 }
+TEST(GDL90Utils, ADSLTrafficReport) {
+    ADSLAircraft ac(0xBEE001 | (DecodedADSLPacket::kAddressMappingICAO << Aircraft::kAddressQualifierBitShift));
+    ac.latitude_awb = DegToAWB(47.25);
+    ac.longitude_awb = DegToAWB(8.5);
+    ac.gnss_altitude_ft = 4921;
+    ac.speed_kts = 97;
+    ac.direction_deg = 90.0f;
+    ac.category = DecodedADSLPacket::kCategoryGlider;
+    ac.horizontal_accuracy = 5;    // 10-30 m -> NACp 9.
+    ac.navigation_integrity = 10;  // 25-75 m -> NIC 9.
+    ac.WriteBitFlag(ADSLAircraft::kBitFlagPositionValid, true);
+    ac.WriteBitFlag(ADSLAircraft::kBitFlagDirectionValid, true);
+    ac.WriteBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid, true);
+    ac.WriteBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid, true);
+
+    uint8_t frame[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    uint8_t msg[40];
+    uint16_t frame_len = gdl90.WriteGDL90TargetReportMessage(frame, sizeof(frame), ac, /*ownship=*/false);
+    ASSERT_GE(DecodeGDL90Frame(frame, frame_len, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[0], 20);                                                                   // Traffic report.
+    EXPECT_EQ(msg[1] & 0x0F, GDL90Reporter::GDL90TargetReportData::kAddressTypeADSBWithICAOAddress);
+    EXPECT_EQ((msg[2] << 16) | (msg[3] << 8) | msg[4], 0xBEE001);
+    EXPECT_EQ(msg[13], (9 << 4) | 9);                                                        // NIC, NACp.
+    EXPECT_EQ(msg[12] & 0b11, GDL90Reporter::GDL90TargetReportData::kMiscIndicatorTTIsTrueTrackAngle);
+    EXPECT_EQ(msg[18], ADSBTypes::kEmitterCategoryGliderSailplane);
+    EXPECT_EQ(std::string(reinterpret_cast<char*>(msg + 19), 8), "BEE001  ");
+    uint16_t vertical_rate_encoded = ((msg[15] & 0x0F) << 8) | msg[16];
+    EXPECT_EQ(vertical_rate_encoded, 0x800);  // Not received.
+
+    // Non-ICAO addresses (FLARM, random, manufacturer pages) are self-assigned.
+    ADSLAircraft flarm(0x123456 | (DecodedADSLPacket::kAddressMappingFLARM << Aircraft::kAddressQualifierBitShift));
+    flarm.WriteBitFlag(ADSLAircraft::kBitFlagPositionValid, true);
+    frame_len = gdl90.WriteGDL90TargetReportMessage(frame, sizeof(frame), flarm, false);
+    ASSERT_GE(DecodeGDL90Frame(frame, frame_len, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[1] & 0x0F, GDL90Reporter::GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress);
+}
+
 TEST(GDL90Utils, UATTORTicksAre80Nanoseconds) {
-    EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(0), 0u);
+    EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(0), 0xFFFFFFu);  // Unstamped: no valid TOR.
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(96), 25u);         // 2 us.
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(48'000'000), 12'500'000u);  // 1 s.
     // Wraps at 2^24 ticks (1.342 s), also from large counts.
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(96ull << 24), 0u);
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks((96ull << 24) * 1000 + 96), 25u);
+}
+
+// Verify a framed GDL90 message against an expected unescaped payload: checks the leading flag, the escaped payload,
+// the LSB-first CRC (computed over the unescaped payload), and the trailing flag. Returns the total framed length.
+static uint16_t CheckFramedGDL90Message(uint8_t* framed, uint8_t* unescaped_payload, uint16_t payload_len) {
+    EXPECT_EQ(0x7E, framed[0]);  // Start flag.
+    uint16_t index = 1;
+    index += CheckBuffersEqualInjectEscapes(unescaped_payload, payload_len, &framed[index]);
+    uint16_t crc = gdl90.CalculateGDL90CRC16(unescaped_payload, payload_len);
+    uint8_t crc_bytes[2] = {static_cast<uint8_t>(crc & 0xFF), static_cast<uint8_t>(crc >> 8)};  // LSB first.
+    index += CheckBuffersEqualInjectEscapes(crc_bytes, 2, &framed[index]);
+    EXPECT_EQ(0x7E, framed[index++]);  // End flag.
+    return index;
+}
+
+TEST(GDL90Utils, ForeFlightAHRS) {
+    uint8_t buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    memset(buf, 0xFF, sizeof(buf));
+
+    // Roll +12.3 -> 123 = 0x007B. Pitch -4.5 -> -45 = 0xFFD3. Heading 271.0 magnetic -> 2710 = 0x0A96 | 0x8000 =
+    // 0x8A96. IAS/TAS invalid = 0xFFFF. All big-endian.
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, 271.0f, /*heading_is_magnetic=*/true,
+                                                    /*angle_valid=*/true),
+              0u);
+    uint8_t expected[] = {GDL90Reporter::kGDL90MessageIDForeFlight,
+                          0x01,
+                          0x00,
+                          0x7B,
+                          0xFF,
+                          0xD3,
+                          0x8A,
+                          0x96,
+                          0xFF,
+                          0xFF,
+                          0xFF,
+                          0xFF};
+    CheckFramedGDL90Message(buf, expected, sizeof(expected));
+
+    // angle_valid = false -> roll/pitch = 0x7FFF, heading = 0xFFFF.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, 271.0f, true, /*angle_valid=*/false),
+              0u);
+    uint8_t expected_invalid[] = {GDL90Reporter::kGDL90MessageIDForeFlight,
+                                  0x01,
+                                  0x7F,
+                                  0xFF,
+                                  0x7F,
+                                  0xFF,
+                                  0xFF,
+                                  0xFF,
+                                  0xFF,
+                                  0xFF,
+                                  0xFF,
+                                  0xFF};
+    CheckFramedGDL90Message(buf, expected_invalid, sizeof(expected_invalid));
+
+    // True (non-magnetic) heading leaves bit 15 clear: 90.0 deg -> 900 = 0x0384.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightAHRSMessage(buf, sizeof(buf), 0.0f, 0.0f, 90.0f, /*heading_is_magnetic=*/false,
+                                                    true),
+              0u);
+    // buf[7..8] (after start flag) hold the heading MSB/LSB. No escapes precede them for this payload.
+    EXPECT_EQ(buf[7], 0x03);
+    EXPECT_EQ(buf[8], 0x84);
+
+    // Roll clamps to +180 deg -> 1800 = 0x0708.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightAHRSMessage(buf, sizeof(buf), 250.0f, 0.0f, 0.0f, true, true), 0u);
+    EXPECT_EQ(buf[3], 0x07);
+    EXPECT_EQ(buf[4], 0x08);
+
+    // Airspeed present: IAS 100 kt = 0x0064, TAS 120 kt = 0x0078.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightAHRSMessage(buf, sizeof(buf), 0.0f, 0.0f, 0.0f, true, true, 100, 120), 0u);
+    uint8_t expected_airspeed[] = {GDL90Reporter::kGDL90MessageIDForeFlight,
+                                   0x01,
+                                   0x00,
+                                   0x00,
+                                   0x00,
+                                   0x00,
+                                   0x80,
+                                   0x00,
+                                   0x00,
+                                   0x64,
+                                   0x00,
+                                   0x78};
+    CheckFramedGDL90Message(buf, expected_airspeed, sizeof(expected_airspeed));
+
+    // Heading NAN (no heading source, e.g. magnetometer off) -> heading 0xFFFF, roll / pitch still valid.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, NAN, true, true), 0u);
+    uint8_t expected_no_heading[] = {GDL90Reporter::kGDL90MessageIDForeFlight,
+                                     0x01,
+                                     0x00,
+                                     0x7B,
+                                     0xFF,
+                                     0xD3,
+                                     0xFF,
+                                     0xFF,
+                                     0xFF,
+                                     0xFF,
+                                     0xFF,
+                                     0xFF};
+    CheckFramedGDL90Message(buf, expected_no_heading, sizeof(expected_no_heading));
+}
+
+TEST(GDL90Utils, StratuxAHRS) {
+    uint8_t buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    memset(buf, 0xFF, sizeof(buf));
+
+    // Header 0x4C 0x45 0x01 0x01. Roll +12.3 -> 123 = 0x007B. Pitch -4.5 -> -45 = 0xFFD3. Heading 271.0 -> 2710 =
+    // 0x0A96 (no magnetic bit, unlike the 0x65 message). All other fields invalid: 0x7FFF, except pressure altitude
+    // 0xFFFF. All big-endian.
+    ASSERT_GT(gdl90.WriteGDL90StratuxAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, 271.0f, /*angle_valid=*/true), 0u);
+    uint8_t expected[] = {GDL90Reporter::kGDL90MessageIDStratuxAHRS,
+                          0x45,
+                          0x01,
+                          0x01,
+                          0x00,
+                          0x7B,  // Roll.
+                          0xFF,
+                          0xD3,  // Pitch.
+                          0x0A,
+                          0x96,  // Heading.
+                          0x7F,
+                          0xFF,  // Slip/skid.
+                          0x7F,
+                          0xFF,  // Turn rate.
+                          0x7F,
+                          0xFF,  // G-load.
+                          0x7F,
+                          0xFF,  // Indicated airspeed.
+                          0xFF,
+                          0xFF,  // Pressure altitude.
+                          0x7F,
+                          0xFF,  // Vertical speed.
+                          0x7F,
+                          0xFF};  // Reserved.
+    CheckFramedGDL90Message(buf, expected, sizeof(expected));
+
+    // angle_valid = false -> roll/pitch/heading = 0x7FFF; the rest of the message is unchanged.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90StratuxAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, 271.0f, /*angle_valid=*/false), 0u);
+    uint8_t expected_invalid[] = {GDL90Reporter::kGDL90MessageIDStratuxAHRS,
+                                  0x45,
+                                  0x01,
+                                  0x01,
+                                  0x7F,
+                                  0xFF,  // Roll invalid.
+                                  0x7F,
+                                  0xFF,  // Pitch invalid.
+                                  0x7F,
+                                  0xFF,  // Heading invalid.
+                                  0x7F,
+                                  0xFF,
+                                  0x7F,
+                                  0xFF,
+                                  0x7F,
+                                  0xFF,
+                                  0x7F,
+                                  0xFF,
+                                  0xFF,
+                                  0xFF,
+                                  0x7F,
+                                  0xFF,
+                                  0x7F,
+                                  0xFF};
+    CheckFramedGDL90Message(buf, expected_invalid, sizeof(expected_invalid));
+
+    // Heading NAN -> heading 0x7FFF; roll and pitch still valid.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90StratuxAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, NAN, true), 0u);
+    uint8_t expected_no_heading[sizeof(expected)];
+    memcpy(expected_no_heading, expected, sizeof(expected));
+    expected_no_heading[8] = 0x7F;
+    expected_no_heading[9] = 0xFF;
+    CheckFramedGDL90Message(buf, expected_no_heading, sizeof(expected_no_heading));
+
+    // Slip/skid -2.5 deg -> -25 = 0xFFE7, turn rate +3.0 deg/s -> 30 = 0x001E, G 1.15 -> 12 (rounded 11.5) = 0x000C.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90StratuxAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, 271.0f, true, -2.5f, 3.0f, 1.15f), 0u);
+    uint8_t expected_extras[sizeof(expected)];
+    memcpy(expected_extras, expected, sizeof(expected));
+    expected_extras[10] = 0xFF;
+    expected_extras[11] = 0xE7;
+    expected_extras[12] = 0x00;
+    expected_extras[13] = 0x1E;
+    expected_extras[14] = 0x00;
+    expected_extras[15] = 0x0C;
+    CheckFramedGDL90Message(buf, expected_extras, sizeof(expected_extras));
+
+    // The extras follow angle_valid: invalid attitude -> all invalid, as in expected_invalid.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90StratuxAHRSMessage(buf, sizeof(buf), 12.3f, -4.5f, 271.0f, false, -2.5f, 3.0f, 1.15f), 0u);
+    CheckFramedGDL90Message(buf, expected_invalid, sizeof(expected_invalid));
+}
+
+TEST(GDL90Utils, ForeFlightID) {
+    uint8_t buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    memset(buf, 0xFF, sizeof(buf));
+
+    // Defaults: serial 0xFFFF...FF, name and long name "ADSBee" (space-padded to 8 and 16), WGS-84 datum ->
+    // capabilities mask 0x00000000.
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightIDMessage(buf, sizeof(buf)), 0u);
+
+    uint8_t expected[39];
+    uint16_t i = 0;
+    expected[i++] = GDL90Reporter::kGDL90MessageIDForeFlight;
+    expected[i++] = 0x00;  // Sub-ID: ID message.
+    expected[i++] = 0x01;  // Version.
+    for (uint16_t s = 0; s < 8; s++) expected[i++] = 0xFF;  // Serial = invalid.
+    const char* name = "ADSBee  ";                          // 8 bytes, space-padded.
+    for (uint16_t s = 0; s < 8; s++) expected[i++] = name[s];
+    const char* long_name = "ADSBee          ";  // 16 bytes, space-padded.
+    for (uint16_t s = 0; s < 16; s++) expected[i++] = long_name[s];
+    expected[i++] = 0x00;  // Capabilities mask, big-endian...
+    expected[i++] = 0x00;
+    expected[i++] = 0x00;
+    expected[i++] = 0x00;  // ...bit 0 clear = WGS-84 datum.
+    ASSERT_EQ(i, 39u);
+    CheckFramedGDL90Message(buf, expected, sizeof(expected));
+
+    // Explicit names, serial and MSL datum -> capabilities mask 0x00000001.
+    memset(buf, 0xFF, sizeof(buf));
+    ASSERT_GT(gdl90.WriteGDL90ForeFlightIDMessage(buf, sizeof(buf), 0x0102030405060708ULL, "Winglet", "ADSBee Winglet",
+                                                  false),
+              0u);
+    i = 3;
+    for (uint16_t s = 0; s < 8; s++) expected[i++] = s + 1;
+    const char* name2 = "Winglet ";
+    for (uint16_t s = 0; s < 8; s++) expected[i++] = name2[s];
+    const char* long_name2 = "ADSBee Winglet  ";
+    for (uint16_t s = 0; s < 16; s++) expected[i++] = long_name2[s];
+    expected[38] = 0x01;
+    CheckFramedGDL90Message(buf, expected, sizeof(expected));
+}
+
+// Values marked invalid are sent as not available, not as their last value (issue #470).
+template <typename T>
+static void ExpectInvalidFieldsNotAvailable() {
+    T ac;
+    ac.latitude_awb = DegToAWB(37.5f);
+    ac.longitude_awb = DegToAWB(-122.3f);
+    ac.navigation_integrity_category = static_cast<ADSBTypes::NICRadiusOfContainment>(8);
+    ac.baro_altitude_ft = 5000;
+    ac.baro_vertical_rate_fpm = 640;
+    ac.gnss_vertical_rate_fpm = -640;
+    uint8_t frame[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    uint8_t msg[32];
+
+    auto encode = [&]() {
+        uint16_t frame_len = gdl90.WriteGDL90TargetReportMessage(frame, sizeof(frame), ac, /*ownship=*/false);
+        ASSERT_GE(DecodeGDL90Frame(frame, frame_len, msg, sizeof(msg)), 18u);
+    };
+    auto vertical_rate = [&]() { return ((msg[15] & 0x0F) << 8) | msg[16]; };
+
+    encode();
+    for (int i = 5; i <= 10; i++) EXPECT_EQ(msg[i], 0) << "latitude / longitude byte " << i;
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), 0xFFF);  // Altitude.
+    EXPECT_EQ(msg[13] >> 4, 0);                         // NIC.
+    EXPECT_EQ(vertical_rate(), 0x800);
+
+    ac.WriteBitFlag(T::kBitFlagPositionValid, true);
+    ac.WriteBitFlag(T::kBitFlagBaroAltitudeValid, true);
+    ac.WriteBitFlag(T::kBitFlagGNSSVerticalRateValid, true);
+    encode();
+    EXPECT_NE(msg[5], 0);
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), (5000 + 1000) / 25);
+    EXPECT_EQ(msg[13] >> 4, 8);
+    EXPECT_EQ(vertical_rate(), 0x1000 - 10);
+    ac.WriteBitFlag(T::kBitFlagBaroVerticalRateValid, true);
+    encode();
+    EXPECT_EQ(vertical_rate(), 10);  // Barometric rate preferred.
+}
+
+TEST(GDL90Utils, ModeSInvalidFieldsNotAvailable) { ExpectInvalidFieldsNotAvailable<ModeSAircraft>(); }
+TEST(GDL90Utils, UATInvalidFieldsNotAvailable) { ExpectInvalidFieldsNotAvailable<UATAircraft>(); }
+// Encodes a Mode S or UAT aircraft as a GDL90 traffic report and returns the de-escaped message buffer.
+template <typename AircraftType>
+static uint16_t EncodeTrafficReport(const AircraftType& aircraft, uint8_t* msg, uint16_t msg_len) {
+    uint8_t frame[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    uint16_t frame_len = gdl90.WriteGDL90TargetReportMessage(frame, sizeof(frame), aircraft, /*ownship=*/false);
+    return DecodeGDL90Frame(frame, frame_len, msg, msg_len);
+}
+
+// Sets every "updated this interval" flag, as after a fresh position and velocity.
+template <typename AircraftType>
+static void SetAllUpdatedFlags(AircraftType& aircraft) {
+    for (auto flag : {AircraftType::kBitFlagUpdatedBaroAltitude, AircraftType::kBitFlagUpdatedGNSSAltitude,
+                      AircraftType::kBitFlagUpdatedPosition, AircraftType::kBitFlagUpdatedDirection,
+                      AircraftType::kBitFlagUpdatedHorizontalSpeed, AircraftType::kBitFlagUpdatedBaroVerticalRate,
+                      AircraftType::kBitFlagUpdatedGNSSVerticalRate}) {
+        aircraft.WriteBitFlag(flag, true);
+    }
+}
+
+TEST(GDL90Utils, ModeSTrafficMiscIndicator) {
+    // Misc nibble: bit 3 airborne, bit 2 extrapolated (never: we send received data), bits 1-0 track type.
+    struct Case {
+        bool airborne, direction_valid;
+        uint8_t misc;
+    };
+    for (const Case& c :
+         {Case{true, true, 0x9}, Case{true, false, 0x8}, Case{false, true, 0x1}, Case{false, false, 0x0}}) {
+        ModeSAircraft ac(0xA1B2C3);
+        ac.SetAirGroundFromADSB(c.airborne, 1000);
+        ac.WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+        ac.WriteBitFlag(ModeSAircraft::kBitFlagDirectionValid, c.direction_valid);
+        SetAllUpdatedFlags(ac);
+        uint8_t msg[32];
+        ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+        EXPECT_EQ(msg[12] & 0xF, c.misc) << "airborne " << c.airborne << " direction " << c.direction_valid;
+    }
+    // Air/ground not heard yet: reported airborne.
+    ModeSAircraft ac(0xA1B2C3);
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[12] & 0xF, 0x8);
+}
+
+TEST(GDL90Utils, UATTrafficMiscIndicator) {
+    struct Case {
+        bool airborne, direction_valid;
+        uint8_t misc;
+    };
+    for (const Case& c :
+         {Case{true, true, 0x9}, Case{true, false, 0x8}, Case{false, true, 0x1}, Case{false, false, 0x0}}) {
+        UATAircraft ac(0xA1B2C3);
+        ac.WriteBitFlag(UATAircraft::kBitFlagIsAirborne, c.airborne);
+        ac.WriteBitFlag(UATAircraft::kBitFlagPositionValid, true);
+        ac.WriteBitFlag(UATAircraft::kBitFlagDirectionValid, c.direction_valid);
+        SetAllUpdatedFlags(ac);
+        uint8_t msg[32];
+        ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+        EXPECT_EQ(msg[12] & 0xF, c.misc) << "airborne " << c.airborne << " direction " << c.direction_valid;
+    }
+}
+
+// A fully known airborne aircraft, byte by byte.
+TEST(GDL90Utils, ModeSTrafficReportBytes) {
+    ModeSAircraft ac(0xA1B2C3);
+    ac.SetAirGroundFromADSB(true, 1000);
+    ac.latitude_awb = DegToAWB(37.5f);
+    ac.longitude_awb = DegToAWB(-122.25f);
+    ac.baro_altitude_ft = 5000;
+    ac.speed_kts = 120;
+    ac.direction_deg = 90.0f;
+    ac.baro_vertical_rate_fpm = 640;
+    ac.navigation_integrity_category = static_cast<ADSBTypes::NICRadiusOfContainment>(8);
+    ac.navigation_accuracy_category_position = static_cast<ADSBTypes::NACEstimatedPositionUncertainty>(9);
+    ac.emitter_category = ADSBTypes::kEmitterCategoryLight;
+    strcpy(ac.callsign, "N123AB");
+    for (auto flag : {ModeSAircraft::kBitFlagPositionValid, ModeSAircraft::kBitFlagBaroAltitudeValid,
+                      ModeSAircraft::kBitFlagDirectionValid, ModeSAircraft::kBitFlagHorizontalSpeedValid,
+                      ModeSAircraft::kBitFlagBaroVerticalRateValid}) {
+        ac.WriteBitFlag(flag, true);
+    }
+    SetAllUpdatedFlags(ac);
+
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    const uint8_t expected[28] = {20,                // Traffic report.
+                                  0x00,              // No alert, ADS-B with ICAO address.
+                                  0xA1, 0xB2, 0xC3,  // Address.
+                                  0x1A, 0xAA, 0xAB,  // Latitude 37.5.
+                                  0xA9, 0x11, 0x11,  // Longitude -122.25.
+                                  0x0F, 0x09,        // Altitude 5000 ft (0x0F0), airborne, updated, true track.
+                                  0x89,              // NIC 8, NACp 9.
+                                  0x07, 0x80, 0x0A,  // 120 kt, +640 fpm.
+                                  0x40,              // Track 90 degrees.
+                                  0x01,              // Light.
+                                  'N',  '1',  '2',  '3', 'A', 'B', ' ', ' ',  // Call sign, space padded.
+                                  0x00};                                      // No emergency.
+    for (int i = 0; i < 28; i++) {
+        EXPECT_EQ(msg[i], expected[i]) << "byte " << i;
+    }
+}
+
+TEST(GDL90Utils, TrafficUnknownFieldsAreInvalid) {
+    // Fields never received are sent as "not available", not as stale zeros.
+    ModeSAircraft mode_s(0xA1B2C3);
+    mode_s.WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    UATAircraft uat(0xA1B2C3);
+    uat.WriteBitFlag(UATAircraft::kBitFlagPositionValid, true);
+    uint8_t msgs[2][32];
+    ASSERT_EQ(EncodeTrafficReport(mode_s, msgs[0], sizeof(msgs[0])), 28u);
+    ASSERT_EQ(EncodeTrafficReport(uat, msgs[1], sizeof(msgs[1])), 28u);
+    for (auto& msg : msgs) {
+        EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), 0xFFF);   // Altitude invalid.
+        EXPECT_EQ((msg[14] << 4) | (msg[15] >> 4), 0xFFF);   // Horizontal velocity unavailable.
+        EXPECT_EQ(((msg[15] & 0xF) << 8) | msg[16], 0x800);  // Vertical velocity unavailable.
+        EXPECT_EQ(msg[12] & 0b11, 0);                        // Track not valid.
+        EXPECT_EQ(memcmp(msg + 19, "        ", 8), 0);       // No call sign ("?" in the dictionary): spaces.
+    }
+
+    // GNSS vertical rate is used when there is no baro rate.
+    mode_s.gnss_vertical_rate_fpm = -1280;
+    mode_s.WriteBitFlag(ModeSAircraft::kBitFlagGNSSVerticalRateValid, true);
+    ASSERT_EQ(EncodeTrafficReport(mode_s, msgs[0], sizeof(msgs[0])), 28u);
+    EXPECT_EQ(((msgs[0][15] & 0xF) << 8) | msgs[0][16], 0xFEC);  // -20 x 64 fpm.
+}
+
+TEST(GDL90Utils, TrafficCallsignCharacters) {
+    // Only 0-9, A-Z and space go out; the rest of the field is spaces.
+    ModeSAircraft ac(0xA1B2C3);
+    strcpy(ac.callsign, "AB#1");  // '#' marks an invalid Mode S callsign character.
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(memcmp(msg + 19, "AB 1    ", 8), 0);
+}
+
+TEST(GDL90Utils, UATTrafficEmergencyCode) {
+    UATAircraft ac(0xA1B2C3);
+    ac.emergency_priority_status = UATAircraft::kEmergencyStatusMinimumFuel;
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[27] >> 4, GDL90Reporter::GDL90TargetReportData::kEmergencyPriorityCodeMinimumFuel);
+    ac.emergency_priority_status = UATAircraft::kEmergencyStatusReserved;
+    ASSERT_EQ(EncodeTrafficReport(ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[27] >> 4, 0);
+}
+
+TEST(GDL90Utils, HeartbeatTimestampWrapsAtOneDay) {
+    uint8_t buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
+    uint8_t msg[16];
+    gdl90.utc_timing_is_valid = false;
+    uint16_t len = gdl90.WriteGDL90HeartbeatMessage(buf, sizeof(buf), 2 * 86400 + 0x11234, 0, 0);  // 0x11234 = 70196 s.
+    ASSERT_EQ(DecodeGDL90Frame(buf, len, msg, sizeof(msg)), 7u);
+    EXPECT_EQ(msg[2] & 0x81, 0x80);  // Timestamp bit 16 set, UTC OK clear.
+    EXPECT_EQ(msg[3] | (msg[4] << 8), 0x1234);
+}
+
+// #470 and #489 together: after a TC 0 report without position or altitude, a tracked target keeps its misc nibble
+// (airborne, updated, true track) and sends position, NIC and altitude as not available. Frames are from bench address
+// 0xBEE001 (see the ValidityFlags tests).
+TEST(GDL90Utils, ModeSTrafficAfterNoPositionReport) {
+    AircraftDictionary dictionary;
+    auto ingest = [&](const char* hex) {
+        DecodedModeSPacket packet(hex);
+        ASSERT_TRUE(packet.is_valid);
+        dictionary.IngestDecodedModeSPacket(packet);
+    };
+    ingest("8DBEE00199086519302C005D7BEE");  // Airborne velocity with a baro rate of +640 fpm.
+    ModeSAircraft* ac =
+        dictionary.GetAircraftPtr<ModeSAircraft>(Aircraft::ICAOToUID(0xBEE001, Aircraft::kAircraftTypeModeS), false);
+    ASSERT_NE(ac, nullptr);
+    ac->SetAirGroundFromADSB(true, get_time_since_boot_ms());
+    ac->latitude_awb = DegToAWB(37.5f);
+    ac->longitude_awb = DegToAWB(-122.3f);
+    ac->navigation_integrity_category = static_cast<ADSBTypes::NICRadiusOfContainment>(8);
+    ac->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    ingest("8DBEE001001F00000000007564DC");  // TC 0 with altitude 5000 ft.
+    ac->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    uint8_t msg[32];
+    ASSERT_EQ(EncodeTrafficReport(*ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[12] & 0xF, 0x9);  // Airborne, updated, true track.
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), (5000 + 1000) / 25);
+    EXPECT_EQ(msg[13] >> 4, 8);
+    EXPECT_EQ(((msg[15] & 0xF) << 8) | msg[16], 10);  // +640 fpm.
+
+    ingest("8DBEE0010000000000000045AB65");  // TC 0 without altitude.
+    ingest("8DBEE001990865193000002B65E7");  // Velocity without a vertical rate.
+    ASSERT_FALSE(ac->HasBitFlag(ModeSAircraft::kBitFlagPositionValid));
+    ASSERT_EQ(EncodeTrafficReport(*ac, msg, sizeof(msg)), 28u);
+    EXPECT_EQ(msg[12] & 0xF, 0x9);  // Still airborne, updated, true track.
+    for (int i = 5; i <= 10; i++) EXPECT_EQ(msg[i], 0) << "latitude / longitude byte " << i;
+    EXPECT_EQ(msg[13] >> 4, 0);                          // NIC.
+    EXPECT_EQ((msg[11] << 4) | (msg[12] >> 4), 0xFFF);   // Altitude.
+    EXPECT_EQ(((msg[15] & 0xF) << 8) | msg[16], 0x800);  // Vertical rate.
+    EXPECT_NE((msg[14] << 4) | (msg[15] >> 4), 0xFFF);   // Speed is still valid.
 }

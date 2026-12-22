@@ -1,6 +1,8 @@
 #include <cstring>  // For memcpy.
 
 #include "aircraft_dictionary.hh"
+#include "awb_test_utils.hh"
+#include "hal_god_powers.hh"
 #include "gtest/gtest.h"
 #include "mavlink_utils.hh"
 
@@ -98,4 +100,103 @@ TEST(MAVLinkUtils, HeartbeatFrameMAVLink1) {
     uint8_t buf[MAVLINK_MAX_PACKET_LEN];
     ASSERT_EQ(FrameHeartbeat(true, buf), sizeof(expected));
     EXPECT_EQ(memcmp(buf, expected, sizeof(expected)), 0);
+}
+
+// Values marked invalid are flagged as such (issue #470).
+TEST(MAVLinkUtils, ModeSValidityFlags) {
+    ModeSAircraft aircraft;
+    aircraft.baro_altitude_ft = 5000;
+    aircraft.baro_vertical_rate_fpm = 640;
+    const uint16_t kFlags = ADSB_FLAGS_VALID_COORDS | ADSB_FLAGS_VALID_ALTITUDE | ADSB_FLAGS_VERTICAL_VELOCITY_VALID;
+    EXPECT_EQ(ModeSAircraftToMAVLINKADSBVehicleMessage(aircraft).flags & kFlags, 0);
+
+    aircraft.WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+    aircraft.WriteBitFlag(ModeSAircraft::kBitFlagBaroAltitudeValid, true);
+    aircraft.WriteBitFlag(ModeSAircraft::kBitFlagBaroVerticalRateValid, true);
+    EXPECT_EQ(ModeSAircraftToMAVLINKADSBVehicleMessage(aircraft).flags & kFlags, kFlags);
+}
+
+TEST(MAVLinkUtils, ADSLAircraftToADSBVehicle) {
+    set_time_since_boot_ms(10000);
+    ADSLAircraft aircraft(ADSLAircraft::AddressToUID(0xBEE001, DecodedADSLPacket::kAddressMappingICAO));
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagPositionValid, true);
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid, true);
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagDirectionValid, true);
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid, true);
+    aircraft.WriteBitFlag(ADSLAircraft::kBitFlagGNSSVerticalRateValid, true);
+    aircraft.latitude_awb = DegToAWB(46.5);
+    aircraft.longitude_awb = DegToAWB(7.25);
+    aircraft.gnss_altitude_ft = 3281;  // 1000 m.
+    aircraft.direction_deg = 123.45f;
+    aircraft.speed_kts = 97;  // 49.9 m/s, sent in whole m/s as for Mode S and UAT.
+    aircraft.gnss_vertical_rate_fpm = -197;
+    aircraft.category = DecodedADSLPacket::kCategoryGlider;
+    aircraft.last_message_timestamp_ms = 8000;
+
+    mavlink_adsb_vehicle_t msg = ADSLAircraftToMAVLINKADSBVehicleMessage(aircraft);
+    EXPECT_EQ(msg.ICAO_address, 0xBEE001u);  // ICAO address mapping: the plain address.
+    EXPECT_NEAR(msg.lat, 465000000, 2);
+    EXPECT_NEAR(msg.lon, 72500000, 2);
+    EXPECT_NEAR(msg.altitude, 1000000, 1000);  // [mm]
+    EXPECT_EQ(msg.heading, 12345);
+    EXPECT_EQ(msg.hor_velocity, 4900);
+    EXPECT_NEAR(msg.ver_velocity, -100, 2);
+    EXPECT_EQ(msg.altitude_type, ADSB_ALTITUDE_TYPE_GEOMETRIC);
+    EXPECT_EQ(msg.emitter_type, 9);  // ADSB_EMITTER_TYPE_GLIDER.
+    EXPECT_EQ(msg.tslc, 2);
+    EXPECT_EQ(msg.squawk, 0);
+    EXPECT_EQ(msg.callsign[0], '\0');
+    EXPECT_EQ(msg.flags, ADSB_FLAGS_VALID_COORDS | ADSB_FLAGS_VALID_ALTITUDE | ADSB_FLAGS_VALID_HEADING |
+                             ADSB_FLAGS_VALID_VELOCITY | ADSB_FLAGS_VERTICAL_VELOCITY_VALID);
+}
+
+TEST(MAVLinkUtils, ADSLNonICAOAddressKeepsTypeAndMappingBits) {
+    ADSLAircraft flarm(ADSLAircraft::AddressToUID(0xBEE001, DecodedADSLPacket::kAddressMappingFLARM));
+    EXPECT_EQ(ADSLAircraftToMAVLINKADSBVehicleMessage(flarm).ICAO_address, 0x36BEE001u);
+    ADSLAircraft random(ADSLAircraft::AddressToUID(0xBEE001, DecodedADSLPacket::kAddressMappingRandom));
+    EXPECT_EQ(ADSLAircraftToMAVLINKADSBVehicleMessage(random).ICAO_address, 0x30BEE001u);
+    // Nothing valid yet: no flags.
+    EXPECT_EQ(ADSLAircraftToMAVLINKADSBVehicleMessage(random).flags, 0);
+}
+
+TEST(MAVLinkUtils, RemoteIDAircraftToADSBVehicle) {
+    set_time_since_boot_ms(10000);
+    RemoteIDAircraft aircraft(0xBEE042);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid, true);
+    strcpy(aircraft.uas_id, "ADSBEEBENCHB");
+    aircraft.last_message_timestamp_ms = 9500;
+
+    // Basic ID only, as on the bench: identity, no position.
+    mavlink_adsb_vehicle_t msg = RemoteIDAircraftToMAVLINKADSBVehicleMessage(aircraft);
+    EXPECT_EQ(msg.ICAO_address, 0x20BEE042u);  // Remote ID type bits: never an ICAO address.
+    EXPECT_EQ(msg.emitter_type, ADSB_EMITTER_TYPE_UAV);
+    EXPECT_EQ(msg.altitude_type, ADSB_ALTITUDE_TYPE_GEOMETRIC);
+    EXPECT_STREQ(msg.callsign, "EEBENCHB");  // Last 8 characters of the UAS ID.
+    EXPECT_EQ(msg.flags, ADSB_FLAGS_VALID_CALLSIGN);
+    EXPECT_EQ(msg.tslc, 0);
+
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagPositionValid, true);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagGNSSAltitudeValid, true);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagDirectionValid, true);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagHorizontalSpeedValid, true);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagVerticalRateValid, true);
+    aircraft.latitude_awb = DegToAWB(37.5);
+    aircraft.longitude_awb = DegToAWB(-122.25);
+    aircraft.gnss_altitude_ft = 328;  // 100 m.
+    aircraft.direction_deg = 270;
+    aircraft.speed_kts = 10;
+    aircraft.gnss_vertical_rate_fpm = 197;
+    msg = RemoteIDAircraftToMAVLINKADSBVehicleMessage(aircraft);
+    EXPECT_NEAR(msg.lat, 375000000, 2);
+    EXPECT_NEAR(msg.lon, -1222500000, 2);
+    EXPECT_NEAR(msg.altitude, 100000, 1000);
+    EXPECT_EQ(msg.heading, 27000);
+    EXPECT_NEAR(msg.ver_velocity, 100, 2);
+    EXPECT_EQ(msg.flags, ADSB_FLAGS_VALID_COORDS | ADSB_FLAGS_VALID_ALTITUDE | ADSB_FLAGS_VALID_HEADING |
+                             ADSB_FLAGS_VALID_VELOCITY | ADSB_FLAGS_VERTICAL_VELOCITY_VALID |
+                             ADSB_FLAGS_VALID_CALLSIGN);
+
+    // A short UAS ID is used whole.
+    strcpy(aircraft.uas_id, "ABC");
+    EXPECT_STREQ(RemoteIDAircraftToMAVLINKADSBVehicleMessage(aircraft).callsign, "ABC");
 }

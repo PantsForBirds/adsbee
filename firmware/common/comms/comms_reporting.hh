@@ -111,6 +111,16 @@ bool ReportRaw(ReportSink* sinks, uint16_t num_sinks, const CompositeArray::RawP
  */
 bool ReportBeast(const ReportSinkInfo* sinks, uint16_t num_sinks, const CompositeArray::RawPackets& packets);
 
+#ifdef ON_ESP32
+/**
+ * Sends the GPS time sync frame (0xe6) of a new labeled PPS edge to the Beast feeds that agreed on kBeastCapGPSTime,
+ * once per pps_time.seq (BeastReporter::ReportGPSTimeFrame), through the same send path as the other Beast frames.
+ * @param[in] pps_time The RP2040's latest PPSTime (a consistent copy).
+ * @retval False if a send failed.
+ */
+bool ReportGPSTime(const ReportSinkInfo* sinks, uint16_t num_sinks, const ObjectDictionary::PPSTime& pps_time);
+#endif
+
 /**
  * Sends out comma separated aircraft information for each aircraft in the aircraft dictionary.
  * @param[in] sinks Array of ReportSinks to broadcast aircraft information on.
@@ -164,7 +174,8 @@ bool ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks);
 
 /**
  * Reports the aircraft dictionary as EUROCONTROL ASTERIX data blocks: one CAT023 block with the ground station and
- * service status at the start of each round, then CAT021 target reports for the ADS-B aircraft with a position.
+ * service status at the start of each round, then CAT021 target reports for the ADS-B, ADS-L and Remote ID contacts
+ * with a position.
  * @param[in] sinks Array of ReportSinks to send the data blocks on.
  * @param[in] num_sinks Number of ReportSinks in the sinks array.
  * @retval True if successful, false if something broke.

@@ -11,6 +11,8 @@
 #include "pico/stdlib.h"
 #include "spi_coprocessor.hh"
 
+extern GNSSReceiver* gnss;  // The selected GNSS receiver (gnss_interface.hh).
+
 static const CommsManager::ReportSink kReportingSinks[] = {SettingsManager::SerialInterface::kConsole,
                                                            SettingsManager::SerialInterface::kCommsUART,
                                                            SettingsManager::SerialInterface::kGNSSUART};
@@ -71,13 +73,13 @@ bool CommsManager::Update() {
 
         // Calculate how much buffer space the current packets would need.
         uint16_t required_buffer_len = CompositeArray::CalculateRawPacketsBufferLength(
-            &mode_s_packet_reporting_queue, &uat_adsb_packet_reporting_queue, &uat_uplink_packet_reporting_queue);
+            &mode_s_packet_reporting_queue, &sub_ghz_packet_reporting_queue, &uat_uplink_packet_reporting_queue);
 
         // Flush when combined packets from all queues would fill a composite array (maximizes load factor per
         // SPI transaction), or when the max reporting interval has elapsed (guarantees ≤200ms latency).
         bool max_interval_elapsed = (timestamp_ms - last_raw_report_timestamp_ms_) >= kRawReportingMaxIntervalMs;
 
-        if (mode_s_packet_reporting_queue.Length() == 0 && uat_adsb_packet_reporting_queue.Length() == 0 &&
+        if (mode_s_packet_reporting_queue.Length() == 0 && sub_ghz_packet_reporting_queue.Length() == 0 &&
             uat_uplink_packet_reporting_queue.Length() == 0) {
             // No packets: still drive the locally decoded protocols, which send the heartbeats.
             uint8_t no_packets_buf[sizeof(CompositeArray::RawPackets::Header)];
@@ -97,7 +99,7 @@ bool CommsManager::Update() {
 
 bool CommsManager::ForceFlushRawPackets() {
     for (uint16_t i = 0; i < kMaxForceFlushIterations; i++) {
-        if (mode_s_packet_reporting_queue.Length() == 0 && uat_adsb_packet_reporting_queue.Length() == 0 &&
+        if (mode_s_packet_reporting_queue.Length() == 0 && sub_ghz_packet_reporting_queue.Length() == 0 &&
             uat_uplink_packet_reporting_queue.Length() == 0) {
             break;
         }
@@ -105,7 +107,7 @@ bool CommsManager::ForceFlushRawPackets() {
         uint8_t packets_to_report_buf[CompositeArray::RawPackets::kMaxLenBytes] = {0};
         CompositeArray::RawPackets packets_to_report = CompositeArray::PackRawPacketsBuffer(
             packets_to_report_buf, sizeof(packets_to_report_buf), &mode_s_packet_reporting_queue,
-            &uat_adsb_packet_reporting_queue, &uat_uplink_packet_reporting_queue);
+            &sub_ghz_packet_reporting_queue, &uat_uplink_packet_reporting_queue);
         if (esp32.IsEnabled() && packets_to_report.IsValid()) {
             esp32.Write(ObjectDictionary::kAddrCompositeArrayRawPackets, packets_to_report_buf, true,
                         packets_to_report.len_bytes);
@@ -115,7 +117,7 @@ bool CommsManager::ForceFlushRawPackets() {
         UpdateReporting(sinks, num_sinks,
                         &packets_to_report);
     }
-    if (mode_s_packet_reporting_queue.Length() > 0 || uat_adsb_packet_reporting_queue.Length() > 0 ||
+    if (mode_s_packet_reporting_queue.Length() > 0 || sub_ghz_packet_reporting_queue.Length() > 0 ||
         uat_uplink_packet_reporting_queue.Length() > 0) {
         CONSOLE_ERROR("CommsManager::ForceFlushRawPackets", "Reporting queues not fully drained after %d iterations.",
                       kMaxForceFlushIterations);
@@ -250,6 +252,26 @@ void CommsManager::OnUARTIRQ() {
     if (irq_num == UART_IRQ_NUM(comms_manager.config_.gnss_uart_handle)) {
         GNSSReceiver::RxIRQHandler();
     }
+}
+
+void CommsManager::ApplyGNSSUARTBaudRate() {
+    if (gnss != nullptr) {
+        gnss->ApplyBaudRateSetting();
+    } else {
+        uart_set_baudrate(config_.gnss_uart_handle, settings_manager.settings.baud_rates[SettingsManager::kGNSSUART]);
+    }
+}
+
+bool CommsManager::FlushUARTTx(SettingsManager::SerialInterface iface, uint32_t timeout_ms) {
+    UARTTx* uart = GetUARTTx(iface);
+    if (uart == nullptr) return false;
+    uint32_t start_ms = get_time_since_boot_ms();
+    while (!uart->queue.IsEmpty()) {
+        FillUARTTxFIFO(*uart);
+        if (get_time_since_boot_ms() - start_ms > timeout_ms) return false;
+    }
+    uart_tx_wait_blocking(uart->handle);  // At most a FIFO (32 bytes) on the wire.
+    return true;
 }
 
 void CommsManager::FillUARTTxFIFO(UARTTx& uart) {

@@ -7,6 +7,7 @@
 #include <variant>
 
 #include "adsb_types.hh"
+#include "adsl_packet.hh"
 #include "aircraft_dictionary_config.hh"
 #include "altitude_filter.hh"
 #include "geo_utils.hh"
@@ -15,6 +16,7 @@
 #include "json_utils.hh"
 #include "macros.hh"
 #include "mode_s_packet.hh"
+#include "baro_altitude.hh"
 #include "range_map.hh"
 #include "remote_id_packet.hh"
 #ifdef SWARM_RECORDING
@@ -51,7 +53,7 @@ class Aircraft {
         kAircraftTypeModeS = 0,
         kAircraftTypeUAT = 1,
         kAircraftTypeRemoteID = 2,  // Broadcast Remote ID (ASTM F3411) drone, received over BLE / WiFi on the ESP32.
-        // TODO: Add FLARM, ADS-L, etc.
+        kAircraftTypeADSL = 3,      // ADS-L (EASA ADS-L 4 SRD-860) sender, received on the sub-GHz radio.
     };
 
     virtual ~Aircraft() = default;
@@ -69,6 +71,8 @@ class Aircraft {
                 return (icao_address & ~kAircraftTypeMask) | (kAircraftTypeUAT << kAircraftTypeShiftBits);
             case kAircraftTypeRemoteID:
                 return (icao_address & ~kAircraftTypeMask) | (kAircraftTypeRemoteID << kAircraftTypeShiftBits);
+            case kAircraftTypeADSL:
+                return (icao_address & ~kAircraftTypeMask) | (kAircraftTypeADSL << kAircraftTypeShiftBits);
             default:
                 // We can't print here or else we cause a circular dependency with comms.hh.
                 // CONSOLE_ERROR("Aircraft::ICAOToUID", "Invalid aircraft type %d for ICAO address 0x%lx.", type,
@@ -113,8 +117,8 @@ class Aircraft {
     uint32_t last_position_update_ms = 0;
     uint32_t last_velocity_update_ms = 0;  // Local time of the last velocity, 0 until one arrives.
 
-    float latitude_deg = 0.0f;
-    float longitude_deg = 0.0f;
+    uint32_t latitude_awb = 0;   // AWB, see geo_utils.hh.
+    uint32_t longitude_awb = 0;  // AWB.
 
     int32_t baro_altitude_ft = 0;
     int32_t gnss_altitude_ft = 0;
@@ -187,8 +191,8 @@ class ModeSAircraft : public Aircraft {
         kBitFlagAlert = 17,                     // Aircraft is indicating an alert.
         kBitFlagTCASRA = 18,                    // Indicates a TCAS resolution advisory is active.
         kBitFlagIsNonTransponder = 19,          // Reported address type is a DF18 one (GetAddressType()).
-        kBitFlagReserved0 = 20,
-        kBitFlagReserved1 = 21,
+        kBitFlagSignalStrengthSaturated = 20,   // last_message_signal_strength_dbm is a saturation level (or more).
+        kBitFlagSignalStrengthValid = 21,       // A message had a signal strength reading.
         kBitFlagReserved2 = 22,
         // Flags after kBitFlagUpdatedBaroAltitude are cleared at the end of every reporting interval.
         kBitFlagUpdatedBaroAltitude = 23,
@@ -394,6 +398,13 @@ class ModeSAircraft : public Aircraft {
      * Set or clear a bit on the Aircraft.
      */
     inline void WriteBitFlag(BitFlag bit, bool value) { value ? flags |= (0b1 << bit) : flags &= ~(0b1 << bit); }
+    // Keeps a packet's signal strength; a packet without a reading keeps the last one.
+    inline void RecordSignalStrength(const RawModeSPacket& raw) {
+        if (raw.sigs_dbm == INT16_MIN) return;
+        last_message_signal_strength_dbm = raw.sigs_dbm;
+        WriteBitFlag(kBitFlagSignalStrengthValid, true);
+        WriteBitFlag(kBitFlagSignalStrengthSaturated, (raw.flags & RawModeSPacket::kFlagSigsSaturated) != 0);
+    }
 
     /**
      * Air/ground from an ADS-B position or velocity message. A change clears the CPR packets, since airborne and
@@ -426,6 +437,12 @@ class ModeSAircraft : public Aircraft {
     bool SetAirGroundFromModeS(bool airborne, int32_t altitude_ft, uint32_t timestamp_ms);
 
     /**
+     * Apply a decoded barometric altitude. A not available or invalid one (kAltitudeDecodeErrorInvalid or below) keeps
+     * the last value and marks it, and a GNSS altitude derived from it, invalid.
+     */
+    void SetBaroAltitude(int32_t altitude_ft);
+
+    /**
      * Write a value for a NIC supplement bit. Used to piece together a NIC from separate messages, so that the NIC can
      * be determined based on a received TypeCode.
      * @param[in] bit NIC supplement bit to write.
@@ -441,7 +458,7 @@ class ModeSAircraft : public Aircraft {
 
     uint32_t flags = 0b0;
 
-    int16_t last_message_signal_strength_dbm = 0;  // Voltage of RSSI signal during message receipt.
+    int16_t last_message_signal_strength_dbm = 0;  // Last message with a reading, in dBm (kBitFlagSignalStrengthValid).
     int16_t last_message_signal_quality_db = 0;    // Ratio of RSSI to noise floor during message receipt.
     uint32_t last_track_update_timestamp_ms = 0;   // Timestamp of the last time that the position was updated.
     Metrics metrics;
@@ -533,7 +550,8 @@ class ModeSAircraft : public Aircraft {
     bool ApplySurfacePositionMessage(const ModeSADSBPacket& packet, uint32_t ref_lat_awb32, uint32_t ref_lon_awb32,
                                      bool filter_cpr_position = true, bool ref_position_valid = true);
     bool ApplyAirbornePositionMessage(const ModeSADSBPacket& packet, bool filter_cpr_position = true);
-    // TC = 0: sent in place of a position message while the aircraft has no position. Applies the altitude, if any.
+    // TC = 0: sent in place of a position message while the aircraft has no position. Marks the position invalid and
+    // applies the altitude.
     bool ApplyNoPositionMessage(const ModeSADSBPacket& packet);
     bool ApplyAirborneVelocitiesMessage(const ModeSADSBPacket& packet);
     bool ApplyAircraftStatusMessage(const ModeSADSBPacket& packet);
@@ -541,6 +559,9 @@ class ModeSAircraft : public Aircraft {
     bool ApplyAircraftOperationStatusMessage(const ModeSADSBPacket& packet);
 
    private:
+    // Applies the barometric altitude subfield of a TC = 0 or TC = 9-18 message.
+    void ApplyADSBBaroAltitude(const ModeSADSBPacket& packet);
+
     bool adsb_air_ground_heard_ = false;  // An ADS-B message has given air/ground (last_adsb_air_ground_ms is set).
     bool air_ground_known_ = false;       // An ADS-B message or Mode S reply has given air/ground.
 
@@ -568,7 +589,7 @@ class ModeSAircraft : public Aircraft {
 
 #ifdef FILTER_CPR_POSITIONS
     // Position in Angular Weighted Binary. This gets set to a candidate position which may not match the actual
-    // displayed latitude_deg and logitude_deg. Format is in AWB to enable fast fixed point operations for screening
+    // displayed latitude_awb and longitude_awb. Format is in AWB to enable fast fixed point operations for screening
     // candidate positions.
     uint32_t last_filter_received_timestamp_ms_ =
         0;  // received_timestamp_ms for the last packet that was fed to the filter.
@@ -814,7 +835,7 @@ class UATAircraft : public Aircraft {
 
 #ifdef FILTER_CPR_POSITIONS
     // Position in Angular Weighted Binary. This gets set to a candidate position which may not match the actual
-    // displayed latitude_deg and logitude_deg. Format is in AWB to enable fast fixed point operations for screening
+    // displayed latitude_awb and longitude_awb. Format is in AWB to enable fast fixed point operations for screening
     // candidate positions.
     uint32_t last_filter_received_timestamp_ms_ =
         0;  // received_timestamp_ms for the last packet that was fed to the filter.
@@ -910,9 +931,114 @@ class RemoteIDAircraft : public Aircraft {
 
     int32_t height_above_takeoff_ft = 0;  // UA height above takeoff or ground per height_type. Valid iff flag set.
 
-    float operator_latitude_deg = 0.0f;
-    float operator_longitude_deg = 0.0f;
+    uint32_t operator_latitude_awb = 0;  // AWB.
+    uint32_t operator_longitude_awb = 0;
     int32_t operator_altitude_geo_ft = 0;  // Operator (System message) geometric altitude, WGS84.
+
+    Metrics metrics;
+
+   private:
+    Metrics metrics_counter_;
+};
+
+/**
+ * ADS-L (EASA ADS-L 4 SRD-860) sender, from Traffic and Status payloads.
+ *
+ * UID: the 24-bit sender address, with the address mapping table entry (AMT: random, ICAO, FLARM, OGN, ...) in the
+ * address qualifier bits. AMT 15 and up (manufacturer page 6 and the reserved values) share qualifier 15.
+ */
+class ADSLAircraft : public Aircraft {
+   public:
+    static constexpr uint8_t kMaxAddressQualifier = 0xF;
+
+    enum BitFlag : uint32_t {
+        kBitFlagIsAirborne = 0,
+        kBitFlagPositionValid = 1,
+        kBitFlagDirectionValid = 2,
+        kBitFlagHorizontalSpeedValid = 3,
+        kBitFlagGNSSAltitudeValid = 4,
+        kBitFlagGNSSVerticalRateValid = 5,
+        kBitFlagBaroAltitudeValid = 6,  // ADS-L has no barometric altitude; never set.
+        kBitFlagRelayed = 7,            // Last Traffic payload was relayed on behalf of the sender.
+        kBitFlagStatusValid = 8,        // A Status payload has been received.
+        kBitFlagNumFlagBits
+    };
+
+    struct Metrics {
+        uint16_t valid_frames = 0;  // Valid ADS-L packets from this sender this reporting interval.
+    };
+
+    /**
+     * UID for a sender: 24-bit address, AMT in the qualifier bits.
+     */
+    static inline uint32_t AddressToUID(uint32_t address, uint8_t address_mapping) {
+        uint32_t qualifier = address_mapping < kMaxAddressQualifier ? address_mapping : kMaxAddressQualifier;
+        return ICAOToUID((address & 0xFFFFFF) | (qualifier << kAddressQualifierBitShift), kAircraftTypeADSL);
+    }
+
+    /**
+     * @param[in] address_in 24-bit address with the AMT (capped at 15) in the address qualifier bits, as in the UID.
+     */
+    ADSLAircraft(uint32_t address_in)
+        : address(address_in & 0xFFFFFF),
+          address_mapping((address_in & kAddressQualifierMask) >> kAddressQualifierBitShift) {}
+    ADSLAircraft() {}
+
+    inline uint32_t GetUID() const { return AddressToUID(address, address_mapping); }
+
+    inline void UpdateMetrics() {
+        metrics = metrics_counter_;
+        metrics_counter_ = Metrics();
+    }
+
+    inline bool HasBitFlag(BitFlag bit) const { return flags & (0b1 << bit) ? true : false; }
+    inline void WriteBitFlag(BitFlag bit, bool value) { value ? flags |= (0b1 << bit) : flags &= ~(0b1 << bit); }
+    inline void IncrementNumFramesReceived() {
+        metrics_counter_.valid_frames++;
+        num_frames_received++;
+    }
+
+    /**
+     * Updates the aircraft from a decoded Traffic payload.
+     */
+    void ApplyTraffic(const DecodedADSLPacket &packet);
+
+    /**
+     * ADS-B emitter category (DO-260B / GDL90 table) for the ADS-L aircraft category.
+     */
+    ADSBTypes::EmitterCategory GetEmitterCategory() const;
+
+    // Only a reported on-ground state counts: senders may leave the flight state undefined in flight.
+    inline bool IsOnGround() const { return flight_state == DecodedADSLPacket::kFlightStateOnGround; }
+
+    /**
+     * DO-260B NACp from the ADS-L horizontal accuracy code (spec G.1.14): 1 (< 0.5 NM) .. 7 (< 3 m) map to 5 .. 11.
+     */
+    inline uint8_t GetNACp() const { return horizontal_accuracy ? horizontal_accuracy + 4 : 0; }
+
+    /**
+     * DO-260B NIC from the ADS-L navigation integrity code (spec G.1.13): 2 (< 20 NM) .. 12 (< 7.5 m) map to 1 .. 11.
+     */
+    inline uint8_t GetNIC() const { return navigation_integrity >= 2 && navigation_integrity <= 12 ? navigation_integrity - 1 : 0; }
+
+    uint32_t flags = 0b0;
+    uint32_t address = 0;          // 24-bit sender address.
+    uint32_t num_frames_received = 0;  // Valid frames since the aircraft was added, never reset.
+    uint8_t address_mapping = 0;   // DecodedADSLPacket::AddressMapping.
+    uint8_t category = 0;          // DecodedADSLPacket::AircraftCategory.
+    uint8_t flight_state = 0;      // DecodedADSLPacket::FlightState.
+    uint8_t emergency = 0;         // DecodedADSLPacket::EmergencyStatus.
+    uint8_t protocol_version = 0;  // Network header version of the last packet.
+    uint8_t max_protocol_version = 0;  // From the Status payload.
+    uint8_t navigation_integrity = 0;  // NIC equivalent (spec G.1.13).
+    uint8_t horizontal_accuracy = 0;   // NACp equivalent.
+    uint8_t vertical_accuracy = 0;     // GVA equivalent.
+    uint8_t velocity_accuracy = 0;     // NACv equivalent.
+    uint8_t source_integrity_level = 0;
+    uint8_t design_assurance = 0;
+    uint8_t channel = RawADSLPacket::kChannelUnknown;  // RawADSLPacket::Channel of the last packet.
+    int8_t last_message_signal_strength_dbm = 0;
+    int8_t last_message_signal_quality_bits = 0;  // Manchester erasures repaired in the last packet.
 
     Metrics metrics;
 
@@ -987,7 +1113,7 @@ class AircraftDictionary {
     static constexpr uint32_t kPositionFilterDeadbandMeters = 20e3;
 #endif
 
-    typedef std::variant<ModeSAircraft, UATAircraft, RemoteIDAircraft> AircraftEntry;
+    typedef std::variant<ModeSAircraft, UATAircraft, RemoteIDAircraft, ADSLAircraft> AircraftEntry;
 
     // Ensure that valid variant indices matche the AircraftType enum value so that we can use them interchangeably.
     static_assert(
@@ -1002,6 +1128,10 @@ class AircraftDictionary {
     // which costs kMaxNumAircraft * delta bytes on each). If this fails, trim RemoteIDAircraft's fields.
     static_assert(sizeof(RemoteIDAircraft) <= sizeof(ModeSAircraft),
                   "RemoteIDAircraft must not exceed ModeSAircraft or it grows the AircraftEntry pool on both MCUs.");
+    static_assert(std::is_same_v<std::variant_alternative_t<Aircraft::kAircraftTypeADSL, AircraftEntry>, ADSLAircraft>,
+                  "ADSLAircraft variant index must match Aircraft::kAircraftTypeADSL");
+    static_assert(sizeof(ADSLAircraft) <= sizeof(ModeSAircraft),
+                  "ADSLAircraft must not exceed ModeSAircraft or it grows the AircraftEntry pool on both MCUs.");
 
     struct AircraftDictionaryConfig {
         uint32_t aircraft_prune_interval_ms = 60e3;
@@ -1060,11 +1190,38 @@ class AircraftDictionary {
         uint16_t num_mode_s_aircraft = 0;
         uint16_t num_uat_aircraft = 0;
         uint16_t num_remote_id_aircraft = 0;
+        uint16_t num_adsl_aircraft = 0;
 
         uint16_t raw_remote_id_frames = 0;    // Remote ID advertisements received (pre-decode).
         uint16_t valid_remote_id_frames = 0;  // Remote ID advertisements that decoded successfully.
 
+        uint16_t raw_adsl_frames = 0;    // ADS-L receptions after a sync word.
+        uint16_t valid_adsl_frames = 0;  // ADS-L packets that passed the CRC.
+
         uint16_t corrected_frames[kNumCorrectionKinds] = {0};  // By CorrectionKind.
+
+        /**
+         * Takes the counts that only the RP2040 measures (1090 demodulation, raw Mode S frames by source, sub-GHz
+         * frames, bit corrections) from the RP2040's metrics. Everything else, decoded on this processor, stays.
+         * @param[in] rp2040 The RP2040's latest aircraft dictionary metrics.
+         */
+        void TakeRP2040Counts(const Metrics& rp2040) {
+            demods_1090 = rp2040.demods_1090;
+            raw_squitter_frames = rp2040.raw_squitter_frames;
+            raw_extended_squitter_frames = rp2040.raw_extended_squitter_frames;
+            for (uint16_t i = 0; i < kMaxNumSources; i++) {
+                demods_1090_by_source[i] += rp2040.demods_1090_by_source[i];
+                raw_squitter_frames_by_source[i] += rp2040.raw_squitter_frames_by_source[i];
+                raw_extended_squitter_frames_by_source[i] += rp2040.raw_extended_squitter_frames_by_source[i];
+            }
+            raw_uat_adsb_frames = rp2040.raw_uat_adsb_frames;
+            valid_uat_adsb_frames = rp2040.valid_uat_adsb_frames;
+            raw_uat_uplink_frames = rp2040.raw_uat_uplink_frames;
+            valid_uat_uplink_frames = rp2040.valid_uat_uplink_frames;
+            raw_adsl_frames = rp2040.raw_adsl_frames;
+            valid_adsl_frames = rp2040.valid_adsl_frames;
+            for (uint16_t i = 0; i < kNumCorrectionKinds; i++) corrected_frames[i] = rp2040.corrected_frames[i];
+        }
 
         /**
          * Formats the metrics dictionary into a JSON packet with the following structure.
@@ -1118,11 +1275,17 @@ class AircraftDictionary {
                                       ", \"raw_remote_id_frames\": %u, \"valid_remote_id_frames\": %u",
                                       raw_remote_id_frames, valid_remote_id_frames);
 
+            // Add ADS-L stats.
+            chars_written += snprintf(buf + chars_written, buf_len - chars_written,
+                                      ", \"raw_adsl_frames\": %u, \"valid_adsl_frames\": %u", raw_adsl_frames,
+                                      valid_adsl_frames);
+
             // Add dictionary stats.
             chars_written +=
                 snprintf(buf + chars_written, buf_len - chars_written,
-                         ", \"num_mode_s_aircraft\": %u, \"num_uat_aircraft\": %u, \"num_remote_id_aircraft\": %u",
-                         num_mode_s_aircraft, num_uat_aircraft, num_remote_id_aircraft);
+                         ", \"num_mode_s_aircraft\": %u, \"num_uat_aircraft\": %u, \"num_remote_id_aircraft\": %u"
+                         ", \"num_adsl_aircraft\": %u",
+                         num_mode_s_aircraft, num_uat_aircraft, num_remote_id_aircraft, num_adsl_aircraft);
             chars_written += snprintf(buf + chars_written, buf_len - chars_written, ", \"corrected_frames\": {");
             for (uint16_t i = 0; i < kNumCorrectionKinds; i++) {
                 chars_written += snprintf(buf + chars_written, buf_len - chars_written, "%s\"%s\": %u", i ? ", " : "",
@@ -1225,6 +1388,21 @@ class AircraftDictionary {
         metrics_counter_.raw_uat_uplink_frames += raw_uat_uplink_frames;
         metrics_counter_.valid_uat_uplink_frames += valid_uat_uplink_frames;
     }
+
+    /**
+     * Records ADS-L receive counts from the sub-GHz radio (raw = after a sync word, valid = CRC passed).
+     */
+    inline void RecordADSLMetrics(uint16_t raw_adsl_frames, uint16_t valid_adsl_frames) {
+        metrics_counter_.raw_adsl_frames += raw_adsl_frames;
+        metrics_counter_.valid_adsl_frames += valid_adsl_frames;
+    }
+
+    /**
+     * Ingests a CRC-checked ADS-L packet: Traffic payloads create or update an ADSLAircraft, Status payloads update an
+     * existing one. Doesn't count metrics (see RecordADSLMetrics).
+     * @retval True if the packet updated an aircraft.
+     */
+    bool IngestADSLPacket(const RawADSLPacket &packet);
 
     /**
      * Mode S Packet Decoding
@@ -1394,8 +1572,8 @@ class AircraftDictionary {
     /**
      * Get the position of the lowest aircraft in the dictionary with a valid GNSS altitude. This can be used to
      * approximate the receiver position.
-     * @param[out] latitude_deg Latitude of the lowest aircraft, in degrees.
-     * @param[out] longitude_deg Longitude of the lowest aircraft, in degrees.
+     * @param[out] latitude_awb Latitude of the lowest aircraft, in AWB.
+     * @param[out] longitude_awb Longitude of the lowest aircraft, in AWB.
      * @param[out] gnss_altitude_ft GNSS altitude of the lowest aircraft, in feet.
      * @param[out] baro_altitude_ft Barometric altitude of the lowest aircraft, in feet.
      * @param[out] heading_deg Heading of the lowest aircraft, in degrees. NAN if not available.
@@ -1403,7 +1581,7 @@ class AircraftDictionary {
      * @retval True if a lowest aircraft was found, false if no aircraft with a valid GNSS altitude exists in the
      * dictionary.
      */
-    bool GetLowestAircraftPosition(float& latitude_deg, float& longitude_deg, int32_t& gnss_altitude_ft,
+    bool GetLowestAircraftPosition(uint32_t& latitude_awb, uint32_t& longitude_awb, int32_t& gnss_altitude_ft,
                                    int32_t& baro_altitude_ft, float& heading_deg, int32_t& speed_kts);
 
     /**
@@ -1413,15 +1591,16 @@ class AircraftDictionary {
      */
     bool ContainsAircraft(uint32_t uid) const;
 
-    // One ICAO address can have up to three entries: Mode S (direct, ADS-R or TIS-B, see ModeSAircraft::AddressType),
-    // UAT ADS-B, and UAT TIS-B/ADS-R. Address-keyed outputs (aircraft JSON, GDL90 traffic, ASTERIX) report one: the
-    // best-ranked entry with a position newer than kPreferredReportPositionFreshMs, else the newest position. 15 s
-    // covers a TIS-B radar scan.
+    // One ICAO address can have up to four entries: Mode S (direct, ADS-R or TIS-B, see ModeSAircraft::AddressType),
+    // UAT ADS-B, UAT TIS-B/ADS-R, and ADS-L with an ICAO address. Address-keyed outputs (aircraft JSON, GDL90 traffic,
+    // ASTERIX) report one: the best-ranked entry with a position newer than kPreferredReportPositionFreshMs, else the
+    // newest position. 15 s covers a TIS-B radar scan.
     static constexpr uint32_t kPreferredReportPositionFreshMs = 15e3;
     enum AddressSourceRank : int8_t {
         kAddressSourceRankDirect = 0,       // DF17, DF18 CF=0, Mode S replies, or UAT ADS-B with an ICAO address.
         kAddressSourceRankRebroadcast = 1,  // 1090 ADS-R (DF18 CF=6) with an ICAO address.
         kAddressSourceRankTISB = 2,         // 1090 TIS-B, or UAT TIS-B/ADS-R, with an ICAO address.
+        kAddressSourceRankADSL = 3,         // ADS-L with an ICAO address (geometric altitude only).
         kAddressSourceRankUnique = -1       // Not an ICAO-addressed entry (Remote ID, track files, anonymous).
     };
 
@@ -1460,8 +1639,8 @@ class AircraftDictionary {
 
     /**
      * Whether a dictionary entry is ownship: an entry that carries ownship's ICAO address (Mode S from ADS-B, ADS-R,
-     * TIS-B or Mode S replies, or UAT ADS-B or TIS-B). Remote ID and entries without an ICAO address (anonymous,
-     * self-assigned, track files) never are, and nothing is for kNoOwnshipICAOAddress.
+     * TIS-B or Mode S replies, UAT ADS-B or TIS-B, or ADS-L with an ICAO address). Remote ID and entries without an
+     * ICAO address (anonymous, self-assigned, track files) never are, and nothing is for kNoOwnshipICAOAddress.
      * @param[in] uid UID of the entry.
      * @param[in] ownship_icao_address From OwnshipICAOAddress().
      */
@@ -1476,6 +1655,8 @@ class AircraftDictionary {
             case Aircraft::kAircraftTypeUAT:
                 return qualifier == UATAircraft::kADSBTargetWithICAO24BitAddress ||
                        qualifier == UATAircraft::kTISBTargetWithICAO24BitAddress;
+            case Aircraft::kAircraftTypeADSL:
+                return qualifier == DecodedADSLPacket::kAddressMappingICAO;
             default:
                 return false;
         }
@@ -1554,10 +1735,10 @@ class AircraftDictionary {
     /**
      * Sets a reference position used when decoding Mode S surface position packets. Should be called whenever the
      * reference position (i.e. the receiver location) changes.
-     * @param[in] latitude_deg Latitude of the reference position, in degrees.
-     * @param[in] longitude_deg Longitude of the reference position, in degrees.
+     * @param[in] latitude_awb Latitude of the reference position, in AWB.
+     * @param[in] longitude_awb Longitude of the reference position, in AWB.
      */
-    void SetReferencePosition(float latitude_deg, float longitude_deg);
+    void SetReferencePosition(uint32_t latitude_awb, uint32_t longitude_awb);
 
     /**
      * Marks the reference position as unavailable. While the reference is invalid, Mode S surface position packets
@@ -1585,10 +1766,7 @@ class AircraftDictionary {
      */
     inline bool ReferencePositionValid() const { return reference_position_valid_; }
 
-    /**
-     * Whether the dictionary measures distance and bearing from this position (latitude and longitude in AWB, as
-     * FloatDegToAWB() gives them for the floats passed to SetReferencePosition()).
-     */
+    // Whether the dictionary measures distance and bearing from this position (AWB).
     inline bool DistanceReferenceIs(uint32_t lat_awb, uint32_t lon_awb) const {
         return reference_position_valid_ && distance_reference_.lat_awb == lat_awb &&
                distance_reference_.lon_awb == lon_awb;
@@ -1612,6 +1790,8 @@ class AircraftDictionary {
     std::pmr::unordered_map<uint32_t, AircraftEntry> dict{&pool_};
 
     Metrics metrics;
+
+    BaroAltitude baro_altitude;  // From the ADS-B aircraft nearby; refilled by Update().
 
     AircraftEntry* lowest_aircraft_entry = nullptr;  // Pointer to the aircraft entry with the lowest valid GNSS
                                                      // altitude. Useful for approximating receiver position.
@@ -1769,14 +1949,12 @@ class AircraftDictionary {
     // update. This ensures that the public metrics struct always has valid data.
     Metrics metrics_counter_;
 
-    // Reference position for decoding Mode S surface position packets, in angular weighted binary format.
-    uint32_t reference_latitude_awb32_ = 0;
-    uint32_t reference_longitude_awb32_ = 0;
     bool reference_position_valid_ = false;  // Set by SetReferencePosition, cleared by ClearReferencePosition.
     int32_t reference_altitude_ft_ = 0;
     bool reference_altitude_valid_ = false;  // Set by SetReferenceAltitudeFt, cleared by ClearReferencePosition.
-    // Receiver position for aircraft distance and bearing. Moving it at all (to another AWB) or clearing it bumps
-    // reference_epoch_, and Update() recomputes every aircraft computed in an older epoch or marked stale by a move.
+    // Receiver position for aircraft distance and bearing and Mode S surface position decoding. Moving it at all (to
+    // another AWB) or clearing it bumps reference_epoch_, and Update() recomputes every aircraft computed in an older
+    // epoch or marked stale by a move.
     // Epoch value that marks an aircraft's distance as stale; reference_epoch_ never takes it.
     static constexpr uint16_t kDistanceEpochStale = UINT16_MAX;
     GeoReference distance_reference_;
@@ -1784,12 +1962,12 @@ class AircraftDictionary {
 
     // Position and validity of an aircraft before a packet is applied, to tell whether its distance needs updating.
     struct PositionSnapshot {
-        float latitude_deg;
-        float longitude_deg;
+        uint32_t latitude_awb;
+        uint32_t longitude_awb;
         bool valid;
         template <typename T>
         static PositionSnapshot Of(const T &aircraft) {
-            return {aircraft.latitude_deg, aircraft.longitude_deg, aircraft.HasBitFlag(T::kBitFlagPositionValid)};
+            return {aircraft.latitude_awb, aircraft.longitude_awb, aircraft.HasBitFlag(T::kBitFlagPositionValid)};
         }
     };
 
@@ -1803,7 +1981,7 @@ class AircraftDictionary {
         PositionSnapshot after = PositionSnapshot::Of(aircraft);
         bool record_in_place = false;
         if constexpr (kRecordsRange<T>) {
-            bool moved = after.latitude_deg != before.latitude_deg || after.longitude_deg != before.longitude_deg;
+            bool moved = after.latitude_awb != before.latitude_awb || after.longitude_awb != before.longitude_awb;
             // Remote ID repeats a hovering drone's position unchanged, so every Location message with one counts.
             bool decoded = std::is_same_v<T, RemoteIDAircraft> ? position_message : !before.valid || moved;
             if (!after.valid) {
@@ -1819,7 +1997,7 @@ class AircraftDictionary {
         if (after.valid != before.valid || (after.valid && aircraft.distance_m == Aircraft::kDistanceUnknown)) {
             UpdateDistanceAndBearing(aircraft, after.valid);
             RecordRange(aircraft);
-        } else if (after.latitude_deg != before.latitude_deg || after.longitude_deg != before.longitude_deg) {
+        } else if (after.latitude_awb != before.latitude_awb || after.longitude_awb != before.longitude_awb) {
             aircraft.distance_reference_epoch = kDistanceEpochStale;
         } else if (record_in_place) {
             // Confirmed or heard again in place. After a receiver move Update() records it with the new distance.
@@ -1908,7 +2086,7 @@ class AircraftDictionary {
     /**
      * Recomputes an aircraft's distance and bearing from the receiver.
      * @param[in,out] aircraft Aircraft to update.
-     * @param[in] position_valid Whether the aircraft's latitude_deg and longitude_deg hold a position.
+     * @param[in] position_valid Whether the aircraft's latitude_awb and longitude_awb hold a position.
      */
     void UpdateDistanceAndBearing(Aircraft &aircraft, bool position_valid);
 

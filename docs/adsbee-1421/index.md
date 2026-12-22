@@ -2,7 +2,7 @@
 
 Receivers in the ADSBee 1421 family are built around an integrated RF transceiver (Semtech LR2021) and low power RF MCU (TI CC1314). These devices offer the smallest form factor, lowest power draw, and lowest cost, with excellent receiver performance that is well suited to aircraft tracking applications.
 
-All receivers offered in the ADSBee 1421 family are capable of dual band reception (Mode S + UAT, including traffic and weather), and are connected via UART.
+All receivers offered in the ADSBee 1421 family are capable of dual band reception (Mode S + UAT, including traffic and weather, or ADS-L), and are connected via UART.
 
 ## m1421
 
@@ -26,5 +26,5 @@ Datasheets are available on GitHub:
 ## Software
 
 - [ADSBee 1421 / m1421 firmware](https://github.com/PantsForBirds/adsbee/blob/main/firmware/adsbee_1421/README.md), including reflashing over UART
-- [ADSBee m1421 web console](https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1421_console/README.md)
+- [ADSBee 1421 Web Console](https://adsbee.aero/console/1421): terminal, settings, firmware updates and a live map in Chrome or Edge, over the ADSBee 1421 Programmer ([source](https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1421_console/README.md))
 - [Building the firmware](https://github.com/PantsForBirds/adsbee/blob/main/firmware/README.md)

@@ -8,6 +8,8 @@
 #include "crc.hh"
 #include "macros.hh"
 #include "altitude_filter.hh"
+#include "geo_utils.hh"  // FloatDegToAWB
+#include "settings/gnss_settings_options.hh"
 #include "unit_conversions.hh"  // DeciNmToMeters
 #include "stdio.h"
 #include "stdlib.h"  // for strtoull
@@ -17,7 +19,7 @@
 #endif
 
 // Change this when settings format changes! A mismatched version resets all settings to factory defaults on boot.
-static constexpr uint32_t kSettingsVersion = 8;
+static constexpr uint32_t kSettingsVersion = 10;
 static constexpr uint32_t kDeviceInfoVersion = 2;
 
 // Leading word of a valid settings blob. Deliberately not 0x00000000 or 0xFFFFFFFF so that blank,
@@ -25,7 +27,7 @@ static constexpr uint32_t kDeviceInfoVersion = 2;
 // struct. Paired with the trailing CRC32; see SettingsManager::Settings::IsValid().
 static constexpr uint32_t kSettingsMagic = 0x14215E77;
 
-class SettingsManager {
+class SettingsManager : public GNSSSettingsOptions {
    public:
     // Serial Interface enum and string conversion array.
     enum SerialInterface : uint16_t { kConsole = 0, kNumSerialInterfaces };
@@ -70,10 +72,12 @@ class SettingsManager {
     };
 
     // Mode setting for the Sub-GHz radio (AT+SUBG_MODE). Values are flash-persisted: append new modes, don't
-    // renumber. Future sub-GHz protocols (e.g. ADS-L, FLARM) get added here.
+    // renumber.
     enum SubGHzRadioMode : uint8_t {
-        kSubGHzRadioModeUATRx = 0,      // UAT (978MHz): ADS-B + ground uplink reception.
-        kSubGHzRadioModeUATRxNoUplink,  // UAT (978MHz): ADS-B only, uplink sync word disabled at the RF core.
+        kSubGHzRadioModeUATRx = 0,       // UAT (978MHz): ADS-B + ground uplink reception.
+        kSubGHzRadioModeUATRxNoUplink,   // UAT (978MHz): ADS-B only, uplink sync word disabled at the RF core.
+        kSubGHzRadioModeADSLRx868_2MHz,  // ADS-L M-band receiver on 868.2 MHz.
+        kSubGHzRadioModeADSLRx868_4MHz,  // ADS-L M-band receiver on 868.4 MHz.
         kNumSubGHzRadioModes
     };
     static const char kSubGHzModeStrs[kNumSubGHzRadioModes][kSubGHzModeStrMaxLen];
@@ -102,8 +106,8 @@ class SettingsManager {
         static const char kPositionSourceStrs[kNumPositionSources][kPositionSourceStrMaxLen];
 
         PositionSource source = kPositionSourceLowestAircraft;
-        float latitude_deg = 0.0;      // Degrees, WGS84
-        float longitude_deg = 0.0;     // Degrees, WGS84
+        uint32_t latitude_awb = 0;   // WGS84, AWB (see geo_utils.hh)
+        uint32_t longitude_awb = 0;  // WGS84, AWB
         // Feet. GNSS source: above MSL (GGA altitude). Aircraft sources: the aircraft's geometric altitude, which
         // ADS-B references to the WGS-84 ellipsoid. Fixed source: as entered.
         int32_t gnss_altitude_ft = 0;
@@ -148,6 +152,11 @@ class SettingsManager {
         // Single source of truth for the console boot baud rate: CommsManagerConfig defaults to this,
         // and Apply() falls back to it if the stored rate isn't whitelisted.
         static constexpr uint32_t kDefaultUARTBaudRate = 1000000;
+        // GNSS UART (AT+BAUD_RATE=GNSS_UART). A u-blox MAX-M10S is commanded to this rate. The maximum keeps the
+        // byte rate the UART interrupt and parser add next to the radios low.
+        static constexpr uint32_t kDefaultGNSSUARTBaudrate = 115200;
+        static constexpr uint32_t kMinGNSSUARTBaudrate = 4800;
+        static constexpr uint32_t kMaxGNSSUARTBaudrate = 115200;
 
         // Network-related string length constants. The 1421 has no network interfaces, but
         // common/coprocessor/object_dictionary.hh (pulled in via spi_coprocessor_packet.hh from
@@ -218,7 +227,13 @@ class SettingsManager {
         // lights them).
         bool led_enabled = true;
 
-        // AT+UAT_STRICT_TIMING, added in version 8: true sets imprecise UAT sync stamps to 0 (unstamped).
+        // GNSS receiver on pads 12-14 (AT+GNSS, AT+BAUD_RATE=GNSS_UART), added in version 9.
+        bool gnss_enabled = false;
+        GNSSReceiverType gnss_receiver_type = kGNSSReceiverNone;
+        bool gnss_notify = false;
+        uint32_t gnss_uart_baud_rate = kDefaultGNSSUARTBaudrate;
+
+        // AT+UAT_STRICT_TIMING, added in version 10: true sets imprecise UAT sync stamps to 0 (unstamped).
         bool uat_strict_timing = false;
 
         // Integrity check over every preceding byte. Must stay the last member; stamped by Stamp().
@@ -273,29 +288,38 @@ class SettingsManager {
 
     // Older settings versions are today's fields up to a cutoff, then the CRC. Version 6 appended
     // filter_distance_enabled, filter_distance_deci_nm, asterix_sac, asterix_sic and filter_altitude_*; version 7
-    // appended led_enabled; version 8 appended uat_strict_timing.
+    // appended led_enabled. Version 8 holds the receiver latitude and longitude as AWB instead of float degrees, in
+    // the same bytes. Version 9 appended the gnss_* fields; version 10 appended uat_strict_timing.
     static constexpr uint16_t kVersion5SettingsSize = 62;
     static constexpr uint16_t kVersion6SettingsSize = 78;
     static constexpr uint16_t kVersion7SettingsSize = 79;
-    static_assert(kSettingsVersion == 8 &&
+    static constexpr uint16_t kVersion8SettingsSize = 79;
+    static constexpr uint16_t kVersion9SettingsSize = 86;
+    static_assert(kSettingsVersion == 10 &&
                       offsetof(Settings, filter_distance_enabled) == kVersion5SettingsSize - sizeof(uint32_t) &&
                       offsetof(Settings, led_enabled) == kVersion6SettingsSize - sizeof(uint32_t) &&
-                      offsetof(Settings, uat_strict_timing) == kVersion7SettingsSize - sizeof(uint32_t) &&
-                      sizeof(Settings) == kVersion7SettingsSize + 1,
+                      offsetof(Settings, gnss_enabled) == kVersion8SettingsSize - sizeof(uint32_t) &&
+                      offsetof(Settings, uat_strict_timing) == kVersion9SettingsSize - sizeof(uint32_t) &&
+                      sizeof(Settings) == kVersion9SettingsSize + 1,
                   "Settings changed: update MigrateFromOlderVersion.");
 
     /**
-     * Converts a version 5, 6 or 7 settings blob, so a firmware update keeps the user's settings. Fields added since
+     * Converts a version 5 to 9 settings blob, so a firmware update keeps the user's settings. Fields added since
      * take their defaults.
      * @param[in] blob Stored bytes, at least sizeof(Settings) long.
      * @param[out] out Migrated and stamped settings. Untouched unless the blob is an intact older blob.
-     * @retval Version migrated from, or 0 if the blob is not an intact version 5, 6 or 7 blob.
+     * @retval Version migrated from, or 0 if the blob is not an intact version 5 to 9 blob.
      */
     static uint32_t MigrateFromOlderVersion(const uint8_t *blob, Settings &out) {
         static constexpr struct {
             uint32_t version;
             uint16_t size;
-        } kOlderVersions[] = {{5, kVersion5SettingsSize}, {6, kVersion6SettingsSize}, {7, kVersion7SettingsSize}};
+            bool float_degrees;  // Receiver latitude and longitude in float degrees.
+        } kOlderVersions[] = {{5, kVersion5SettingsSize, true},
+                              {6, kVersion6SettingsSize, true},
+                              {7, kVersion7SettingsSize, true},
+                              {8, kVersion8SettingsSize, false},
+                              {9, kVersion9SettingsSize, false}};
         uint32_t magic, version;
         memcpy(&magic, blob, sizeof(magic));
         memcpy(&version, blob + sizeof(magic), sizeof(version));
@@ -314,6 +338,17 @@ class SettingsManager {
             }
             out = Settings();
             memcpy(static_cast<void *>(&out), blob, field_bytes);
+            if (!older.float_degrees) {
+                out.Stamp();
+                return older.version;
+            }
+            float latitude_deg, longitude_deg;
+            const size_t lat_offset = offsetof(Settings, rx_position) + offsetof(RxPosition, latitude_awb);
+            const size_t lon_offset = offsetof(Settings, rx_position) + offsetof(RxPosition, longitude_awb);
+            memcpy(&latitude_deg, blob + lat_offset, sizeof(latitude_deg));
+            memcpy(&longitude_deg, blob + lon_offset, sizeof(longitude_deg));
+            out.rx_position.latitude_awb = FloatDegToAWB(latitude_deg);
+            out.rx_position.longitude_awb = FloatDegToAWB(longitude_deg);
             out.Stamp();
             return older.version;
         }

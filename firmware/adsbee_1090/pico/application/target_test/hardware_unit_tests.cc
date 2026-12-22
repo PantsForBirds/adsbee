@@ -1,5 +1,10 @@
 #include "hardware_unit_tests.hh"
 
+#include <charconv>
+
+#include "hard_fault.hh"
+#include "hardware/structs/watchdog.h"
+
 #include "adsbee.hh"
 #include "eeprom.hh"
 #include "main.hh"  // For ISRS_ON_CORE1.
@@ -13,7 +18,23 @@ UTEST_STATE();
 // uses the FIFO after core 1 launches.
 static constexpr uint32_t kCore1TestFunctionDone = 0xD0D0D0D0;
 
+// AT+INGEST_MODE_S (core 0) fills this queue; core 1, the decoder input queue's only writer, moves the frames on.
+static constexpr uint16_t kModeSIngestQueueLen = 16;
+static RawModeSPacket mode_s_ingest_queue_buffer[kModeSIngestQueueLen];
+static PFBQueue<RawModeSPacket> mode_s_ingest_queue(
+    {.buf_len_num_elements = kModeSIngestQueueLen, .buffer = mode_s_ingest_queue_buffer});
+
+// Parses a 48 MHz MLAT count: CPP_AT_TRY_ARG2NUM stops at 32 bits (89 s).
+static bool ParseMLATCounts(std::string_view arg, uint64_t& mlat_counts) {
+    auto [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), mlat_counts);
+    return error == std::errc() && end == arg.data() + arg.size();
+}
+
 void RunPendingTestFunctionOnCore1() {
+    RawModeSPacket packet;
+    while (!decoder.raw_mode_s_packet_in_queue.IsFull() && mode_s_ingest_queue.Dequeue(packet)) {
+        decoder.raw_mode_s_packet_in_queue.Enqueue(packet);
+    }
     if (!multicore_fifo_rvalid()) {
         return;
     }
@@ -65,6 +86,43 @@ CPP_AT_CALLBACK(ATTestCallback) {
                 memset(buf, 0xFF, eeprom_size_bytes);
                 eeprom.WriteBuf(0x0, buf, eeprom_size_bytes);
                 CPP_AT_SUCCESS();
+            } else if (args[0].compare("HARDFAULT_CORE0") == 0) {
+                HardFault::TriggerFault();  // Doesn't return: the handler records the fault and resets.
+            } else if (args[0].compare("HARDFAULT_CORE1") == 0) {
+                // Core 1 faults; core 0 waits here for the reset (the reply never comes).
+                RunOnISRCore([](void*) { HardFault::TriggerFault(); }, nullptr, 5000);
+                CPP_AT_ERROR("Core 1 did not fault.");
+            } else if (args[0].compare("HARDFAULT_BOTH") == 0) {
+                // Both cores fault at the same moment: core 1 spins on the flag, core 0 sets it and faults.
+                static volatile bool go = false;
+                multicore_fifo_push_blocking(reinterpret_cast<uintptr_t>(+[](void*) {
+                    while (!go) {
+                    }
+                    HardFault::TriggerFault();
+                }));
+                multicore_fifo_push_blocking(0);
+                busy_wait_ms(10);  // Core 1 is in the spin.
+                go = true;
+                HardFault::TriggerFault();
+            } else if (args[0].compare("CORE1_HANG") == 0 || args[0].compare("CORE1_HANG_NOIRQ") == 0) {
+                // Core 1 stops passing through its loop without a fault: core 0 stops feeding the watchdog.
+                bool irqs_off = args[0].compare("CORE1_HANG_NOIRQ") == 0;
+                multicore_fifo_push_blocking(reinterpret_cast<uintptr_t>(
+                    irqs_off ? +[](void*) { __asm volatile("cpsid i"); while (true) { __asm volatile("nop"); } }
+                             : +[](void*) { while (true) { __asm volatile("nop"); } }));
+                multicore_fifo_push_blocking(0);
+                CPP_AT_SUCCESS();
+            } else if (args[0].compare("HARDFAULT_SECOND") == 0) {
+                // A fault while the record of an earlier one is still unreported: put this boot's (reported) record
+                // back as unreported, then fault on core 0. The next boot must report the earlier fault, counted twice.
+                FaultRecord::State earlier = HardFault::BootState();
+                if (!earlier.has_record) {
+                    CPP_AT_ERROR("No fault reported at this boot to put back.");
+                }
+                uint32_t words[FaultRecord::kNumWords];
+                FaultRecord::Encode(earlier, words);
+                for (uint16_t i = 0; i < FaultRecord::kNumWords; i++) watchdog_hw->scratch[i] = words[i];
+                HardFault::TriggerFault();
             } else if (args[0].compare("SPI_HANDSHAKE_DEADLOCK") == 0) {
                 CPP_AT_PRINTF("Simulating SPI handshake deadlock. Expect kErrorHandshakeHigh then recovery...\r\n");
                 if (esp32.TestSPIHandshakeDeadlock()) {
@@ -115,14 +173,14 @@ CPP_AT_CALLBACK(ATIngestModeSCallback) {
         }
         int32_t sigs_dbm_arg = INT16_MIN;
         int32_t sigq_db_arg = INT16_MIN;
-        uint32_t mlat_counts_arg = 0;
+        uint64_t mlat_counts = 0;
         if (CPP_AT_HAS_ARG(1)) CPP_AT_TRY_ARG2NUM(1, sigs_dbm_arg);
         if (CPP_AT_HAS_ARG(2)) CPP_AT_TRY_ARG2NUM(2, sigq_db_arg);
-        if (CPP_AT_HAS_ARG(3)) CPP_AT_TRY_ARG2NUM(3, mlat_counts_arg);
+        if (CPP_AT_HAS_ARG(3) && !ParseMLATCounts(args[3], mlat_counts)) CPP_AT_ERROR("Invalid mlat_counts.");
 
         std::string hex_str(args[0]);
         RawModeSPacket packet(hex_str.data(), -1, static_cast<int16_t>(sigs_dbm_arg), static_cast<int16_t>(sigq_db_arg),
-                              static_cast<uint64_t>(mlat_counts_arg));
+                              mlat_counts);
 
         if (packet.buffer_len_bytes != RawModeSPacket::kSquitterPacketLenBytes &&
             packet.buffer_len_bytes != RawModeSPacket::kExtendedSquitterPacketLenBytes) {
@@ -130,20 +188,8 @@ CPP_AT_CALLBACK(ATIngestModeSCallback) {
                          packet.buffer_len_bytes, RawModeSPacket::kSquitterPacketLenBytes,
                          RawModeSPacket::kExtendedSquitterPacketLenBytes);
         }
-        // Enqueued on core 1, the decoder input queue's only writer. Static: must outlive a RunOnISRCore() timeout.
-        static struct {
-            RawModeSPacket packet;
-            bool enqueued;
-        } ingest;
-        ingest.packet = packet;
-        ingest.enqueued = false;
-        bool ran = RunOnISRCore(
-            [](void* arg) {
-                auto* in = static_cast<decltype(ingest)*>(arg);
-                in->enqueued = decoder.raw_mode_s_packet_in_queue.Enqueue(in->packet);
-            },
-            &ingest);
-        if (!ran || !ingest.enqueued) {
+        // Never waits for core 1: the sender retries a frame that got this error.
+        if (!mode_s_ingest_queue.Enqueue(packet)) {
             CPP_AT_ERROR("Failed to enqueue Mode S packet: queue full.");
         }
         CPP_AT_SUCCESS();
@@ -293,19 +339,18 @@ CPP_AT_CALLBACK(ATIngestUATCallback) {
                 "hex_data: %d hex chars (short ADS-B) or %d (long ADS-B).\r\n\t"
                 "UPLINK: send UPLINK as hex_data, then send %d hex chars followed by newline.\r\n\t"
                 "sigs_dbm, sigq_bits, mlat_counts are optional.",
-                RawUATADSBPacket::kShortADSBMessageNumBytes * 2, RawUATADSBPacket::kLongADSBMessageNumBytes * 2,
+                RawSubGHzPacket::kUATShortADSBMessageNumBytes * 2, RawSubGHzPacket::kUATLongADSBMessageNumBytes * 2,
                 RawUATUplinkPacket::kUplinkMessageNumBytes * 2);
         }
         int32_t sigs_dbm_arg = INT16_MIN;
         int32_t sigq_bits_arg = INT16_MIN;
-        uint32_t mlat_counts_arg = 0;
+        uint64_t mlat_counts = 0;
         if (CPP_AT_HAS_ARG(1)) CPP_AT_TRY_ARG2NUM(1, sigs_dbm_arg);
         if (CPP_AT_HAS_ARG(2)) CPP_AT_TRY_ARG2NUM(2, sigq_bits_arg);
-        if (CPP_AT_HAS_ARG(3)) CPP_AT_TRY_ARG2NUM(3, mlat_counts_arg);
+        if (CPP_AT_HAS_ARG(3) && !ParseMLATCounts(args[3], mlat_counts)) CPP_AT_ERROR("Invalid mlat_counts.");
 
         const int16_t sigs_dbm = static_cast<int16_t>(sigs_dbm_arg);
         const int16_t sigq_bits = static_cast<int16_t>(sigq_bits_arg);
-        const uint64_t mlat_counts = static_cast<uint64_t>(mlat_counts_arg);
 
         if (args[0].compare("UPLINK") == 0) {
             // Uplink hex strings are too long for a CppAT argument. Signal readiness and read the next line.
@@ -334,22 +379,22 @@ CPP_AT_CALLBACK(ATIngestUATCallback) {
             uint16_t data_bytes = static_cast<uint16_t>(args[0].size() / 2);
             std::string hex_str(args[0]);
 
-            if (data_bytes == RawUATADSBPacket::kShortADSBMessageNumBytes ||
-                data_bytes == RawUATADSBPacket::kLongADSBMessageNumBytes) {
-                RawUATADSBPacket packet(hex_str.c_str(), sigs_dbm, sigq_bits, mlat_counts);
+            if (data_bytes == RawSubGHzPacket::kUATShortADSBMessageNumBytes ||
+                data_bytes == RawSubGHzPacket::kUATLongADSBMessageNumBytes) {
+                RawSubGHzPacket packet(hex_str.c_str(), sigs_dbm, sigq_bits, mlat_counts);
                 if (packet.buffer_len_bytes != data_bytes) {
                     CPP_AT_ERROR("Failed to construct UAT ADS-B packet from hex data (%d bytes parsed, expected %d).",
                                  packet.buffer_len_bytes, data_bytes);
                 }
-                if (!adsbee.raw_uat_adsb_packet_queue.Enqueue(packet)) {
+                if (!adsbee.raw_sub_ghz_packet_queue.Enqueue(packet)) {
                     CPP_AT_ERROR("Failed to enqueue UAT ADS-B packet: queue full.");
                 }
             } else {
                 CPP_AT_ERROR(
                     "Invalid UAT ADS-B packet length %d bytes. Expected %d (short) or %d (long). Use UPLINK for "
                     "uplink packets.",
-                    data_bytes, RawUATADSBPacket::kShortADSBMessageNumBytes,
-                    RawUATADSBPacket::kLongADSBMessageNumBytes);
+                    data_bytes, RawSubGHzPacket::kUATShortADSBMessageNumBytes,
+                    RawSubGHzPacket::kUATLongADSBMessageNumBytes);
             }
         }
         CPP_AT_SUCCESS();

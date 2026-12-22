@@ -332,7 +332,7 @@ void CommsManager::ReportQueuedRawPackets() {
 }
 
 bool CommsManager::ReportQueuedRawPacketsChunk() {
-    if (mode_s_packet_reporting_queue.Length() == 0 && uat_adsb_packet_reporting_queue.Length() == 0 &&
+    if (mode_s_packet_reporting_queue.Length() == 0 && sub_ghz_packet_reporting_queue.Length() == 0 &&
         uat_uplink_packet_reporting_queue.Length() == 0) {
         return false;
     }
@@ -348,14 +348,14 @@ bool CommsManager::ReportQueuedRawPacketsChunk() {
         !UplinkTxBudget::HasRoomForLine(TxRingFreeBytes(), kUartTxRingBytes)) {
         // Uplink lines yield to aircraft lines: uplinks stay queued and a full queue drops new ones (uat_report_q_ovf).
         max_uat_uplink_packets = 0;
-        if (mode_s_packet_reporting_queue.Length() == 0 && uat_adsb_packet_reporting_queue.Length() == 0) {
+        if (mode_s_packet_reporting_queue.Length() == 0 && sub_ghz_packet_reporting_queue.Length() == 0) {
             return false;
         }
     }
 
     alignas(4) uint8_t chunk_buf[kRawReportChunkBufBytes];
     CompositeArray::RawPackets chunk = CompositeArray::PackRawPacketsBuffer(
-        chunk_buf, sizeof(chunk_buf), &mode_s_packet_reporting_queue, &uat_adsb_packet_reporting_queue,
+        chunk_buf, sizeof(chunk_buf), &mode_s_packet_reporting_queue, &sub_ghz_packet_reporting_queue,
         &uat_uplink_packet_reporting_queue, nullptr,
         CompositeArray::PackLimits(kRawReportMaxModeSPacketsPerUpdate, kRawReportMaxUATADSBPacketsPerUpdate,
                                    max_uat_uplink_packets));

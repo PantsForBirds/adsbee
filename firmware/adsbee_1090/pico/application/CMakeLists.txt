@@ -110,10 +110,12 @@ if (ON_EMBEDDED_DEVICE)
         ${ADSBEE_MODULES_DIR}/cppAT/src/cpp_at.cc
         main.cc # Don't include main for testing.
         adsbee.cc
+        hard_fault.cc
         mode_s_soft_demod.cc
         ram_monitor.cc
         settings.cc
         tl_learner.cc
+        usb_hotplug.cc # USB CDC hot-plug re-enumeration for self-powered boards.
     )
 
     pico_set_linker_script(application ${APPLICATION_LINKER_SCRIPT})
@@ -213,7 +215,7 @@ if (ON_EMBEDDED_DEVICE)
 
     # Version-stamped copies for releases, named like the ADSBee 1421 artifacts.
     set(FW_VERSION_OBJECT_DICTIONARY "${ADSBEE_COMMON_DIR}/coprocessor/object_dictionary.cpp")
-    include("${CMAKE_SOURCE_DIR}/../../adsbee_1421/cmake/fw_version.cmake")
+    include("${ADSBEE_COMMON_DIR}/cmake/fw_version.cmake")
     set(ARTIFACT_BASE "adsbee_1090-${FW_VERSION}")
     add_custom_command(TARGET combined POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy combined.uf2 ${ARTIFACT_BASE}.uf2

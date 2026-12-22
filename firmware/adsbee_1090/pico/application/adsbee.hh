@@ -14,6 +14,7 @@
 #include "main.hh"    // For ISR core assignment.
 #include "mode_s_packet.hh"
 #include "mode_s_soft_demod.hh"
+#include "pps_clock.hh"
 #include "r1090_rssi.hh"
 #include "settings.hh"
 #include "spi_coprocessor.hh"
@@ -23,7 +24,7 @@
 
 class ADSBee {
    public:
-    static constexpr uint16_t kRawUATADSBPacketQueueDepth = 50;
+    static constexpr uint16_t kRawSubGHzPacketQueueDepth = 50;
     static constexpr uint16_t kRawUATUplinkPacketQueueDepth = 4;
     // Remote ID packets pulled from the ESP32 over SPI, waiting to be decoded into the aircraft dictionary. The ESP32
     // already rate-limits these to ~1 Hz per drone, so a shallow queue suffices.
@@ -35,12 +36,8 @@ class ADSBee {
     static constexpr int kTLOffsetMinMV = 0;          // [mV]
     static constexpr uint32_t kStatusLEDOnMs = 1;
 
-    static constexpr uint16_t kTLLearningNumCycles =
-        60;  // Number of simulated annealing cycles for learning trigger level (20 s each, see TLLearner).
-    static constexpr uint16_t kTLLearningStartTemperatureMV =
-        1000;  // [mV] Starting value for simulated annealing temperature when learning triger level. This corresponds
-               // to the maximum value that the trigger level could be moved (up or down) when exploring a neighbor
-               // state.
+    static constexpr uint16_t kTLDutyReadsPerSample =
+        32;  // Comparator output reads per between-frame duty sample (about 2.5us, taken with each noise floor sample).
 
     static constexpr uint16_t kADCReadySpinLimit =
         200;  // Max iterations to wait for a foreign ADC conversion (~2us) to finish before starting the RSSI read.
@@ -250,16 +247,22 @@ class ADSBee {
     int GetNoiseFloorMilliVolts();
 
     /**
-     * Get the current temperature used in learning trigger level (simulated annealing). A temperature of 0 means
-     * learning has completed.
-     * @retval Current temperature used for simulated annealing, in milliVolts.
-     */
-    uint16_t GetTLLearningTemperatureMV() { return tl_learner_.GetTemperatureMV(); }
-
-    /**
      * Trigger level learning state, for AT+TL_OFFSET? while learning.
      */
     const TLLearner &GetTLLearner() const { return tl_learner_; }
+
+    /**
+     * Start learning the trigger level offset from the comparator's between-frame duty (see TLLearner): the lowest
+     * offset in [tl_min_mv, tl_max_mv] whose between-frame HI fraction is at most target_permille. Takes 3-30 s.
+     * Setting an offset stops learning; the learned offset is applied but not saved.
+     */
+    void StartTLLearning(uint16_t target_permille, int tl_min_mv, int tl_max_mv);
+
+    /**
+     * Comparator HI fraction between frames over the last full second, in permille, and the reads it came from.
+     */
+    uint16_t GetComparatorDutyPermille() const { return comparator_duty_permille_; }
+    uint32_t GetComparatorDutySamples() const { return comparator_duty_last_samples_; }
 
     /**
      * Return the value of the low Minimum Trigger Level threshold in milliVolts.
@@ -270,9 +273,27 @@ class ADSBee {
     inline uint32_t GetWatchdogTimeoutSec() { return watchdog_timeout_sec_; }
 
     /**
-     * ISR for the rising edge of a demod pin: a preamble matcher found a preamble and its sampler started.
+     * ISR for the rising edge of a demod pin: a preamble matcher found a preamble and its sampler started. Also stamps
+     * the GNSS PPS pin's rising edge, with the same reads as a message.
      */
     void OnDemodBegin(uint gpio);
+
+    /**
+     * Arms the PPS edge interrupt on a pin, or none (UINT16_MAX). Any core: the receiver core applies it in its loop
+     * (SyncPPSIRQEnable()), since a GPIO interrupt is enabled per core.
+     */
+    void SetPPSPin(uint16_t pin) { pps_pin_requested_ = pin; }
+
+    // Receiver core: applies SetPPSPin().
+    inline void SyncPPSIRQEnable() {
+        if (pps_pin_requested_ != pps_pin_request_applied_) ApplyPPSPin();
+    }
+
+    /**
+     * Last two PPS edges, stamped on the MLAT counter (the edge itself: the capture delay is taken off). Core 0.
+     * @retval Number of edges stamped so far (0: latest and previous are not set).
+     */
+    uint32_t GetPPSEdges(PPSClock::Edge& latest, PPSClock::Edge& previous);
 
     /**
      * ISR for PIO0 IRQ0: a preamble matcher is about 43us into a message. Samples RSSI, drops captures of noise and
@@ -466,25 +487,9 @@ class ADSBee {
         return true;
     }
 
-    /**
-     * Start learning the trigger level through Simulated Annealing. Will begin kTLLearningNumCycles annealing cycles
-     * (about 20 minutes in all). Can be provided with maximum and minimum
-     * trigger level bounds to allow a narrower search.
-     * @param[in] tl_learning_num_cycles Number of cycles to use while annealing trigger level (sets the amount that the
-     * annealing temperature is decreased each cycle). Optional, defaults to kTLLearningNumCycles.
-     * @param[in] tl_learning_start_temperature_mv Annealing temperature to start with, in mV.
-     * @param[in] tl_min_mv Minimum trigger level to use while learning, in milliVolts. Optional, defaults to full scale
-     * (kTLMinMV).
-     * @param[in] tl_max_mv Maximum trigger level to use while learning, in milliVolts. Optional, defaults to full scale
-     * (kTLMaxMV).
-     */
-    void StartTLLearning(uint16_t tl_learning_num_cycles = kTLLearningNumCycles,
-                         uint16_t tl_learning_start_temperature_mv = kTLLearningStartTemperatureMV,
-                         int tl_min_mv = kTLOffsetMinMV, int tl_max_mv = kTLOffsetMaxMV);
-
     // Raw packet intake queues.
-    PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_queue = PFBQueue<RawUATADSBPacket>(
-        {.buf_len_num_elements = kRawUATADSBPacketQueueDepth, .buffer = raw_uat_adsb_packet_queue_buffer_});
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue = PFBQueue<RawSubGHzPacket>(
+        {.buf_len_num_elements = kRawSubGHzPacketQueueDepth, .buffer = raw_uat_adsb_packet_queue_buffer_});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_queue = PFBQueue<RawUATUplinkPacket>(
         {.buf_len_num_elements = kRawUATUplinkPacketQueueDepth, .buffer = raw_uat_uplink_packet_queue_buffer_});
     PFBQueue<RawRemoteIDPacket> raw_remote_id_packet_queue = PFBQueue<RawRemoteIDPacket>(
@@ -507,7 +512,7 @@ class ADSBee {
     void Update1090LED();
     void UpdateNoiseFloor();
     void UpdateRxPosition();
-    void UpdateTLLearning(uint32_t valid_frames);
+    void UpdateTLLearning();
 
     ADSBeeConfig config_;
 
@@ -583,6 +588,11 @@ class ADSBee {
     uint16_t tl_adc_counts_ = 0;
 
     TLLearner tl_learner_;
+    // Between-frame comparator reads (UpdateNoiseFloor(), main loop): this second's counts and the last second's duty.
+    uint32_t comparator_duty_samples_ = 0;
+    uint32_t comparator_duty_hi_samples_ = 0;
+    uint32_t comparator_duty_last_samples_ = 0;
+    uint16_t comparator_duty_permille_ = 0;
 
     volatile uint64_t mlat_counter_wraps_ = 0;  // Written by the SysTick wrap handler.
 
@@ -590,7 +600,7 @@ class ADSBee {
     RawModeSPacket rx_packet_[BSP::kMaxNumDemodStateMachines];
 
     // Buffer where packets are stored while incoming from the CC1312.
-    RawUATADSBPacket raw_uat_adsb_packet_queue_buffer_[kRawUATADSBPacketQueueDepth];
+    RawSubGHzPacket raw_uat_adsb_packet_queue_buffer_[kRawSubGHzPacketQueueDepth];
     RawUATUplinkPacket raw_uat_uplink_packet_queue_buffer_[kRawUATUplinkPacketQueueDepth];
     RawRemoteIDPacket raw_remote_id_packet_queue_buffer_[kRawRemoteIDPacketQueueDepth];
 
@@ -620,6 +630,16 @@ class ADSBee {
     uint32_t demod_pins_mask_ = 0;  // GPIO bitmask of the demod pins, built in Init(). HI = demodulation in progress.
     // Written by OnDemodBegin() (ISR core), read by UpdateNoiseFloor() (main loop) to reject contaminated samples.
     volatile uint32_t last_demod_begin_timestamp_us_ = 0;
+
+    // PPS edges: OnDemodBegin() (receiver core) writes the slot after the last one, then counts it. Core 0 reads.
+    static constexpr uint16_t kNumPPSEdges = 4;
+    volatile uint16_t pps_pin_requested_ = UINT16_MAX;
+    uint16_t pps_pin_request_applied_ = UINT16_MAX;
+    volatile uint16_t pps_pin_ = UINT16_MAX;  // Armed on the receiver core.
+    PPSClock::Edge pps_edges_[kNumPPSEdges];
+    volatile uint32_t pps_num_edges_ = 0;
+    void ApplyPPSPin();
+    void RecordPPSEdge(uint64_t mlat_48mhz_counts);
 
     /** 978MHz Receiver Parameters **/
 };

@@ -7,6 +7,7 @@
 #include "stdio.h"
 #include "stdint.h"
 #include "string.h"
+#include "uuid.hh"
 
 // Mode S Beast Protocol Spec: https://github.com/firestuff/adsb-tools/blob/master/protocols/beast.md
 
@@ -46,25 +47,14 @@ uint16_t BeastReporter::WriteBufferWithBeastEscapes(uint8_t to_buf[], const uint
     return to_buf_num_bytes;
 }
 
-uint16_t BeastReporter::BuildFeedStartFrame(uint8_t *beast_frame_buf, uint8_t *receiver_id) {
+uint16_t BeastReporter::BuildFeedStartFrame(uint8_t *beast_frame_buf, const uint8_t *receiver_id) {
     uint16_t bytes_written = 0;
     beast_frame_buf[bytes_written++] = kBeastEscapeChar;
     beast_frame_buf[bytes_written++] = BeastFrameType::kBeastFrameTypeFeedId;
-
-    // Send UUID as ASCII (will not contain 0x1A, since it's just hex characters and dashes).
-    // UUID must imitate the form that's output by `cat /proc/sys/kernel/random/uuid` on Linux (e.g.
-    // 38366a5c-c54f-4256-bd0a-1557961f5ad0).
-    // ADSBee UUID Format: MMMMMMMM-MMMM-MMMM-NNNN-NNNNNNNNNNNN, where M's and N's represent printed hex digits of the
-    // internally stored 64-bit UUID (e.g. 0bee00038172d18c) Example ADSBee UUID: 0bee0003-8172-d18c-0bee-00038172d18c
-    char uuid[kUuidNumChars + 1] = "eeeeeeee-eeee-eeee-ffff-ffffffffffff";  // Leave space for null terminator.
-    sprintf(uuid, "%02x%02x%02x%02x-%02x%02x-%02x%02x-", receiver_id[0], receiver_id[1], receiver_id[2], receiver_id[3],
-            receiver_id[4], receiver_id[5], receiver_id[6], receiver_id[7]);
-    sprintf(uuid + (kUuidNumChars - 2 * kReceiverIDLenBytes - 1), "%02x%02x-%02x%02x%02x%02x%02x%02x", receiver_id[0],
-            receiver_id[1], receiver_id[2], receiver_id[3], receiver_id[4], receiver_id[5], receiver_id[6],
-            receiver_id[7]);
-
-    // Write receiver ID string to buffer.
-    strncpy((char *)(beast_frame_buf + bytes_written), uuid, kUuidNumChars);
+    // Canonical UUID text, like `cat /proc/sys/kernel/random/uuid`. Hex digits and dashes need no escapes.
+    char uuid[UUID::kStrLen + 1];
+    UUID::ToStr(receiver_id, uuid);
+    memcpy(beast_frame_buf + bytes_written, uuid, kUuidNumChars);
     bytes_written += kUuidNumChars;
     return bytes_written;
 }
@@ -154,16 +144,16 @@ uint16_t WriteBufferAsHexASCII(uint8_t *to_buf, const uint8_t *from_buf, uint16_
     return from_buf_num_bytes * 2;
 }
 
-uint16_t BeastReporter::BuildUATADSBBeastFrame(uint8_t *beast_frame_buf, const RawUATADSBPacket &packet,
+uint16_t BeastReporter::BuildUATADSBBeastFrame(uint8_t *beast_frame_buf, const RawSubGHzPacket &packet,
                                                uint16_t caps) {
     char uat_message_type_char = ' ';
     switch (packet.buffer_len_bytes) {
-        case RawUATADSBPacket::kShortADSBMessageNumBytes:
+        case RawSubGHzPacket::kUATShortADSBMessageNumBytes:
             // Short UAT ADSB message.
             uat_message_type_char = (caps & kBeastCapUATModeSClock) ? kUATMessageTypeADSBShortModeSClock
                                                                      : kUATMessageTypeADSBShort;
             break;
-        case RawUATADSBPacket::kLongADSBMessageNumBytes:
+        case RawSubGHzPacket::kUATLongADSBMessageNumBytes:
             // Long UAT ADSB message.
             uat_message_type_char = (caps & kBeastCapUATModeSClock) ? kUATMessageTypeADSBLongModeSClock
                                                                      : kUATMessageTypeADSBLong;
@@ -286,6 +276,31 @@ uint16_t BeastReporter::WriteADSLBeastFrame(uint8_t *beast_frame_buf, ADSLChanne
     bytes_written += WriteBufferWithBeastEscapes(beast_frame_buf + bytes_written, &repaired, 1);
     bytes_written += WriteBufferWithBeastEscapes(beast_frame_buf + bytes_written, onair, onair_len_bytes);
     return bytes_written;
+}
+
+uint16_t BeastReporter::WriteGPSTimeFrame(uint8_t *buf, uint64_t edge_mlat_48mhz_counts, uint16_t edge_sub_counts,
+                                         uint64_t utc_seconds, int32_t rate_ppb, bool step) {
+    // E = edge * 1024 + sub, in 1/4096 of a 12 MHz tick: ts6 = E >> 12 (the edge >> 2, as Mode S), sub1 = E >> 4.
+    // Computed from the low bits so E never overflows.
+    uint64_t ts = edge_mlat_48mhz_counts >> 2;
+    uint32_t low = static_cast<uint32_t>(((edge_mlat_48mhz_counts & 0x3) << 10) | (edge_sub_counts & 0x3FF));
+    uint8_t fields[6 + 1 + 5];
+    for (uint16_t i = 0; i < 6; i++) fields[i] = (ts >> (8 * (5 - i))) & 0xFF;
+    fields[6] = (low >> 4) & 0xFF;
+    for (uint16_t i = 0; i < 5; i++) fields[7 + i] = (utc_seconds >> (8 * (4 - i))) & 0xFF;
+    if (rate_ppb > kGPSTimeRateMax) rate_ppb = kGPSTimeRateMax;
+    if (rate_ppb < -kGPSTimeRateMax) rate_ppb = -kGPSTimeRateMax;  // Never 0x800000 (unknown).
+    uint32_t rate = static_cast<uint32_t>(rate_ppb) & 0xFFFFFF;
+    uint8_t rate_bytes[3] = {static_cast<uint8_t>(rate >> 16), static_cast<uint8_t>(rate >> 8),
+                             static_cast<uint8_t>(rate)};
+    uint16_t len = 0;
+    buf[len++] = kBeastEscapeChar;
+    buf[len++] = kBeastFrameTypeGPSTime;
+    buf[len++] = kGPSTimeLetterPPS;
+    len += WriteBufferWithBeastEscapes(buf + len, fields, sizeof(fields));
+    buf[len++] = kGPSTimeFlagsAlways | (step ? kGPSTimeFlagStep : 0);
+    len += WriteBufferWithBeastEscapes(buf + len, rate_bytes, sizeof(rate_bytes));
+    return len;
 }
 
 uint16_t BeastReporter::WriteCapsFrame(uint8_t *buf, BeastCapsLetter letter, uint16_t bits) {

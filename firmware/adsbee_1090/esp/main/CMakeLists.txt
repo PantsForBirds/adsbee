@@ -37,6 +37,7 @@ idf_component_register(
         "remote_id"
         "server"
         "target_test"
+        "winglet"
     INCLUDE_DIRS
         "."
         "${COMMON_DIR}"
@@ -71,19 +72,30 @@ idf_component_register(
         "remote_id"
         "server"
         "target_test"
-    # EMBED_FILES keeps the web files at their exact length, which is what the server sends. EMBED_TXTFILES would append
-    # a NUL terminator that then reached the browser.
+        "winglet"
+    # EMBED_FILES keeps the file at its exact length, which is what the server sends. EMBED_TXTFILES would append a
+    # NUL terminator that then reached the browser.
     EMBED_FILES
-        "server/web/index.html"
-        "server/web/style.css"
-        "server/web/adsbee.js"
-        "server/web/settings.js"
-        "server/web/ota_updater.js"
-        "server/web/firmware_release.js"
-        "server/web/fisb.js"
-        "server/web/fisb_stations.js"
         "server/web/favicon.png"
 )
+
+# The other web files are embedded gzipped and sent that way. index.html carries style.css and its scripts inline
+# (pack_web.py); the weather scripts stay separate because the page only loads them when weather is switched on.
+idf_build_get_property(python PYTHON)
+set(WEB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/server/web")
+file(GLOB WEB_INLINED CONFIGURE_DEPENDS "${WEB_DIR}/*.css" "${WEB_DIR}/*.js")
+foreach(name index.html fisb.js fisb_stations.js)
+    set(gz "${CMAKE_CURRENT_BINARY_DIR}/web/${name}.gz")
+    set(depends "${WEB_DIR}/${name}" "${WEB_DIR}/../pack_web.py")
+    if(name STREQUAL "index.html")
+        list(APPEND depends ${WEB_INLINED})
+    endif()
+    add_custom_command(OUTPUT "${gz}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/web"
+        COMMAND ${python} "${WEB_DIR}/../pack_web.py" "${WEB_DIR}/${name}" "${gz}"
+        DEPENDS ${depends} VERBATIM)
+    target_add_binary_data(${COMPONENT_LIB} "${gz}" BINARY DEPENDS "${gz}")
+endforeach()
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-packed-bitfield-compat)
 
@@ -110,4 +122,15 @@ if(AUTO_UPDATE_TEST_CA)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE AUTO_UPDATE_TEST_CA)
 endif()
 
+# Power management is off, so light-sleep code in IRAM only wastes ~2 KB of internal RAM. ESP-IDF 5.5.0-5.5.2 force
+# CONFIG_PM_SLP_IRAM_OPT on (skip those versions); 5.4.x, 5.5.3+ and 6.x keep the "is not set" in sdkconfig.
+if(CONFIG_PM_SLP_IRAM_OPT AND NOT CONFIG_PM_ENABLE AND NOT CONFIG_ESP_SLEEP_POWER_DOWN_FLASH)
+    message(WARNING "Light-sleep code is in IRAM with power management off: set CONFIG_PM_SLEEP_FUNC_IN_IRAM and "
+                    "CONFIG_PM_SLP_IRAM_OPT to n in sdkconfig, or avoid ESP-IDF 5.5.0-5.5.2 (~2 KB internal RAM).")
+endif()
+
 message("PROJECT_SOURCE_DIR: ${PROJECT_SOURCE_DIR}")
+# Link rom_flash_cache_fix.c's memspi_host_flush_cache() / spi_flash_check_and_flush_cache() in place of the ROM copies.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u spi_flash_check_and_flush_cache" "-u memspi_host_flush_cache")
+# psram_alloc.cpp's mbedTLS allocator (CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC), only referenced from the mbedtls component.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u esp_mbedtls_mem_calloc" "-u esp_mbedtls_mem_free")

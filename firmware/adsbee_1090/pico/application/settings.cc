@@ -68,6 +68,9 @@ bool SettingsManager::GetDeviceIdentity(DeviceIdentity& identity) {
     return true;
 }
 
+// Board-specific settings decided by bsp.
+static void ApplyBoardSpecificSettings(SettingsManager::Settings& settings) { settings.subg_supply = bsp.subg_supply; }
+
 bool SettingsManager::Load() {
     if (bsp.has_eeprom) {
         // Load settings from external EEPROM.
@@ -131,7 +134,31 @@ bool SettingsManager::Load() {
         needs_persist = true;
     }
 
-    // Persist if migration/reset/sanitization changed anything, so subsequent boots match the current version and
+    // Replace an AP SSID / hostname built from a blank (0xFF) part code, saved before the board was provisioned.
+    auto printable = [](const char* str, size_t max_len) {
+        for (size_t i = 0; i < max_len && str[i] != '\0'; i++) {
+            if (str[i] < 0x20 || str[i] > 0x7E) return false;
+        }
+        return true;
+    };
+    Settings::CoreNetworkSettings& cns = settings.core_network_settings;
+    if (!printable(cns.wifi_ap_ssid, sizeof(cns.wifi_ap_ssid)) || !printable(cns.hostname, sizeof(cns.hostname))) {
+        DeviceInfo device_info;
+        if (GetDeviceInfo(device_info) && device_info.PartCodeIsValid()) {
+            memset(cns.wifi_ap_ssid, '\0', sizeof(cns.wifi_ap_ssid));
+            device_info.GetDefaultSSID(cns.wifi_ap_ssid);
+            memset(cns.hostname, '\0', sizeof(cns.hostname));
+            strncpy(cns.hostname, cns.wifi_ap_ssid, Settings::kHostnameMaxLen);
+            cns.UpdateCRC32();
+            CONSOLE_WARNING("SettingsManager::Load", "Replaced an invalid Wi-Fi AP SSID / hostname with %s.",
+                            cns.wifi_ap_ssid);
+            needs_persist = true;
+        }
+    }
+
+    ApplyBoardSpecificSettings(settings);
+
+    // Persist if migration/reset/sanitization/repair changed anything, so subsequent boots match the current version and
     // don't re-trigger the same fix-up every time.
     if (needs_persist) {
         if (bsp.has_eeprom && !eeprom.Save(settings)) {
@@ -201,7 +228,7 @@ void SettingsManager::ResetToDefaults() {
     settings = default_settings;
 
     // Override default settings with board-specific defaults.
-    // NOTE: This section is not currently used.
+    ApplyBoardSpecificSettings(settings);
     DeviceInfo device_info;
     if (GetDeviceInfo(device_info)) {
         switch (device_info.GetPartNumber()) {

@@ -17,7 +17,7 @@ else()
         eeprom.cc
         # si4362/si4362.cc
         cc1312/cc1312.cc
-        gnss/nmea_parser.cc
+        ${ADSBEE_COMMON_DIR}/gnss/nmea_parser.cc
         gnss/gnss_receiver.cc
         gnss/generic_gnss_receiver.cc
         gnss/ublox_max_m10.cc

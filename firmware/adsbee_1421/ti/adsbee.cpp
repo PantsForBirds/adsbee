@@ -1,5 +1,7 @@
 #include "adsbee.hh"
 
+#include <cstring>
+
 #include <ti/devices/cc13x4_cc26x4/driverlib/ccfgread.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/osc.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/sys_ctrl.h>
@@ -13,6 +15,8 @@
 #include "buffer_utils.hh"
 #include "comms.hh"
 #include "cycle_counter.hh"
+#include "gnss/gnss_rx_position.hh"
+#include "gnss_receiver.hh"
 #include "led.hh"
 #include "sync_policy.hh"
 #include "mlat/mlat_capture.hh"
@@ -20,7 +24,7 @@
 #include "packet_decoder.hh"
 #include "sub_ghz_radio.hh"
 #include "mlat_time_sync.hh"
-#include "uat_packet_decoder.hh"
+#include "sub_ghz_packet_decoder.hh"
 
 ADSBee::ADSBee(ADSBeeConfig config) : lr2021(config.lr2021_config), config_(config) {
     aircraft_dictionary.SetAddressParityCorrection(true);
@@ -149,12 +153,14 @@ void ADSBee::StartMlat() {
     mlat_capture::Start();
     RestartMlatTimebase();
     mlat_clear_dma::Start(lr2021.mlat_clear_frame());
+    mlat_sweep_timer::Start([]() { adsbee.lr2021.TimedLevelRequestDue(); });
     lr2021.SetMlatSweepEnabled(true);
     mlat_active_ = true;
 }
 
 void ADSBee::StopMlat() {
     mlat_clear_dma::Stop();
+    mlat_sweep_timer::Stop();
     lr2021.SetMlatSweepEnabled(false);  // Before the timer stops: the sweep reads it.
     mlat_capture::Stop();
     mlat_active_ = false;
@@ -168,6 +174,7 @@ void ADSBee::RestartMlatTimebase() {
     mlat_timebase_.Start(mlat_capture::Counter(), static_cast<uint32_t>(now_us), ticks);
     mlat_pairer_.Break(ticks);
     mlat_clock_was_crystal_ = false;
+    rat_offset_seeded_ = false;
 }
 
 void ADSBee::PollMlat() {
@@ -209,6 +216,32 @@ uint16_t ADSBee::PairMlatSweep(uint16_t num_packets, uint64_t* stamps, bool* sta
     sweep.level_request_ticks = mlat_timebase_.Extend(lr_sweep.level_request_counter);
     sweep.level_answer_ticks = mlat_timebase_.Extend(lr_sweep.level_answer_counter);
     return mlat_pairer_.Pair(sweep, num_packets, mlat_timebase_.ticks(), stamps, stamped);
+}
+
+void ADSBee::StartLR2021Sweep(uint32_t now_us) {
+    // Kick a drain sweep off when idle and the sweep interval has passed. With MLAT timestamps the sweep is paced
+    // faster, and its level request waits for a fresh sync event's packet to be surely in the FIFO.
+    const uint32_t sweep_interval_us = mlat_active_ ? kMlatSweepIntervalUs : kLR2021SweepIntervalUs;
+    if (!lr2021.DrainIdle() || now_us - lr2021_drain_start_us_ < sweep_interval_us) {
+        return;
+    }
+    if (mlat_active_ && mlat_pairer_.HasYoungEdge(mlat_timebase_.ticks())) {
+        // Held by a young edge: start the sweep now with its level request timed for when the edge has aged (at most
+        // kHereTicks from now). A timer interrupt sends it; the loop does not wait.
+        const uint32_t now_counter = mlat_capture::Counter();
+        const uint64_t left = mlat_pairer_.YoungEdgeTicksLeft(mlat_timebase_.ExtendForward(now_counter));
+        if (left > 0) {
+            if (left <= mlat_sweep_timer::kMaxTicks && lr2021.StartRxDrainAt(now_counter + left)) {
+                mlat_sweep_timer::Fire(static_cast<uint32_t>(left));
+                lr2021_drain_start_us_ = now_us;
+                mlat_timed_sweeps++;
+            }
+            return;
+        }
+    }
+    if (lr2021.StartRxDrain()) {
+        lr2021_drain_start_us_ = now_us;
+    }
 }
 
 void ADSBee::BreakMlat(uint16_t num_packets) {
@@ -291,6 +324,7 @@ bool ADSBee::ApplyReceiverConfigInner() {
         if (!lr2021.Init()) {
             return false;
         }
+        lr2021_rssi_levels_.Reanchor();  // The reset zeroed the chip's packet count.
         if (lr2021.SetOokADSB(r1090_preamble_mode_, r1090_gain_, r1090_rx_boost_)) {
             break;
         }
@@ -551,12 +585,13 @@ void ADSBee::UpdateRxPosition() {
         case SettingsManager::RxPosition::PositionSource::kPositionSourceLowestAircraft: {
             // Use position of lowest aircraft in dictionary.
             // Make variables to write into since we can't bind directly to the packed struct members.
-            float latitude_deg, longitude_deg, heading_deg;
+            uint32_t latitude_awb, longitude_awb;
+            float heading_deg;
             int32_t gnss_altitude_ft, baro_altitude_ft, speed_kts;
-            if (aircraft_dictionary.GetLowestAircraftPosition(latitude_deg, longitude_deg, gnss_altitude_ft,
+            if (aircraft_dictionary.GetLowestAircraftPosition(latitude_awb, longitude_awb, gnss_altitude_ft,
                                                               baro_altitude_ft, heading_deg, speed_kts)) {
-                rx_position.latitude_deg = latitude_deg;
-                rx_position.longitude_deg = longitude_deg;
+                rx_position.latitude_awb = latitude_awb;
+                rx_position.longitude_awb = longitude_awb;
                 rx_position.gnss_altitude_ft = gnss_altitude_ft;
                 rx_position.baro_altitude_ft = baro_altitude_ft;
                 rx_position.heading_deg = heading_deg;
@@ -569,8 +604,8 @@ void ADSBee::UpdateRxPosition() {
             break;
         }
         case SettingsManager::RxPosition::PositionSource::kPositionSourceGNSS:
-            // No GNSS receiver on this board; position must come from another source.
-            rx_position_available = false;
+            // Unavailable without a fresh fix (incl. receiver off or absent).
+            rx_position_available = RxPositionFromGNSSFix(gnss_receiver.Snapshot(get_time_since_boot_ms()), rx_position);
             break;
         case SettingsManager::RxPosition::PositionSource::kPositionSourceFixed:
             // Fixed position is always available.
@@ -603,8 +638,8 @@ void ADSBee::UpdateRxPosition() {
             }
 
             if (selected_aircraft) {
-                rx_position.latitude_deg = selected_aircraft->latitude_deg;
-                rx_position.longitude_deg = selected_aircraft->longitude_deg;
+                rx_position.latitude_awb = selected_aircraft->latitude_awb;
+                rx_position.longitude_awb = selected_aircraft->longitude_awb;
                 rx_position.gnss_altitude_ft = selected_aircraft->gnss_altitude_ft;
                 rx_position.baro_altitude_ft = selected_aircraft->baro_altitude_ft;
                 rx_position.heading_deg = selected_aircraft->direction_deg;
@@ -624,7 +659,7 @@ void ADSBee::UpdateRxPosition() {
     // Update the aircraft dictionary's reference location. Clearing it when unavailable pauses Mode S
     // surface position decoding, which would otherwise resolve CPR against a stale or bogus reference.
     if (rx_position_available) {
-        aircraft_dictionary.SetReferencePosition(rx_position.latitude_deg, rx_position.longitude_deg);
+        aircraft_dictionary.SetReferencePosition(rx_position.latitude_awb, rx_position.longitude_awb);
         aircraft_dictionary.SetReferenceAltitudeFt(rx_position.FilterAltitudeFt());
     } else {
         aircraft_dictionary.ClearReferencePosition();
@@ -714,19 +749,29 @@ void ADSBee::IngestAndForwardPackets() {
     }
 
     // Sub-GHz packets carry radio timer ticks; move them to the Mode S time base. The radio timer and the MLAT timer
-    // both run from the 48 MHz crystal, so one pair of readings fixes the offset.
-    uint16_t num_decoded_uat_adsb = uat_packet_decoder.decoded_uat_adsb_packet_out_queue.Length();
-    uint16_t num_decoded_uat_uplink = uat_packet_decoder.decoded_uat_uplink_packet_out_queue.Length();
+    // both run from the 48 MHz crystal, so their offset is fixed until either restarts. With MLAT active, a pair is
+    // read every pass and the offset is the one read soonest after a radio timer tick edge (UpdateRatOffset()).
+    uint16_t num_decoded_uat_adsb = sub_ghz_packet_decoder.decoded_uat_adsb_packet_out_queue.Length();
+    uint16_t num_decoded_uat_uplink = sub_ghz_packet_decoder.decoded_uat_uplink_packet_out_queue.Length();
+    uint16_t num_decoded_adsl = sub_ghz_packet_decoder.decoded_adsl_packet_out_queue.Length();
     MLATTimeSync sub_ghz_time_sync(MLATTimeSync::kMLATTicksPerRATTick);
-    if (num_decoded_uat_adsb > 0 || num_decoded_uat_uplink > 0) {
+    if (mlat_active_ || num_decoded_uat_adsb > 0 || num_decoded_uat_uplink > 0 || num_decoded_adsl > 0) {
         uintptr_t key = HwiP_disable();
         uint32_t rat_now = RF_getCurrentTime();
         uint32_t mlat_counter_now = mlat_active_ ? mlat_capture::Counter() : 0;
         uint64_t timestamp_us = get_time_since_boot_us();
         HwiP_restore(key);
-        // PollMlat() runs every main loop pass, well within one counter period.
-        sub_ghz_time_sync.AddSyncPoint(rat_now, mlat_active_ ? mlat_timebase_.ExtendForward(mlat_counter_now)
-                                                             : timestamp_us * MlatTimebase::kTicksPerUs);
+        if (mlat_active_) {
+            if (!mlat_clock_was_crystal_ || subg_radio.rf_open_count != rat_offset_rf_opens_) {
+                rat_offset_seeded_ = false;
+                rat_offset_rf_opens_ = subg_radio.rf_open_count;
+            }
+            uint32_t past_edge = UpdateRatOffset(rat_now, mlat_counter_now, &rat_offset_, &rat_offset_seeded_);
+            // PollMlat() runs every main loop pass, well within one counter period.
+            sub_ghz_time_sync.AddSyncPoint(rat_now, mlat_timebase_.ExtendForward(mlat_counter_now) - past_edge);
+        } else {
+            sub_ghz_time_sync.AddSyncPoint(rat_now, timestamp_us * MlatTimebase::kTicksPerUs);
+        }
     }
     // A radio timer stamp of 0 means unstamped (strict UAT timing) and stays 0.
     auto rat_to_mlat = [&sub_ghz_time_sync](uint64_t rat) -> uint64_t {
@@ -736,13 +781,27 @@ void ADSBee::IngestAndForwardPackets() {
     // Ingest decoded UAT ADS-B packets.
     DecodedUATADSBPacket decoded_uat_adsb_packet;
     for (uint16_t i = 0; i < num_decoded_uat_adsb &&
-                         uat_packet_decoder.decoded_uat_adsb_packet_out_queue.Dequeue(decoded_uat_adsb_packet);
+                         sub_ghz_packet_decoder.decoded_uat_adsb_packet_out_queue.Dequeue(decoded_uat_adsb_packet);
          i++) {
         decoded_uat_adsb_packet.raw.mlat_48mhz_64bit_counts =
             rat_to_mlat(decoded_uat_adsb_packet.raw.mlat_48mhz_64bit_counts);
         aircraft_dictionary.IngestDecodedUATADSBPacket(decoded_uat_adsb_packet);
         aircraft_dictionary.RecordSubGHzMetrics(0, 1, 0, 0);
-        if (!comms_manager.uat_adsb_packet_reporting_queue.Enqueue(decoded_uat_adsb_packet.raw)) {
+        if (!comms_manager.sub_ghz_packet_reporting_queue.Enqueue(decoded_uat_adsb_packet.raw)) {
+            comms_manager.uat_report_queue_ovf_count++;  // Counted, not logged (see the Mode S queue above).
+        }
+    }
+
+    // Ingest decoded ADS-L packets. They are reported in the same sub-GHz reporting queue, tagged by protocol.
+    RawADSLPacket decoded_adsl_packet;
+    for (uint16_t i = 0;
+         i < num_decoded_adsl && sub_ghz_packet_decoder.decoded_adsl_packet_out_queue.Dequeue(decoded_adsl_packet);
+         i++) {
+        decoded_adsl_packet.mlat_48mhz_64bit_counts =
+            sub_ghz_time_sync.ToMLAT48MHzCounts(static_cast<uint32_t>(decoded_adsl_packet.mlat_48mhz_64bit_counts));
+        aircraft_dictionary.IngestADSLPacket(decoded_adsl_packet);
+        aircraft_dictionary.RecordADSLMetrics(0, 1);
+        if (!comms_manager.sub_ghz_packet_reporting_queue.Enqueue(decoded_adsl_packet)) {
             comms_manager.uat_report_queue_ovf_count++;  // Counted, not logged (see the Mode S queue above).
         }
     }
@@ -751,7 +810,7 @@ void ADSBee::IngestAndForwardPackets() {
     // decoder, so downstream reporters (e.g. GDL90) can re-decode it without another correction pass.
     DecodedUATUplinkPacket decoded_uat_uplink_packet;
     for (uint16_t i = 0; i < num_decoded_uat_uplink &&
-                         uat_packet_decoder.decoded_uat_uplink_packet_out_queue.Dequeue(decoded_uat_uplink_packet);
+                         sub_ghz_packet_decoder.decoded_uat_uplink_packet_out_queue.Dequeue(decoded_uat_uplink_packet);
          i++) {
         decoded_uat_uplink_packet.raw.mlat_48mhz_64bit_counts =
             rat_to_mlat(decoded_uat_uplink_packet.raw.mlat_48mhz_64bit_counts);
@@ -807,7 +866,9 @@ bool ADSBee::UpdateLR2021() {
             lr2021_fifo_full_count++;
         }
         BreakMlat(lr2021.drain_level() / LR2021::kOokFifoPacketLenBytes);
-        ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(start_us), true);
+        ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(start_us), true, nullptr,
+                          nullptr, lr2021.drain_rssi_levels(), lr2021.drain_rssi_num_levels(),
+                          lr2021.drain_rssi_count());
         lr2021.ReleaseKeptRead();
         chain_read_parsed = true;
     }
@@ -818,7 +879,8 @@ bool ADSBee::UpdateLR2021() {
     LR2021::IrqDrainSlot* slot;
     while ((slot = lr2021.NextFilledSlot()) != nullptr) {
         BreakMlat(slot->len / LR2021::kOokFifoPacketLenBytes);
-        ParseLR2021RxFifo(slot->buf + 2, slot->len, CoarseCounts(slot->timestamp_us), true);
+        ParseLR2021RxFifo(slot->buf + 2, slot->len, CoarseCounts(slot->timestamp_us), true, nullptr, nullptr,
+                          slot->rssi_levels(), LR2021::kRssiRingLen, slot->rssi_count(), true);
         lr2021.ReleaseSlot();
         chain_read_parsed = true;
     }
@@ -845,6 +907,7 @@ bool ADSBee::UpdateLR2021() {
         if (resync_ok) {
             lr2021.fifo_overflow_pending = false;
             lr2021_fifo_resync_count++;
+            lr2021_rssi_levels_.Reanchor();  // Packets were dropped unread.
         }  // On failure the flag stays set and the resync is retried next pass.
         BreakMlat(0);
         GPIO_clearInt(bsp.kLR2021IrqPin);
@@ -854,14 +917,8 @@ bool ADSBee::UpdateLR2021() {
     // Async RX drain: kick one off when idle and the sweep interval has passed, then advance it as far as the
     // DMA/BUSY state allows. Each call does at most one phase's worth of parsing plus posting the next DMA
     // frame -- the long SPI clocking (up to 258 B) happens in the background while the rest of the loop runs.
-    // With MLAT timestamps the sweep is paced faster, and waits for a fresh sync event's packet to be surely in
-    // the FIFO.
-    const uint32_t sweep_interval_us = mlat_active_ ? kMlatSweepIntervalUs : kLR2021SweepIntervalUs;
-    const bool sweep_held = start_us - lr2021_drain_start_us_ < sweep_interval_us ||
-                            (mlat_active_ && mlat_pairer_.HasYoungEdge(mlat_timebase_.ticks()));
-    if (lr2021.DrainIdle() && !sweep_held && lr2021.StartRxDrain()) {
-        lr2021_drain_start_us_ = start_us;
-    }
+    // With MLAT timestamps the sweep runs from interrupts up to its parsed FIFO read (LR2021::SetMlatSweepEnabled).
+    StartLR2021Sweep(start_us);
 
     bool success = true;
     LR2021::DrainResult drain_result = lr2021.ServiceRxDrain();
@@ -883,7 +940,8 @@ bool ADSBee::UpdateLR2021() {
                 mlat_active_ ? PairMlatSweep(lr2021.drain_level() / LR2021::kOokFifoPacketLenBytes, stamps, stamped)
                              : 0;
             ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(get_time_since_boot_us()),
-                              true, num_stamped > 0 ? stamps : nullptr, num_stamped > 0 ? stamped : nullptr);
+                              true, num_stamped > 0 ? stamps : nullptr, num_stamped > 0 ? stamped : nullptr,
+                              lr2021.drain_rssi_levels(), lr2021.drain_rssi_num_levels(), lr2021.drain_rssi_count());
             lr2021.FinishRxDrain();
             break;
         }
@@ -975,7 +1033,9 @@ bool ADSBee::UpdateLR2021() {
 }
 
 void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uint64_t mlat_48mhz_64bit_counts,
-                               bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped) {
+                               bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped,
+                               const uint8_t* rssi_levels, uint8_t rssi_num_levels, uint8_t rssi_count,
+                               bool rssi_count_after_read) {
     // The FIFO packet length depends on the preamble mode: DF17 mode captures a shorter
     // remainder because the detector consumed the preamble + DF17 header bits.
     const bool df17_mode = LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_);
@@ -988,6 +1048,10 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         busy_reads_left_--;
     }
     packet_decoder.receiver_busy = busy_reads_left_ > 0;
+    if (rssi_levels == nullptr && lr2021.rssi_patch_loaded()) {
+        lr2021_rssi_missing_count += num_packets;  // The read's levels did not come (chain aborted, check failed).
+    }
+    lr2021_rssi_levels_.BeginRead(rssi_levels, rssi_num_levels, rssi_count, num_packets, rssi_count_after_read);
     for (uint16_t i = 0; i < num_packets; i++) {
         const uint32_t capture_start_cycles = CycleCounter::Now();
         const uint8_t* packet_start = rx_buf + i * packet_len_bytes;
@@ -1009,6 +1073,15 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
             raw_packet.mlat_48mhz_64bit_counts = stamps[i];
             raw_packet.flags &= ~RawModeSPacket::kFlagNoMlatTimestamp;
         }
+        if (rssi_levels != nullptr) {
+            uint8_t level_byte;
+            if (lr2021_rssi_levels_.Level(i, &level_byte)) {
+                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte, df17_mode);
+                if (rssi_count_after_read) lr2021_rssi_chain_count++;
+            } else {
+                lr2021_rssi_missing_count++;
+            }
+        }
         lr2021_frames_since_valid_++;  // Zeroed on any valid decode; feeds the validity watchdog.
         // Record demod + raw frame metrics (valid frames are recorded during dictionary
         // ingestion). All LR2021 captures are 112-bit extended-squitter-length frames.
@@ -1021,4 +1094,5 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         const uint32_t capture_cycles = CycleCounter::Since(capture_start_cycles);
         if (capture_cycles > parse_capture_max_cycles) parse_capture_max_cycles = capture_cycles;
     }
+    lr2021_rssi_levels_.EndRead(num_packets);
 }

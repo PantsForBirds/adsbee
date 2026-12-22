@@ -12,6 +12,7 @@
 
 #include "composite_array.hh"
 #include "data_structures.hh"
+#include "gnss/gnss_fix.hh"
 #include "hal.hh"
 #include "macros.hh"
 #include "mode_s_packet.hh"
@@ -151,6 +152,21 @@ class ObjectDictionary {
         kMLATSyncFlagSynced = 1 << 0,  // Packet timestamps are on the MLAT time base.
     };
 
+    /**
+     * The latest labeled PPS edge on the MLAT counter (GNSSReceiver, PPSClock's filtered anchor), for the ESP32's GPS
+     * time sync frame (0xe6). seq changes (1..255, never 0) once per edge labeled while the fit is in sync; 0 = none
+     * yet.
+     */
+    struct __attribute__((packed)) PPSTime {
+        uint64_t edge_mlat_48mhz_counts = 0;  // The fit's edge of utc_seconds on the MLAT counter (48 MHz).
+        uint16_t edge_sub_counts = 0;         // + /1024 of a count.
+        uint64_t utc_seconds = 0;             // POSIX.
+        int32_t rate_ppb = 0;                 // PPSClock::GetRateErrorPPB().
+        uint8_t step = 0;                     // The fit restarted since the previous seq.
+        uint8_t seq = 0;
+    };
+    static_assert(sizeof(PPSTime) == 24, "PPSTime is part of the RP2040 -> ESP32 status: both sides change together.");
+
     struct __attribute__((packed)) RP2040DeviceStatus {
         uint32_t timestamp_ms = 0;
         int8_t temperature_deg_c = 0;
@@ -158,25 +174,7 @@ class ObjectDictionary {
         uint8_t core_1_usage_percent = 0;
         SettingsManager::RxPosition rx_position;  // Current receiver position.
         bool rx_position_available = false;
-        bool gnss_enabled = false;
-        bool gnss_fix_valid = false;
-        float gnss_latitude_deg = 0.0f;
-        float gnss_longitude_deg = 0.0f;
-        int32_t gnss_altitude_ft = 0;  // Feet above MSL (GGA altitude).
-        float gnss_heading_deg = 0.0f;
-        int32_t gnss_speed_kts = 0;
-        uint8_t gnss_num_satellites = 0;
-        bool gnss_utc_time_valid = false;  // The gnss_utc_* fields hold UTC at timestamp_ms.
-        uint8_t gnss_utc_hour = 0;
-        uint8_t gnss_utc_minute = 0;
-        uint8_t gnss_utc_second = 0;
-        uint16_t gnss_utc_millisecond = 0;
-        // For the GDL90 Ownship Geometric Altitude: GGA geoid separation (geoid height above the WGS-84 ellipsoid)
-        // and GST altitude error (1 sigma), each valid only when the receiver reports it.
-        bool gnss_geoid_separation_valid = false;
-        int32_t gnss_geoid_separation_cm = 0;
-        bool gnss_altitude_std_dev_valid = false;
-        int32_t gnss_altitude_std_dev_cm = 0;
+        GNSSFix gnss;  // The GNSS receiver at timestamp_ms.
         // 1090MHz receiver noise floor estimate (RSSI sampled between packets and low-pass filtered). The trigger
         // level sits at noise_floor_mv + TL offset.
         uint16_t noise_floor_mv = 0;
@@ -186,6 +184,7 @@ class ObjectDictionary {
         bool subg_rx_enabled = false;  // Sub-GHz radio on and receiving.
         SettingsManager::SubGHzRadioMode subg_mode = SettingsManager::kSubGHzRadioModeUATRx;
         SyncPulse sync_pulse;  // The latest sync pulse. The ESP32 takes each count once.
+        PPSTime pps_time;      // The latest labeled PPS edge. The ESP32 sends each seq once.
     };
 
     struct __attribute__((__packed__)) ESP32DeviceStatus {
@@ -312,8 +311,8 @@ class ObjectDictionary {
         uint16_t pending_raw_packets_len_bytes = 0;  // Number of bytes of raw packets waiting to be read by the master.
 
         // Counters for number of packets received since the last time the device info struct was read.
-        uint16_t num_raw_uat_adsb_packets = 0;
-        uint16_t num_valid_uat_adsb_packets = 0;
+        uint16_t num_raw_sub_ghz_packets = 0;
+        uint16_t num_valid_sub_ghz_packets = 0;
         uint16_t num_raw_uat_uplink_packets = 0;
         uint16_t num_valid_uat_uplink_packets = 0;
 
@@ -473,12 +472,9 @@ class ObjectDictionary {
     SemaphoreHandle_t network_console_rx_queue_mutex = xSemaphoreCreateMutex();
     CompositeDeviceStatus composite_device_status = {};
     ESP32DeviceStatus device_status = {};
-    // Filled by the RP2040 when requested (kAddrDeviceIdentity).
-    SettingsManager::DeviceIdentity device_identity = {};
-    volatile bool device_identity_valid = false;
 #elif defined(ON_TI)
-    PFBQueue<RawUATADSBPacket> raw_uat_adsb_packet_queue =
-        PFBQueue<RawUATADSBPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
+    PFBQueue<RawSubGHzPacket> raw_sub_ghz_packet_queue =
+        PFBQueue<RawSubGHzPacket>({.buf_len_num_elements = kDecodedUATADSBPacketQueueDepth,
                                     .buffer = raw_uat_adsb_packet_buffer_,
                                     .overwrite_when_full = true});
     PFBQueue<RawUATUplinkPacket> raw_uat_uplink_packet_queue =
@@ -487,8 +483,8 @@ class ObjectDictionary {
                                       .overwrite_when_full = false});  // The decoder logs packets that don't fit.
 
     struct SubGHzRadioMetrics {
-        uint16_t num_raw_uat_adsb_packets = 0;
-        uint16_t num_valid_uat_adsb_packets = 0;
+        uint16_t num_raw_sub_ghz_packets = 0;
+        uint16_t num_valid_sub_ghz_packets = 0;
         uint16_t num_raw_uat_uplink_packets = 0;
         uint16_t num_valid_uat_uplink_packets = 0;
     };
@@ -515,7 +511,7 @@ class ObjectDictionary {
     char network_console_message_buffer_[kNetworkConsoleRxQueueDepth] = {};
 #elif defined(ON_TI)
     // CC1312
-    RawUATADSBPacket raw_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
+    RawSubGHzPacket raw_uat_adsb_packet_buffer_[kDecodedUATADSBPacketQueueDepth] = {};
     RawUATUplinkPacket raw_uat_uplink_packet_buffer_[kDecodedUATUplinkPacketQueueDepth] = {};
 #endif
 };

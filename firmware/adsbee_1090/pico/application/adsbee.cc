@@ -15,7 +15,6 @@
 #include "hardware/pwm.h"
 #include "mode_s_packet_decoder.hh"
 #include "pico/binary_info.h"
-#include "pico/rand.h"
 #include "pico/stdlib.h"
 #include "pico/time.h"
 #include "spi_coprocessor.hh"
@@ -27,6 +26,7 @@
 #include "comms.hh"           // For debug prints.
 #include "hardware/sync.h"    // save_and_disable_interrupts().
 #include "cpu_utils.hh"
+#include "gnss/gnss_rx_position.hh"
 #include "gnss_interface.hh"  // For the gnss receiver instance.
 
 // Uncomment to measure the demodulation time in DemodulateCaptures() and print avg/max once per second.
@@ -63,6 +63,10 @@ constexpr uint32_t kShortCaptureAlarmDelayUs = 17;  // From the mid-message inte
 constexpr int32_t kTimestampAfterDataStart48MHzCounts = 56 * 48;
 // The sampler takes its first sample one PIO cycle after the FIFO pull that latches the timestamp.
 constexpr int32_t kFirstSampleDelay48MHzCounts = 1;
+// From a PPS rising edge to the MLAT counter read in OnDemodBegin(), when no other interrupt holds it up: ~267 clk_sys
+// cycles, 232-240 to the jitter counter read (bench, t-1336: the same with or without Mode S traffic and whatever core 0
+// does, since the GPIO IRQ dispatcher runs from RAM) plus ~30 to the SysTick read (disassembly).
+constexpr int32_t kPPSCaptureDelay48MHzCounts = 102;
 
 constexpr float kInt16MaxRecip = 1.0f / INT16_MAX;
 
@@ -369,13 +373,14 @@ void ADSBee::UpdateRxPosition() {
         case SettingsManager::RxPosition::PositionSource::kPositionSourceLowestAircraft:
             // Use position of lowest aircraft in dictionary.
             // Make variables to write into since we can't bind directly to the packed struct members.
-            float latitude_deg, longitude_deg, heading_deg;
+            uint32_t latitude_awb, longitude_awb;
+            float heading_deg;
             int32_t gnss_altitude_ft, baro_altitude_ft, speed_kts;
             if (aircraft_dictionary.GetLowestAircraftPosition(
-                    latitude_deg, longitude_deg, reinterpret_cast<int32_t&>(gnss_altitude_ft),
+                    latitude_awb, longitude_awb, reinterpret_cast<int32_t&>(gnss_altitude_ft),
                     reinterpret_cast<int32_t&>(baro_altitude_ft), heading_deg, speed_kts)) {
-                rx_position.latitude_deg = latitude_deg;
-                rx_position.longitude_deg = longitude_deg;
+                rx_position.latitude_awb = latitude_awb;
+                rx_position.longitude_awb = longitude_awb;
                 rx_position.gnss_altitude_ft = gnss_altitude_ft;
                 rx_position.baro_altitude_ft = baro_altitude_ft;
                 rx_position.heading_deg = heading_deg;
@@ -387,20 +392,8 @@ void ADSBee::UpdateRxPosition() {
             }
             break;
         case SettingsManager::RxPosition::PositionSource::kPositionSourceGNSS:
-            // Use the position reported by the GNSS receiver, if it has a valid, fresh fix.
-            if (gnss->HasValidFix()) {
-                const NMEAParser::GNSSFix& gnss_fix = gnss->fix();
-                rx_position.latitude_deg = gnss_fix.latitude_deg;
-                rx_position.longitude_deg = gnss_fix.longitude_deg;
-                rx_position.gnss_altitude_ft = gnss_fix.altitude_ft;
-                rx_position.heading_deg = gnss_fix.heading_deg;
-                rx_position.speed_kts = gnss_fix.speed_kts;
-                rx_position_available = true;
-            } else {
-                // No valid GNSS fix (incl. module absent / comms not working): mark unavailable,
-                // mirroring the kPositionSourceLowestAircraft "no valid position" branch.
-                rx_position_available = false;
-            }
+            // Unavailable without a fresh fix (incl. module absent / comms not working).
+            rx_position_available = RxPositionFromGNSSFix(gnss->Snapshot(get_time_since_boot_ms()), rx_position);
             break;
         case SettingsManager::RxPosition::PositionSource::kPositionSourceFixed:
             // Fixed position is always available.
@@ -433,8 +426,8 @@ void ADSBee::UpdateRxPosition() {
             }
 
             if (selected_aircraft) {
-                rx_position.latitude_deg = selected_aircraft->latitude_deg;
-                rx_position.longitude_deg = selected_aircraft->longitude_deg;
+                rx_position.latitude_awb = selected_aircraft->latitude_awb;
+                rx_position.longitude_awb = selected_aircraft->longitude_awb;
                 rx_position.gnss_altitude_ft = selected_aircraft->gnss_altitude_ft;
                 rx_position.baro_altitude_ft = selected_aircraft->baro_altitude_ft;
                 rx_position.heading_deg = selected_aircraft->direction_deg;
@@ -453,7 +446,7 @@ void ADSBee::UpdateRxPosition() {
 
     // Update the aircraft dictionary's reference location.
     if (rx_position_available) {
-        aircraft_dictionary.SetReferencePosition(rx_position.latitude_deg, rx_position.longitude_deg);
+        aircraft_dictionary.SetReferencePosition(rx_position.latitude_awb, rx_position.longitude_awb);
         aircraft_dictionary.SetReferenceAltitudeFt(rx_position.FilterAltitudeFt());
     } else {
         aircraft_dictionary.ClearReferenceAltitude();
@@ -468,6 +461,9 @@ void __time_critical_func(ADSBee::OnDemodBegin)(uint gpio) {
 
     uint16_t sm_index = gpio < NUM_BANK0_GPIOS ? demod_pin_to_sm_index_[gpio] : kNoDemodStateMachine;
     if (sm_index == kNoDemodStateMachine) {
+        if (gpio == pps_pin_) {
+            RecordPPSEdge(mlat_48mhz_64bit_counts);
+        }
         return;  // Ignore; wasn't the start of a demod interval for a known SM.
     }
     // Demodulation period is beginning! Store the MLAT counter.
@@ -499,6 +495,43 @@ void __time_critical_func(ADSBee::OnDemodBegin)(uint gpio) {
     capture_begin_us_[sm_index] = now_us;
     capture_is_short_[sm_index] = false;
     capture_active_[sm_index] = true;
+}
+
+void __time_critical_func(ADSBee::RecordPPSEdge)(uint64_t mlat_48mhz_counts) {
+    uint32_t num_edges = pps_num_edges_;
+    PPSClock::Edge& edge = pps_edges_[num_edges % kNumPPSEdges];
+    edge.mlat_48mhz_counts = mlat_48mhz_counts - kPPSCaptureDelay48MHzCounts;
+    edge.time_us = time_us_32();
+    __dmb();  // The edge is written before it is counted.
+    pps_num_edges_ = num_edges + 1;
+}
+
+uint32_t ADSBee::GetPPSEdges(PPSClock::Edge& latest, PPSClock::Edge& previous) {
+    uint32_t num_edges;
+    do {
+        num_edges = pps_num_edges_;
+        __dmb();
+        latest = pps_edges_[(num_edges - 1) % kNumPPSEdges];
+        previous = pps_edges_[(num_edges - 2) % kNumPPSEdges];
+        __dmb();
+    } while (num_edges != pps_num_edges_);  // An edge came in while reading: read again.
+    return num_edges;
+}
+
+void ADSBee::ApplyPPSPin() {
+    uint16_t pin = pps_pin_requested_;
+    pps_pin_request_applied_ = pin;
+    if (pps_pin_ < NUM_BANK0_GPIOS) {
+        gpio_set_irq_enabled(pps_pin_, GPIO_IRQ_EDGE_RISE, false);
+    }
+    // A demod pin can't be the PPS pin: its interrupt starts a capture.
+    if (pin < NUM_BANK0_GPIOS && demod_pin_to_sm_index_[pin] == kNoDemodStateMachine) {
+        pps_pin_ = pin;
+        // The demod pins already set this core's GPIO callback (on_demod_pin_change()) and enabled the bank interrupt.
+        gpio_set_irq_enabled(pin, GPIO_IRQ_EDGE_RISE, true);
+    } else {
+        pps_pin_ = UINT16_MAX;
+    }
 }
 
 void __time_critical_func(ADSBee::OnDemodMid)() {
@@ -758,12 +791,12 @@ bool ADSBee::SetTLOffsetMilliVolts(int tl_offset_mv) {
     return true;
 }
 
-void ADSBee::StartTLLearning(uint16_t tl_learning_num_cycles, uint16_t tl_learning_start_temperature_mv,
-                             int tl_min_mv, int tl_max_mv) {
-    tl_offset_mv_ = tl_learner_.Start(tl_offset_mv_, {.num_cycles = tl_learning_num_cycles,
-                                                      .start_temperature_mv = tl_learning_start_temperature_mv,
-                                                      .min_offset_mv = MAX(tl_min_mv, kTLOffsetMinMV),
-                                                      .max_offset_mv = MIN(tl_max_mv, kTLOffsetMaxMV)});
+void ADSBee::StartTLLearning(uint16_t target_permille, int tl_min_mv, int tl_max_mv) {
+    TLLearner::Config config;
+    config.target_permille = target_permille;
+    config.min_offset_mv = MAX(tl_min_mv, kTLOffsetMinMV);
+    config.max_offset_mv = MIN(tl_max_mv, kTLOffsetMaxMV);
+    tl_offset_mv_ = tl_learner_.Start(config);
 }
 
 /** Private Functions **/
@@ -774,7 +807,7 @@ void ADSBee::IngestAndForwardPackets() {
     // Explicitly count the number of packets to process so that we don't get stuck in this loop if the decoder
     // keeps outputting packets.
     uint16_t num_decoded_mode_s_packets = decoder.decoded_mode_s_packet_out_queue.Length();
-    if (num_decoded_mode_s_packets == 0 && raw_uat_adsb_packet_queue.Length() == 0 &&
+    if (num_decoded_mode_s_packets == 0 && raw_sub_ghz_packet_queue.Length() == 0 &&
         raw_uat_uplink_packet_queue.Length() == 0 && raw_remote_id_packet_queue.Length() == 0) {
         return;
     }
@@ -816,28 +849,31 @@ void ADSBee::IngestAndForwardPackets() {
     // NOTE: The UAT packet queues are updated on this core, so we don't need to count the number of packets to
     // process before dequeueing.
 
-    // Ingest new UAT packets into the dictionary and report them.
-    RawUATADSBPacket uat_adsb_packet;
-    while (raw_uat_adsb_packet_queue.Dequeue(uat_adsb_packet)) {
-        DecodedUATADSBPacket decoded_uat_adsb_packet = DecodedUATADSBPacket(uat_adsb_packet);
-        if (!decoded_uat_adsb_packet.is_valid) {
-            CONSOLE_ERROR("ADSBee::IngestAndForwardPackets", "Invalid UAT ADS-B packet received.");
-            continue;
-        }
-
-        if (aircraft_dictionary.IngestDecodedUATADSBPacket(decoded_uat_adsb_packet)) {
-            // Packet was used to update the dictionary or was silently ignored (but presumed to be valid).
-            // NOTE: Pushing to the reporting queue here means that we only will report validated packets!
-            // comms_manager.uat_adsb_packet_reporting_queue.Enqueue(uat_adsb_packet);
-            CONSOLE_INFO("ADSBee::IngestAndForwardPackets", "\taircraft_dictionary: %d aircraft",
-                         aircraft_dictionary.GetNumAircraft());
+    // Ingest new UAT packets into the dictionary and report them. ADS-L packets share the queue (protocol tag).
+    RawSubGHzPacket sub_ghz_packet;
+    while (raw_sub_ghz_packet_queue.Dequeue(sub_ghz_packet)) {
+        if (sub_ghz_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
+            aircraft_dictionary.IngestADSLPacket(RawADSLPacket(sub_ghz_packet));
+        } else {
+            DecodedUATADSBPacket decoded_uat_adsb_packet = DecodedUATADSBPacket(sub_ghz_packet);
+            if (!decoded_uat_adsb_packet.is_valid) {
+                CONSOLE_ERROR("ADSBee::IngestAndForwardPackets", "Invalid UAT ADS-B packet received.");
+                continue;
+            }
+            if (aircraft_dictionary.IngestDecodedUATADSBPacket(decoded_uat_adsb_packet)) {
+                // Packet was used to update the dictionary or was silently ignored (but presumed to be valid).
+                // NOTE: Pushing to the reporting queue here means that we only will report validated packets!
+                // comms_manager.sub_ghz_packet_reporting_queue.Enqueue(sub_ghz_packet);
+                CONSOLE_INFO("ADSBee::IngestAndForwardPackets", "\taircraft_dictionary: %d aircraft",
+                             aircraft_dictionary.GetNumAircraft());
+            }
         }
         // Push all decoded packets to the reporting queue, even if the aircraft dictionary didn't know what to do
         // with them.
-        if (comms_manager.uat_adsb_packet_reporting_queue.IsFull()) {
+        if (comms_manager.sub_ghz_packet_reporting_queue.IsFull()) {
             comms_manager.ForceFlushRawPackets();
         }
-        if (!comms_manager.uat_adsb_packet_reporting_queue.Enqueue(uat_adsb_packet)) {
+        if (!comms_manager.sub_ghz_packet_reporting_queue.Enqueue(sub_ghz_packet)) {
             CONSOLE_ERROR("ADSBee::IngestAndForwardPackets", "UAT ADS-B packet reporting queue overflowed.");
         }
     }
@@ -1021,8 +1057,7 @@ void ADSBee::PruneAircraftDictionary() {
             esp32.Write(ObjectDictionary::kAddrAircraftDictionaryMetrics, aircraft_dictionary.metrics,
                         true);  // require ACK.
         }
-        UpdateTLLearning(aircraft_dictionary.metrics.valid_squitter_frames +
-                         aircraft_dictionary.metrics.valid_extended_squitter_frames);
+        UpdateTLLearning();
         last_aircraft_dictionary_update_timestamp_ms_ = timestamp_ms;
 
 #ifdef DEBUG_ISR_TIMING
@@ -1081,6 +1116,13 @@ void ADSBee::UpdateNoiseFloor() {
     }
 
     CPUMonitor::WorkScope work;
+    // Between-frame comparator duty (for the TL learner and AT+TL_OFFSET?DUTY): a short burst of reads of the
+    // comparator output, under the same guards as the RSSI sample.
+    uint32_t hi = 0;
+    for (uint16_t i = 0; i < kTLDutyReadsPerSample; i++) hi += (sio_hw->gpio_in >> config_.pulses_pin) & 1u;
+    comparator_duty_samples_ += kTLDutyReadsPerSample;
+    comparator_duty_hi_samples_ += hi;
+
     int32_t sample_mv = ReadSignalStrengthMilliVoltsBlocking();
 
     // Discard the sample if a demodulation began during the conversion: the RSSI line was rising and the ISR's
@@ -1117,11 +1159,20 @@ void ADSBee::UpdateNoiseFloor() {
     noise_floor_last_accepted_timestamp_ms_ = timestamp_ms;
 }
 
-void ADSBee::UpdateTLLearning(uint32_t valid_frames) {
+// Called once per second (aircraft_dictionary_update_interval_ms) from PruneAircraftDictionary().
+void ADSBee::UpdateTLLearning() {
+    // Close this second's comparator duty window.
+    uint32_t samples = comparator_duty_samples_, hi_samples = comparator_duty_hi_samples_;
+    comparator_duty_samples_ = 0;
+    comparator_duty_hi_samples_ = 0;
+    comparator_duty_last_samples_ = samples;
+    comparator_duty_permille_ = samples > 0 ? static_cast<uint16_t>(static_cast<uint64_t>(hi_samples) * 1000u / samples) : 0;
     if (!tl_learner_.IsActive()) return;
-    tl_offset_mv_ = tl_learner_.Update(valid_frames, get_rand_32(), get_rand_32());
+    tl_offset_mv_ = tl_learner_.Update(samples, hi_samples);  // The learner decides its phase changes.
     if (!tl_learner_.IsActive()) {
         CONSOLE_INFO("ADSBee::UpdateTLLearning",
-                     "Trigger level learning done: offset %d mV. Use AT+SETTINGS=SAVE to keep it.", tl_offset_mv_);
+                     "Trigger level learning done: offset %d mV (HI %u permille at the last step). Use "
+                     "AT+SETTINGS=SAVE to keep it.",
+                     tl_offset_mv_, tl_learner_.GetLastDutyPermille());
     }
 }

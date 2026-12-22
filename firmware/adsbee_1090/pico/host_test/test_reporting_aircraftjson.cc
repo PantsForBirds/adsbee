@@ -1,4 +1,5 @@
 #include "aircraft_dictionary.hh"
+#include "awb_test_utils.hh"
 #include "aircraftjson_utils.hh"
 #include "gtest/gtest.h"
 
@@ -46,8 +47,8 @@ TEST(AircraftJSON, ModeSAircraftAllFields) {
     strcpy(ac.callsign, "UAL123");
     ac.squawk = 1234;
     ac.emitter_category = ADSBTypes::kEmitterCategoryMedium2;  // 3 → "A3"
-    ac.latitude_deg = 37.12345f;
-    ac.longitude_deg = -122.54321f;
+    ac.latitude_awb = DegToAWB(37.12345f);
+    ac.longitude_awb = DegToAWB(-122.54321f);
     ac.baro_altitude_ft = 35000;
     ac.gnss_altitude_ft = 35200;
     ac.speed_kts = 450;
@@ -64,6 +65,7 @@ TEST(AircraftJSON, ModeSAircraftAllFields) {
     ac.system_design_assurance = static_cast<ADSBTypes::SystemDesignAssurance>(2);
     ac.adsb_version = 2;
     ac.last_message_signal_strength_dbm = -75;
+    ac.WriteBitFlag(ModeSAircraft::kBitFlagSignalStrengthValid, true);
     ac.num_frames_received = 15;
 
     // Set validity flags.
@@ -118,6 +120,7 @@ TEST(AircraftJSON, ModeSAircraftPartialFields) {
     ModeSAircraft ac;
     ac.icao_address = 0x123456;
     ac.last_message_signal_strength_dbm = -80;
+    ac.WriteBitFlag(ModeSAircraft::kBitFlagSignalStrengthValid, true);
 
     int16_t len = WriteAircraftJSONModeSAircraftStr(buf, ac);
     ASSERT_GT(len, 0);
@@ -146,6 +149,43 @@ TEST(AircraftJSON, ModeSAircraftPartialFields) {
     EXPECT_TRUE(HasJSONKey(json, "nic"));
     EXPECT_TRUE(HasJSONKey(json, "rssi"));
     EXPECT_TRUE(HasJSONKey(json, "messages"));
+}
+
+TEST(AircraftJSON, ModeSAircraftSignalStrength) {
+    char buf[kAircraftJSONMessageStrMaxLen];
+    ModeSAircraft ac;
+    ac.icao_address = 0x123456;
+    RawModeSPacket raw;
+    auto json = [&]() {
+        int16_t len = WriteAircraftJSONModeSAircraftStr(buf, ac);
+        return std::string(buf, len > 0 ? len : 0);
+    };
+
+    // No reading yet: no rssi key.
+    raw.sigs_dbm = INT16_MIN;
+    ac.RecordSignalStrength(raw);
+    EXPECT_FALSE(HasJSONKey(json(), "rssi"));
+    EXPECT_FALSE(HasJSONKey(json(), "rssi_sat"));
+
+    raw.sigs_dbm = -70;
+    ac.RecordSignalStrength(raw);
+    EXPECT_EQ(GetJSONValue(json(), "rssi"), "-70");
+    EXPECT_FALSE(HasJSONKey(json(), "rssi_sat"));
+
+    // A saturated reading is marked; a packet without a reading keeps it.
+    raw.sigs_dbm = -53;
+    raw.flags = RawModeSPacket::kFlagSigsSaturated;
+    ac.RecordSignalStrength(raw);
+    raw.sigs_dbm = INT16_MIN;
+    raw.flags = 0;
+    ac.RecordSignalStrength(raw);
+    EXPECT_EQ(GetJSONValue(json(), "rssi"), "-53");
+    EXPECT_EQ(GetJSONValue(json(), "rssi_sat"), "true");
+
+    raw.sigs_dbm = -60;
+    ac.RecordSignalStrength(raw);
+    EXPECT_EQ(GetJSONValue(json(), "rssi"), "-60");
+    EXPECT_FALSE(HasJSONKey(json(), "rssi_sat"));
 }
 
 TEST(AircraftJSON, ModeSAircraftAddressTypes) {
@@ -234,8 +274,8 @@ TEST(AircraftJSON, UATAircraftAllFields) {
     strcpy(ac.callsign, "AAL456");
     ac.squawk = 7654;
     ac.emitter_category = ADSBTypes::kEmitterCategoryGliderSailplane;  // 9 → "B1"
-    ac.latitude_deg = 40.0f;
-    ac.longitude_deg = -75.0f;
+    ac.latitude_awb = DegToAWB(40.0f);
+    ac.longitude_awb = DegToAWB(-75.0f);
     ac.baro_altitude_ft = 10000;
     ac.gnss_altitude_ft = 10200;
     ac.speed_kts = 200;
@@ -489,6 +529,26 @@ TEST_F(PreferredReportForAddress, DirectADSBBeatsFreshTISB) {
     UATAircraft* tisb = AddUAT(UATAircraft::kTISBTargetWithICAO24BitAddress, true, 500);
     EXPECT_TRUE(Preferred(mode_s->GetUID()));
     EXPECT_FALSE(Preferred(tisb->GetUID()));
+}
+
+TEST_F(PreferredReportForAddress, ADSLWithTheSameICAOAddressDefersToFreshADSB) {
+    ADSLAircraft* adsl = dictionary.InsertAircraft<ADSLAircraft>(
+        ADSLAircraft(kICAO | (DecodedADSLPacket::kAddressMappingICAO << Aircraft::kAddressQualifierBitShift)));
+    adsl->WriteBitFlag(ADSLAircraft::kBitFlagPositionValid, true);
+    adsl->last_position_update_ms = kNowMs - 500;
+    EXPECT_TRUE(Preferred(adsl->GetUID()));
+    ModeSAircraft* mode_s = AddModeS(true, 1000);
+    EXPECT_TRUE(Preferred(mode_s->GetUID()));
+    EXPECT_FALSE(Preferred(adsl->GetUID()));
+    // A stale ADS-B position gives way to ADS-L.
+    mode_s->last_position_update_ms = kNowMs - AircraftDictionary::kPreferredReportPositionFreshMs - 1;
+    EXPECT_TRUE(Preferred(adsl->GetUID()));
+    // A FLARM address with the same 24 bits is another sender.
+    ADSLAircraft* flarm = dictionary.InsertAircraft<ADSLAircraft>(
+        ADSLAircraft(kICAO | (DecodedADSLPacket::kAddressMappingFLARM << Aircraft::kAddressQualifierBitShift)));
+    EXPECT_TRUE(Preferred(flarm->GetUID()));
+    EXPECT_TRUE(AircraftDictionary::IsOwnship(adsl->GetUID(), kICAO));
+    EXPECT_FALSE(AircraftDictionary::IsOwnship(flarm->GetUID(), kICAO));
 }
 
 TEST_F(PreferredReportForAddress, FreshTISBBeatsStaleDirectPosition) {
@@ -757,4 +817,18 @@ TEST_F(PreferredReportForAddress, LiveMapUIDListCapped) {
     }
     uint32_t uids[4];
     EXPECT_EQ(ListAircraftJSONLiveMapUIDs(dictionary, kNowMs, uids, 4), 4u);
+}
+
+TEST(AircraftJSON, RemoteIDTextFieldsStayValidJSON) {
+    RemoteIDAircraft aircraft(0xBEE042);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid, true);
+    aircraft.WriteBitFlag(RemoteIDAircraft::kBitFlagOperatorIDValid, true);
+    strcpy(aircraft.uas_id, "AB\"C\\D\x01");
+    strcpy(aircraft.operator_id, "OP\"1");
+    char buf[kAircraftJSONMessageStrMaxLen];
+    ASSERT_GT(WriteAircraftJSONRemoteIDAircraftStr(buf, aircraft), 0);
+    std::string json(buf);
+    EXPECT_NE(json.find("\"flight\":\"AB_C_D_\""), std::string::npos) << json;
+    EXPECT_NE(json.find("\"rid_uas_id\":\"AB_C_D_\""), std::string::npos) << json;
+    EXPECT_NE(json.find("\"rid_operator_id\":\"OP_1\""), std::string::npos) << json;
 }

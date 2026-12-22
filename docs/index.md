@@ -6,7 +6,7 @@ The ADSBee project is on a mission to make open source ADS-B receivers for every
 
 ADSBee devices come in a wide range of shapes, sizes, and feature sets, from the ruggedized outdoor GS3M PoE ground station to the world’s smallest and lowest power dual-band ADS-B receiver module, [ADSBee m1421](adsbee-1421/m1421.md).
 
-Currently, ADSBee devices receive 1090MHz Mode S and 978MHz UAT (including TIS-B traffic and FIS-B weather), with more protocols planned for the future.
+ADSBee devices receive 1090MHz Mode S and 978MHz UAT (including TIS-B traffic and FIS-B weather) or 868MHz ADS-L. ADSBee 1090 devices also receive drone Remote ID.
 
 ADSBee devices exist in two main families: [ADSBee 1090](adsbee-1090/index.md) and [ADSBee 1421](adsbee-1421/index.md).
 

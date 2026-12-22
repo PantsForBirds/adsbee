@@ -21,7 +21,7 @@ extern "C" {
 #include "spi_coprocessor.hh"
 #include "spi_coprocessor_interface.hh"
 #include "sub_ghz_radio.hh"
-#include "uat_packet_decoder.hh"
+#include "sub_ghz_packet_decoder.hh"
 
 // #include "unistd.h" // For usleep.
 #include <cstring>  // For malloc
@@ -42,7 +42,7 @@ SPICoprocessor pico = SPICoprocessor({.interface = pico_ll});
 CommsManager comms_manager = CommsManager({});
 SettingsManager settings_manager = SettingsManager();
 SubGHzRadio subg_radio = SubGHzRadio({});
-UATPacketDecoder uat_packet_decoder = UATPacketDecoder();
+SubGHzPacketDecoder sub_ghz_packet_decoder = SubGHzPacketDecoder();
 
 /**
  * A note on interrupt priorities (configured via Sysconfig):
@@ -128,7 +128,7 @@ int main(void) {
 
         pico_ll.ProcessPendingTransaction();
         pico.UpdateLED();
-        uat_packet_decoder.Update();
+        sub_ghz_packet_decoder.Update();
         subg_radio.Update();
     }
 }

@@ -3,6 +3,8 @@
 #include "adsbee.hh"
 #include "comms.hh"
 #include "flash_utils.hh"
+#include "geo_utils.hh"
+#include "gnss_receiver.hh"
 #include "sub_ghz_radio.hh"
 
 /* CC1314R10 (CC13X4) flash: 1 MB (0x00000000 - 0x000FFFFF)
@@ -112,6 +114,18 @@ bool SettingsManager::Apply() {
         settings.baud_rates[SerialInterface::kConsole] = baud;
     }
     success &= comms_manager.SetBaudRate(baud);
+
+    // GNSS: guard against corrupt flash like the 1090 does.
+    if (settings.gnss_receiver_type != kGNSSReceiverNone && settings.gnss_receiver_type != kGNSSReceiverGeneric &&
+        settings.gnss_receiver_type != kGNSSReceiverUBXMIA) {
+        settings.gnss_receiver_type = kGNSSReceiverNone;
+    }
+    if (settings.gnss_receiver_type == kGNSSReceiverNone) settings.gnss_enabled = false;
+    if (settings.gnss_uart_baud_rate < Settings::kMinGNSSUARTBaudrate ||
+        settings.gnss_uart_baud_rate > Settings::kMaxGNSSUARTBaudrate) {
+        settings.gnss_uart_baud_rate = Settings::kDefaultGNSSUARTBaudrate;
+    }
+    success &= gnss_receiver.ApplySettings();
 
     // All other parameters are stored directly in the global setting struct and don't need to be applied.
 
@@ -246,6 +260,8 @@ void SettingsManager::Print() {
     CONSOLE_PRINTF("\t1090 Gain: %u (0 = auto AGC)\r\n", adsbee.GetR1090Gain());
     CONSOLE_PRINTF("\t1090 RX Boost: %u (0 = off, 7 = max)\r\n", adsbee.GetR1090RxBoost());
     CONSOLE_PRINTF("\tHardware LEDs: %s\r\n", settings.led_enabled ? "ENABLED" : "DISABLED");
+    CONSOLE_PRINTF("\tGNSS: %s (%s), fix notifications: %s\r\n", settings.gnss_enabled ? "ENABLED" : "DISABLED",
+                   GNSSReceiverTypeToStr(settings.gnss_receiver_type), settings.gnss_notify ? "ENABLED" : "DISABLED");
 
     // CommunicationsManager settings
     CONSOLE_PRINTF("\tLog Level: %s\r\n", kConsoleLogLevelStrs[settings.log_level]);
@@ -256,6 +272,7 @@ void SettingsManager::Print() {
     for (uint16_t i = 0; i < SerialInterface::kNumSerialInterfaces; i++) {
         CONSOLE_PRINTF("\tBaud Rate [%s]: %lu\r\n", kSerialInterfaceStrs[i], settings.baud_rates[i]);
     }
+    CONSOLE_PRINTF("\tBaud Rate [GNSS_UART]: %lu\r\n", (unsigned long)settings.gnss_uart_baud_rate);
 
     // MAVLINK settings
     CONSOLE_PRINTF("\tMAVLink System ID: %u\r\n", settings.mavlink_system_id);
@@ -274,8 +291,11 @@ void SettingsManager::Print() {
     CONSOLE_PRINTF("\tReceiver Position:\r\n");
     CONSOLE_PRINTF("\t\tSource: %s [%s]\r\n", RxPosition::kPositionSourceStrs[adsbee.rx_position.source],
                    adsbee.rx_position_available ? "OK" : "NOT AVAILABLE");
-    CONSOLE_PRINTF("\t\tLatitude: %.6f deg\r\n", adsbee.rx_position.latitude_deg);
-    CONSOLE_PRINTF("\t\tLongitude: %.6f deg\r\n", adsbee.rx_position.longitude_deg);
+    char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
+    FormatAWBDeg(lat_str, sizeof(lat_str), adsbee.rx_position.latitude_awb, 6);
+    FormatAWBDeg(lon_str, sizeof(lon_str), adsbee.rx_position.longitude_awb, 6);
+    CONSOLE_PRINTF("\t\tLatitude: %s deg\r\n", lat_str);
+    CONSOLE_PRINTF("\t\tLongitude: %s deg\r\n", lon_str);
     CONSOLE_PRINTF("\t\tGNSS Altitude: %d ft\r\n", adsbee.rx_position.gnss_altitude_ft);
     CONSOLE_PRINTF("\t\tBarometric Altitude: %d ft\r\n", adsbee.rx_position.baro_altitude_ft);
     CONSOLE_PRINTF("\t\tHeading: %.1f deg\r\n", adsbee.rx_position.heading_deg);
@@ -303,6 +323,10 @@ void SettingsManager::PrintAT() {
 
     // AT+LED_ENABLE
     CONSOLE_PRINTF("AT+LED_ENABLE=%d\r\n", settings.led_enabled);
+
+    CONSOLE_PRINTF("AT+BAUD_RATE=GNSS_UART,%lu\r\n", (unsigned long)settings.gnss_uart_baud_rate);
+    CONSOLE_PRINTF("AT+GNSS=%d,%s,%d\r\n", settings.gnss_enabled, GNSSReceiverTypeToStr(settings.gnss_receiver_type),
+                   settings.gnss_notify);
 
     // AT+LOG_LEVEL
     CONSOLE_PRINTF("AT+LOG_LEVEL=%s\r\n", kConsoleLogLevelStrs[settings.log_level]);
@@ -336,13 +360,16 @@ void SettingsManager::PrintAT() {
 
     // AT+RX_POSITION: reconstruct only the args the selected source accepts.
     switch (adsbee.rx_position.source) {
-        case RxPosition::PositionSource::kPositionSourceFixed:
-            CONSOLE_PRINTF("AT+RX_POSITION=%s,%.6f,%.6f,%d,%d,%.1f,%d\r\n",
-                           RxPosition::kPositionSourceStrs[adsbee.rx_position.source],
-                           adsbee.rx_position.latitude_deg, adsbee.rx_position.longitude_deg,
+        case RxPosition::PositionSource::kPositionSourceFixed: {
+            char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
+            FormatAWBDeg(lat_str, sizeof(lat_str), adsbee.rx_position.latitude_awb, 6);
+            FormatAWBDeg(lon_str, sizeof(lon_str), adsbee.rx_position.longitude_awb, 6);
+            CONSOLE_PRINTF("AT+RX_POSITION=%s,%s,%s,%d,%d,%.1f,%d\r\n",
+                           RxPosition::kPositionSourceStrs[adsbee.rx_position.source], lat_str, lon_str,
                            adsbee.rx_position.gnss_altitude_ft, adsbee.rx_position.baro_altitude_ft,
                            adsbee.rx_position.heading_deg, adsbee.rx_position.speed_kts);
             break;
+        }
         case RxPosition::PositionSource::kPositionSourceAircraftMatchingICAO:
             CONSOLE_PRINTF("AT+RX_POSITION=%s,%06X\r\n",
                            RxPosition::kPositionSourceStrs[adsbee.rx_position.source],

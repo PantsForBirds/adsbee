@@ -83,6 +83,9 @@ uint32_t Signed(int32_t value, uint8_t num_bits) {
 
 int32_t RoundToInt(double value) { return static_cast<int32_t>(lround(value)); }
 
+// An AWB angle in I021/131 units (180 / 2^30 degrees), rounded half up.
+int32_t AWBToAsterixHighRes(uint32_t awb) { return (static_cast<int32_t>(awb) >> 1) + static_cast<int32_t>(awb & 1); }
+
 // Ground speed and indicated airspeed share an LSB of 2^-14 NM/s.
 uint32_t KnotsToNMPerSecond14(float kts) { return static_cast<uint32_t>(lround(kts * 16384.0 / 3600.0)); }
 
@@ -253,8 +256,8 @@ bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const ModeSA
     report.service_id = ModeSAircraft::IsRebroadcast(address_type) ? kServiceID1090ESRebroadcast : kServiceID1090ES;
 
     report.has_position = true;
-    report.latitude_deg = aircraft.latitude_deg;
-    report.longitude_deg = aircraft.longitude_deg;
+    report.latitude_awb = aircraft.latitude_awb;
+    report.longitude_awb = aircraft.longitude_awb;
     report.position_time_of_day = ctx.clock.TimeOfDay(aircraft.last_position_update_ms);
 
     if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagGNSSAltitudeValid)) {
@@ -392,8 +395,8 @@ bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const UATAir
     report.service_id = rebroadcast ? kServiceIDUATRebroadcast : kServiceIDUAT;
 
     report.has_position = true;
-    report.latitude_deg = aircraft.latitude_deg;
-    report.longitude_deg = aircraft.longitude_deg;
+    report.latitude_awb = aircraft.latitude_awb;
+    report.longitude_awb = aircraft.longitude_awb;
     report.position_time_of_day = ctx.clock.TimeOfDay(aircraft.last_position_update_ms);
 
     if (aircraft.HasBitFlag(UATAircraft::kBitFlagGNSSAltitudeValid)) {
@@ -463,6 +466,127 @@ bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const UATAir
     report.has_amplitude = true;
     report.amplitude_dbm = aircraft.last_message_signal_strength_dbm;
     report.tcas_ra_active = aircraft.HasBitFlag(UATAircraft::kBitFlagTCASRA);
+    report.has_report_time = true;
+    report.report_time_of_day = ctx.clock.TimeOfDay(ctx.timestamp_ms);
+    return true;
+}
+
+bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const ADSLAircraft& aircraft,
+                                        const ReportContext& ctx) {
+    if (!aircraft.HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) {
+        return false;
+    }
+    report = CAT021TargetReport();
+    report.sac = ctx.sac;
+    report.sic = ctx.sic;
+    report.no_go = !ctx.clock.utc_valid;
+    report.address = aircraft.address & 0xFFFFFF;
+    report.address_type = aircraft.address_mapping == DecodedADSLPacket::kAddressMappingICAO ? kAddressTypeICAO
+                                                                                              : kAddressTypeAnonymous;
+    report.on_ground = aircraft.IsOnGround();
+    report.has_service_id = true;
+    report.service_id = kServiceIDADSL;
+
+    report.has_position = true;
+    report.latitude_awb = aircraft.latitude_awb;
+    report.longitude_awb = aircraft.longitude_awb;
+    report.position_time_of_day = ctx.clock.TimeOfDay(aircraft.last_position_update_ms);
+    if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid)) {
+        report.has_geometric_height = true;
+        report.geometric_height_ft = aircraft.gnss_altitude_ft;
+    }
+    FillQualityIndicators(report, aircraft.velocity_accuracy, aircraft.GetNIC(), 0, aircraft.source_integrity_level,
+                          aircraft.GetNACp(), aircraft.design_assurance, aircraft.vertical_accuracy);
+
+    if (!report.on_ground && aircraft.last_velocity_update_ms != 0) {
+        if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid) &&
+            aircraft.HasBitFlag(ADSLAircraft::kBitFlagDirectionValid)) {
+            report.has_ground_vector = true;
+            report.ground_speed_kts = aircraft.speed_kts;
+            report.track_angle_deg = aircraft.direction_deg;
+        }
+        if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSVerticalRateValid)) {
+            report.has_geometric_vertical_rate = true;
+            report.geometric_vertical_rate_fpm = aircraft.gnss_vertical_rate_fpm;
+        }
+        report.has_velocity_time = report.has_ground_vector || report.has_geometric_vertical_rate;
+        report.velocity_time_of_day = ctx.clock.TimeOfDay(aircraft.last_velocity_update_ms);
+    }
+
+    // ADS-L emergency status (spec G.1.4) to I021/200 PS: 1 general, 2 medical, 4 no communications, 5 unlawful
+    // interference, 6 downed aircraft.
+    static const uint8_t kPriorityStatus[] = {0, 0, 1, 2, 4, 5, 6};
+    if (aircraft.emergency < sizeof(kPriorityStatus) && kPriorityStatus[aircraft.emergency] != 0) {
+        report.has_target_status = true;
+        report.priority_status = kPriorityStatus[aircraft.emergency];
+    }
+    report.has_emitter_category = true;
+    report.emitter_category = EmitterCategoryToECAT(aircraft.GetEmitterCategory());
+    report.has_amplitude = true;
+    report.amplitude_dbm = aircraft.last_message_signal_strength_dbm;
+    report.has_report_time = true;
+    report.report_time_of_day = ctx.clock.TimeOfDay(ctx.timestamp_ms);
+    return true;
+}
+
+bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const RemoteIDAircraft& aircraft,
+                                        const ReportContext& ctx) {
+    if (!aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagPositionValid)) {
+        return false;
+    }
+    report = CAT021TargetReport();
+    report.sac = ctx.sac;
+    report.sic = ctx.sic;
+    report.no_go = !ctx.clock.utc_valid;
+    report.address = aircraft.address & 0xFFFFFF;  // Derived from the transmitter's MAC address.
+    report.address_type = kAddressTypeAnonymous;
+    report.on_ground = aircraft.operational_status == kRemoteIDStatusGround;
+    report.has_service_id = true;
+    report.service_id = kServiceIDRemoteID;
+
+    report.has_position = true;
+    report.latitude_awb = aircraft.latitude_awb;
+    report.longitude_awb = aircraft.longitude_awb;
+    report.position_time_of_day = ctx.clock.TimeOfDay(aircraft.last_position_update_ms);
+    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagGNSSAltitudeValid)) {
+        report.has_geometric_height = true;
+        report.geometric_height_ft = aircraft.gnss_altitude_ft;
+    }
+    // Remote ID accuracies aren't kept: quality indicators stay 0 (unknown).
+
+    if (!report.on_ground && aircraft.last_velocity_update_ms != 0) {
+        if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagHorizontalSpeedValid) &&
+            aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagDirectionValid)) {
+            report.has_ground_vector = true;
+            report.ground_speed_kts = aircraft.speed_kts;
+            report.track_angle_deg = aircraft.direction_deg;
+        }
+        if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagVerticalRateValid)) {
+            report.has_geometric_vertical_rate = true;
+            report.geometric_vertical_rate_fpm = aircraft.gnss_vertical_rate_fpm;
+        }
+        report.has_velocity_time = report.has_ground_vector || report.has_geometric_vertical_rate;
+        report.velocity_time_of_day = ctx.clock.TimeOfDay(aircraft.last_velocity_update_ms);
+    }
+
+    if (aircraft.operational_status == kRemoteIDStatusEmergency) {
+        report.has_target_status = true;
+        report.priority_status = 1;  // General emergency.
+    }
+    // I021/170: the last 8 characters of the UAS ID, as in GDL90.
+    if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid)) {
+        size_t id_len = strnlen(aircraft.uas_id, RemoteIDAircraft::kIDLenChars);
+        size_t copy_len = id_len < 8 ? id_len : 8;
+        if (copy_len > 0) {
+            report.has_callsign = true;
+            memcpy(report.callsign, aircraft.uas_id + (id_len - copy_len), copy_len);
+            report.callsign[copy_len] = '\0';  // Writer pads with spaces.
+        }
+    }
+    report.has_emitter_category = true;
+    report.emitter_category = EmitterCategoryToECAT(ADSBTypes::kEmitterCategoryUnmannedAerialVehicle);
+    report.has_amplitude = true;
+    report.amplitude_dbm = aircraft.last_message_signal_strength_dbm;
     report.has_report_time = true;
     report.report_time_of_day = ctx.clock.TimeOfDay(ctx.timestamp_ms);
     return true;
@@ -565,9 +689,9 @@ uint16_t ASTERIXReporter::WriteCAT021Record(uint8_t* buf, uint16_t buf_len, cons
     if (r.has_track_number) w.U16(r.track_number & 0x0FFF);
     if (r.has_service_id) w.U8(r.service_id);
     if (r.has_position) {
-        // LSB 180 / 2^30 degrees.
-        w.U32(static_cast<uint32_t>(RoundToInt(r.latitude_deg * 1073741824.0 / 180.0)));
-        w.U32(static_cast<uint32_t>(llround(r.longitude_deg * 1073741824.0 / 180.0)));
+        // LSB 180 / 2^30 degrees: AWB / 2, rounded.
+        w.U32(static_cast<uint32_t>(AWBToAsterixHighRes(r.latitude_awb)));
+        w.U32(static_cast<uint32_t>(AWBToAsterixHighRes(r.longitude_awb)));
     }
     if (r.has_indicated_airspeed) w.U16(KnotsToNMPerSecond14(r.indicated_airspeed_kts) & 0x7FFF);  // IM = 0: IAS.
     if (r.has_true_airspeed) {

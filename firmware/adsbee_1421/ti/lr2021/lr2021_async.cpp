@@ -42,6 +42,8 @@
 #include "lr2021.hh"
 #include "mlat/mlat_capture.hh"
 #include "mlat/mlat_clear_dma.hh"
+#include "mlat/mlat_pairing.hh"
+#include "mlat/mlat_sweep_timer.hh"
 
 void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
     (void)handle;
@@ -65,6 +67,22 @@ void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
             }
             // Loop-drain frame: end the NSS frame immediately so the chip starts processing (BUSY
             // pulse) during main-loop time instead of waiting for the next ServiceRxDrain() call.
+            bool answer_done = false;
+            if (self->level_irq_paced_) {
+                if (self->drain_state_ == DrainState::kLevelCmd && self->async_ok_) {
+                    // The answer goes from the BUSY-fall interrupt, armed before NSS rises (BUSY rises after it).
+                    self->EnterBusyWait(DrainState::kLevelRspWait);
+                    self->level_answer_on_busy_fall_ = true;
+                    self->ArmBusyInterrupt();
+                } else if (self->drain_state_ == DrainState::kLevelRsp && self->async_ok_) {
+                    // The level is in, and BUSY pulses after the answer too: once it falls, the BUSY-fall interrupt
+                    // posts the FIFO read, or hands the answer to the loop and arms the uDMA clear.
+                    self->level_irq_paced_ = false;
+                    self->level_answer_done_on_busy_fall_ = true;
+                    self->ArmBusyInterrupt();
+                    answer_done = true;
+                }
+            }
             if (self->mlat_sweep_enabled_ && self->drain_state_ == DrainState::kFifoRead && self->async_ok_ &&
                 !self->IrqLineHigh()) {
                 // The sweep ends with this frame: hand the bus to the uDMA clear once BUSY falls (armed before NSS
@@ -74,6 +92,9 @@ void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
             }
             self->SetNSS(true);
             self->async_in_flight_ = false;
+            if (answer_done) {
+                return;  // async_done_ waits for the BUSY-fall interrupt (or the loop's backstop).
+            }
             self->async_done_ = true;  // Written last: thread level reads async_done_ before async_ok_.
             self->RetrySkippedEdge();
         }
@@ -177,29 +198,156 @@ bool LR2021::StartRxDrain() {
         HwiP_restore(key);
         return false;
     }
+    level_request_timed_ = false;
+    level_irq_paced_ = false;
+    level_answer_on_busy_fall_ = false;
+    level_answer_done_on_busy_fall_ = false;
+    level_request_on_busy_fall_ = false;
+    level_request_tries_ = 0;
+    level_request_holds_ = 0;
     EnterBusyWait(DrainState::kLevelCmdWait);
     HwiP_restore(key);
-    mlat_clear_dma::Disarm();  // Before the first BUSY check: a clear in progress ends with BUSY high.
+    if (!mlat_sweep_enabled_) {
+        mlat_clear_dma::Disarm();  // Before the first BUSY check: a clear in progress ends with BUSY high.
+    }  // MLAT: the uDMA clear stays armed until the request (TryLevelRequest disarms).
     // Field resets after the claim: if the chain steals the drain before they matter, they are
     // re-initialized by the next StartRxDrain anyway.
     drain_irq_flags_ = 0;
     drain_fifo_level_ = 0;
     drain_fifo_full_ = false;
+    drain_rssi_valid_ = false;
     drain_error_str_ = nullptr;
     mlat_sweep_ = MlatSweep();
     return true;
 }
 
-bool LR2021::MlatSweepWait(DrainState s, bool wait_done) {
-    if (!mlat_sweep_enabled_ || s >= DrainState::kFifoRead) {
+bool LR2021::StartRxDrainAt(uint32_t request_counter) {
+    if (!StartRxDrain()) {
         return false;
     }
-    const uint32_t start_cycles = CycleCounter::Now();
-    bool done = false;
-    while (!(done = wait_done ? async_done_ : !IsBusy()) &&
-           CycleCounter::Since(start_cycles) < kMlatSweepWaitMaxUs * (CycleCounter::kCpuHz / 1000000)) {
+    uintptr_t key = HwiP_disable();
+    if (drain_state_ == DrainState::kLevelCmdWait) {
+        level_request_counter_ = request_counter & mlat_capture::kCounterMask;
+        level_request_timed_ = true;
     }
-    return done;
+    HwiP_restore(key);
+    return true;
+}
+
+bool LR2021::TimedLevelRequestWaiting() {
+    if (!level_request_timed_) {
+        return false;
+    }
+    // Signed 24-bit distance to the request time.
+    const uint32_t ahead = (level_request_counter_ - mlat_capture::Counter()) & mlat_capture::kCounterMask;
+    if (ahead != 0 && ahead < (mlat_capture::kCounterMask >> 1)) {
+        return true;
+    }
+    level_request_timed_ = false;  // Due: the thread sends it (the timer could not).
+    return false;
+}
+
+void LR2021::PostLevelRequest() {
+    PackU16(async_tx_buf_, kOpcodeGetRxFifoLevel);
+    level_irq_paced_ = mlat_sweep_enabled_;
+    level_answer_on_busy_fall_ = false;
+    if (PostAsyncFrame(async_tx_buf_, 2)) {
+        mlat_sweep_.level_request_counter = mlat_nss_counter_;
+        drain_state_ = DrainState::kLevelCmd;
+    } else {
+        level_irq_paced_ = false;
+    }
+}
+
+bool LR2021::PostLevelAnswer() {
+    // 2 (stat) + 2 (level); with the signal level patch + 1 (packet count) + the newest levels.
+    level_answer_on_busy_fall_ = false;
+    level_clears_ = 0;
+    drain_rssi_num_levels_ = rssi_patch_loaded_ ? rssi_next_num_levels_ : 0;
+    if (!PostAsyncFrame(nullptr, rssi_patch_loaded_ ? 5u + drain_rssi_num_levels_ : 4u)) {
+        level_irq_paced_ = false;
+        return false;
+    }
+    mlat_sweep_.level_answer_counter = mlat_nss_counter_;
+    drain_state_ = DrainState::kLevelRsp;
+    return true;
+}
+
+void LR2021::TimedLevelRequestDue() {
+    // GPT1B HWI, same priority as the GPIO HWIs: no chain or loop-drain transition interleaves. Sends the request, or
+    // leaves it to the BUSY-fall interrupt (TryLevelRequest) or, rarely, to the loop.
+    if (!level_request_timed_ || drain_state_ != DrainState::kLevelCmdWait) {
+        return;
+    }
+    level_request_timed_ = false;
+    if (TryLevelRequest()) {
+        mlat_timed_requests = mlat_timed_requests + 1;
+    } else if (!level_request_on_busy_fall_ && !level_request_timed_) {
+        mlat_timed_late = mlat_timed_late + 1;  // The loop sends it.
+    }
+}
+
+bool LR2021::HoldLevelRequest() {
+    // The answer comes about 100 us after the request, and the level may count a packet whose sync edge was under
+    // MlatPairer::kHereTicks old at the request: the read's edges and packets then differ and none is stamped. The
+    // sweep's start only saw the edges of its loop pass; one may come later, or be the latched edge whose clear
+    // delays the request. So the newest capture is checked when the request goes, and a young one times the request
+    // for when it has aged (GPT1B, TimedLevelRequestDue), the uDMA clear armed meanwhile.
+    if (level_request_holds_ >= kMaxLevelRequestHolds) {
+        return false;
+    }
+    const uint32_t left = MlatPairer::RequestHoldTicks(mlat_capture::NewestCaptureAge());
+    if (left == 0) {
+        return false;
+    }
+    if (!mlat_clear_dma::Armed()) {
+        if (IsBusy()) {
+            return false;  // TryLevelRequest waits for the BUSY fall and checks again.
+        }
+        mlat_clear_dma::Arm();
+    }
+    level_request_holds_++;
+    mlat_held_requests = mlat_held_requests + 1;
+    level_request_counter_ = (mlat_capture::Counter() + left) & mlat_capture::kCounterMask;
+    level_request_timed_ = true;
+    mlat_sweep_timer::Fire(left);
+    return true;
+}
+
+bool LR2021::TryLevelRequest() {
+    // MLAT sweep, kLevelCmdWait; HWI, or thread with interrupts off. The uDMA clear stays armed until here, so no sync
+    // edge waits for the sweep. Posts the request when BUSY is low and no edge is latched; otherwise waits for the
+    // BUSY fall (of a clear in progress, or of one started here for a latched edge) and tries again from there.
+    if (drain_state_ != DrainState::kLevelCmdWait || abort_requested_ || spi_handle_ == nullptr || sync_bus_.owned()) {
+        return false;
+    }
+    level_request_on_busy_fall_ = false;
+    if (HoldLevelRequest()) {
+        return false;
+    }
+    mlat_clear_dma::Disarm();  // A clear in progress ends first (microseconds).
+    if (!IsBusy() && !mlat_capture::PinHigh()) {
+        PostLevelRequest();
+        return drain_state_ == DrainState::kLevelCmd;
+    }
+    if (level_request_tries_ >= kMaxLevelClears) {
+        return false;  // The loop goes on (mlat_clear_dma::ClearPending).
+    }
+    level_request_tries_++;
+    level_request_on_busy_fall_ = true;
+    ArmBusyInterrupt();
+    if (!IsBusy()) {
+        if (mlat_capture::PinHigh()) {
+            mlat_clear_dma::Arm();  // Starts the clear at once; BUSY rises after it.
+        } else {
+            // BUSY fell before the interrupt was armed.
+            DisarmBusyInterrupt();
+            level_request_on_busy_fall_ = false;
+            PostLevelRequest();
+            return drain_state_ == DrainState::kLevelCmd;
+        }
+    }
+    return false;
 }
 
 LR2021::DrainResult LR2021::ServiceRxDrain() {
@@ -230,6 +378,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 bool claimed = (drain_state_ == s);
                 if (claimed) {
                     DisarmBusyInterrupt();
+                    EndChainRssiWait();
                     drain_state_ = DrainState::kIdle;
                     if (!abort_requested_) {
                         irq_chain_timeouts = irq_chain_timeouts + 1;
@@ -271,7 +420,29 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
             case DrainState::kClearFifoRspWait:
             case DrainState::kIrqCmdWait:
             case DrainState::kIrqRspWait: {
-                if (IsBusy() && !MlatSweepWait(s, false)) {
+                if (s == DrainState::kLevelCmdWait && TimedLevelRequestWaiting()) {
+                    return DrainResult::kInProgress;  // The timer sends it (StartRxDrainAt).
+                }
+                if (s == DrainState::kLevelCmdWait && mlat_sweep_enabled_) {
+                    uintptr_t key = HwiP_disable();
+                    const bool isr_waits = level_request_on_busy_fall_ && IsBusy() &&
+                                           get_time_since_boot_ms() - busy_wait_start_ms_ <= kBusyTimeoutMs;
+                    bool posted = false;
+                    if (!isr_waits && drain_state_ == s) {
+                        if (level_request_on_busy_fall_) {
+                            DisarmBusyInterrupt();  // Missed BUSY fall.
+                        }
+                        posted = TryLevelRequest();
+                    }
+                    const bool goes_on =
+                        posted || level_request_on_busy_fall_ || level_request_timed_ || drain_state_ != s;
+                    HwiP_restore(key);
+                    if (goes_on) {
+                        return DrainResult::kInProgress;
+                    }
+                    // Tries used up: the steps below (clear, BUSY wait) as without MLAT pacing.
+                }
+                if (IsBusy()) {
                     if (get_time_since_boot_ms() - busy_wait_start_ms_ > kBusyTimeoutMs) {
                         return EnterDrainError(s, "BUSY timeout");
                     }
@@ -292,15 +463,22 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 DrainState next = s;
                 switch (s) {
                     case DrainState::kLevelCmdWait:
-                        PackU16(async_tx_buf_, kOpcodeGetRxFifoLevel);
-                        posted = PostAsyncFrame(async_tx_buf_, 2);
-                        mlat_sweep_.level_request_counter = mlat_nss_counter_;
+                        level_request_timed_ = false;
+                        if (mlat_sweep_enabled_ && HoldLevelRequest()) {
+                            HwiP_restore(key);
+                            return DrainResult::kInProgress;
+                        }
+                        PostLevelRequest();
+                        posted = drain_state_ == DrainState::kLevelCmd;
                         next = DrainState::kLevelCmd;
                         break;
                     case DrainState::kLevelRspWait:
-                        // BUSY is low, so the LR2021 has sampled the level.
-                        posted = PostAsyncFrame(nullptr, 4);  // 2 (stat) + 2 (level).
-                        mlat_sweep_.level_answer_counter = mlat_nss_counter_;
+                        // BUSY is low, so the LR2021 has sampled the level. Paced: the BUSY-fall interrupt was
+                        // missed or is late; the thread sends the answer.
+                        if (level_answer_on_busy_fall_) {
+                            DisarmBusyInterrupt();
+                        }
+                        posted = PostLevelAnswer();
                         next = DrainState::kLevelRsp;
                         break;
                     case DrainState::kFifoWait:
@@ -339,16 +517,13 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 if (!posted) {
                     return EnterDrainError(s, "SPI_transfer post failed");
                 }
-                if (mlat_sweep_enabled_ && next < DrainState::kFifoRead) {
-                    break;  // MLAT sweep: wait for this short frame here.
-                }
                 return DrainResult::kInProgress;
             }
 
             // DMA-in-flight states: parse and advance on completion. Transitions are HwiP-guarded
             // (once async_in_flight_ drops, the chain may steal this drain).
             case DrainState::kLevelCmd: {
-                if (!async_done_ && !MlatSweepWait(s, true)) {
+                if (!async_done_) {
                     return AsyncStillInFlight();
                 }
                 if (!async_ok_) {
@@ -363,7 +538,20 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 break;  // Loop: BUSY may already be low, or we were stolen.
             }
             case DrainState::kLevelRsp: {
-                if (!async_done_ && !MlatSweepWait(s, true)) {
+                if (!async_done_ && level_answer_done_on_busy_fall_ && !async_in_flight_ && !IsBusy()) {
+                    // The BUSY-fall interrupt was missed: the loop takes the answer.
+                    uintptr_t key = HwiP_disable();
+                    if (level_answer_done_on_busy_fall_ && drain_state_ == s) {
+                        level_answer_done_on_busy_fall_ = false;
+                        DisarmBusyInterrupt();
+                        async_done_ = true;
+                    }
+                    HwiP_restore(key);
+                    if (drain_state_ != s) {
+                        break;
+                    }
+                }
+                if (!async_done_) {
                     return AsyncStillInFlight();
                 }
                 if (!async_ok_) {
@@ -394,6 +582,15 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 if (drain_state_ == s) {
                     drain_fifo_full_ = full;
                     drain_fifo_level_ = read_len;
+                    // The FIFO read reuses the buffer, so keep the signal levels that came with the level.
+                    drain_rssi_valid_ = rssi_patch_loaded_;
+                    if (rssi_patch_loaded_) {
+                        drain_rssi_count_ = async_rx_buf_[4];
+                        memcpy(drain_rssi_levels_, async_rx_buf_ + 5, drain_rssi_num_levels_);
+                        const uint16_t want = read_len / kOokFifoPacketLenBytes + kRssiExtraLevels;
+                        rssi_next_num_levels_ = static_cast<uint8_t>(
+                            want < kRssiMinLevels ? kRssiMinLevels : (want > kRssiRingLen ? kRssiRingLen : want));
+                    }
                     if (read_len > 0) {
                         EnterBusyWait(DrainState::kFifoWait);
                     } else if (IrqLineHigh()) {
@@ -556,6 +753,12 @@ void LR2021::CancelAsync() {
     async_ok_ = false;
     kept_read_pending_ = false;
     skipped_edge_pending_ = false;
+    level_request_timed_ = false;
+    level_irq_paced_ = false;
+    level_answer_on_busy_fall_ = false;
+    level_answer_done_on_busy_fall_ = false;
+    level_request_on_busy_fall_ = false;
+    EndChainRssiWait();
     drain_state_ = DrainState::kIdle;
     HwiP_restore(key);
     SetNSS(true);  // Harmless DOUT update if the pin was tri-stated by the SYNC ISR.

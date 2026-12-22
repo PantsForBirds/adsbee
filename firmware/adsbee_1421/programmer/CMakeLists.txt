@@ -92,7 +92,7 @@ pico_add_extra_outputs(adsbee_1421_programmer)
 # the stamped names are additional copies, mirroring the ti build's convention.
 # ------------------------------------------------------------------------------------------------
 set(FW_VERSION_OBJECT_DICTIONARY "${ADSBEE_1421_OBJECT_DICTIONARY}")
-include("${CMAKE_CURRENT_LIST_DIR}/../cmake/fw_version.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../common/cmake/fw_version.cmake")
 set(PROGRAMMER_ARTIFACT_BASE "adsbee_1421_programmer-fw${FW_VERSION}")
 add_custom_command(TARGET adsbee_1421_programmer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy

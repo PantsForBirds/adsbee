@@ -116,7 +116,7 @@ class WebSocketServer {
      * up to kNonBlockingMessageMaxLen.
      * @param[in] timeout_ms Longest time to wait for that room.
      */
-    bool ClientIsWritable(int client_fd, uint32_t timeout_ms = 0) const;
+    static bool ClientIsWritable(int client_fd, uint32_t timeout_ms = 0);
 
     /**
      * Sends a message to one client, with the heap guard and failed client handling of BroadcastMessage().

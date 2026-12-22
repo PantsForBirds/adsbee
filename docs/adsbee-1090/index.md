@@ -2,7 +2,7 @@
 
 Receivers in the ADSBee 1090 family are built around a discrete Mode S receiver architecture with a custom RP2040 PIO-based decoder. These devices offer full-featured ground station level performance comparable to SDR-based receivers for a fraction of the power and size.
 
-All receivers currently offered in the ADSBee 1090 family are capable of dual band reception (Mode S + UAT, including traffic and weather), and many offer network capabilities (WiFi or Ethernet).
+All receivers currently offered in the ADSBee 1090 family are capable of dual band reception (Mode S + UAT, including traffic and weather, or ADS-L), and many offer Remote ID reception and network capabilities (WiFi or Ethernet).
 
 To get an ADSBee 1090 up and running, see the [Quick Start](../getting-started/quick-start.md).
 
@@ -43,5 +43,5 @@ Datasheets are available on GitHub:
 
 ## Software
 
-- [ADSBee 1090 web console](https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1090_console/README.md)
+- [ADSBee 1090 Web Console](https://adsbee.aero/console/1090): terminal, settings, firmware updates and a live map in the browser, over USB (Chrome or Edge) or the network ([source](https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1090_console/README.md))
 - [Building the firmware](https://github.com/PantsForBirds/adsbee/blob/main/firmware/README.md)

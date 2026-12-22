@@ -154,7 +154,7 @@ Tools that drive the backdoor:
 
 - [ADSBee 1421 Programmer](programmer/README.md): at power-up, on a BOOTSEL tap, and with host
   RTS/DTR in pass-through.
-- [Web console](../../software/adsbee_1421_console/README.md#firmware-upload-wiring) **Upload
+- [ADSBee 1421 Web Console](../../software/adsbee_1421_console/README.md#firmware-upload-wiring) **Upload
   Firmware**: **Enter bootloader** drives RTS/DTR, checks the ROM answers, and restarts the module
   after flashing. Without RTS/DTR wired, enter the bootloader by hand, then press the button.
 - Your own script: the snippet above plus any CC13x4 ROM bootloader client.
