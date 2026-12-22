@@ -75,7 +75,7 @@ def decode(text):
 def number(value):
     """Two digits are as good as the steps are."""
     if value < 10:
-        return ("%.1f" % value).replace(".0", "")
+        return "%g" % (math.floor(value * 10 + 0.5) / 10)
     unit = 10 ** (len(str(int(value))) - 2)
     return format(math.floor(value / unit + 0.5) * unit, ",")
 

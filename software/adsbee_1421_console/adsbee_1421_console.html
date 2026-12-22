@@ -1052,6 +1052,37 @@
             cursor: not-allowed;
         }
 
+        #health-string-container {
+            border-top: 1px solid var(--border-subtle);
+            margin-top: 4px;
+            padding: 4px 1rem 0.5rem;
+        }
+
+        #health-string-container .metrics-header {
+            padding: 0;
+        }
+
+        #health-string-input {
+            box-sizing: border-box;
+            width: 100%;
+            margin: 4px 0;
+            padding: 4px 8px;
+            font-family: monospace;
+            background: transparent;
+            color: inherit;
+            border: 1px solid var(--border-subtle);
+            border-radius: 4px;
+        }
+
+        #health-string-report {
+            font: 0.78rem Arial, sans-serif;
+            line-height: 1.4;
+        }
+
+        #health-string-report .health-look {
+            font-weight: bold;
+        }
+
         #device-status-container {
             border-top: 1px solid var(--border-subtle);
             margin-top: 4px;
@@ -1951,6 +1982,12 @@
                         <span id="stats-updated" class="stats-updated"></span>
                     </div>
                     <div id="stats-cards"></div>
+                </div>
+                <div id="health-string-container">
+                    <label class="metrics-header" for="health-string-input">Health String</label>
+                    <input type="text" id="health-string-input" placeholder="Paste an AT+HS? answer" spellcheck="false"
+                        autocomplete="off">
+                    <div id="health-string-report" aria-live="polite"></div>
                 </div>
                 <div id="device-status-container" class="device-status">
                     <div class="metrics-header">Device Status</div>
@@ -4008,6 +4045,163 @@
 })(typeof window !== 'undefined' ? window : globalThis);
     </script>
     <!-- ══ END VENDORED fisb_stations.js ══ -->
+    <!-- ══ BEGIN health string (a copy in JavaScript of firmware/scripts/health_string/health_string.py) ══ -->
+    <script>
+(function (root) {
+    'use strict';
+    // AT+HS?. test_health_string.mjs beside the Python script checks that both say the same.
+    const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+    const FORMAT = 1;
+    const LENGTH = 27;
+    const RECEIVERS = ['off', 'released', 'fault', 'MODE_S', 'DF17'];
+    const RESET_CAUSES = ['power on', 'reset pin', 'supply dip', 'restart 3', 'supply dip', 'clock loss',
+        'software or watchdog', 'warm reset'];
+    const SUBG_MODES = ['off', 'UAT', 'UAT without uplink', 'ADS-L 868.2 MHz', 'ADS-L 868.4 MHz'];
+    const GNSS = ['off', 'on, no time or position yet', 'on, no fix', 'fix'];
+    const PACKET_US = 133;  // The LR2021 receives nothing else for this long after each packet starts.
+
+    // Middle of the range that a step code stands for.
+    function stepValue(code, bits = 3) {
+        if (code < 2 ** bits) return code;
+        const shift = Math.floor(code / 2 ** (bits - 1)) - 1;
+        return (code - shift * 2 ** (bits - 1)) * 2 ** shift + (2 ** shift - 1) / 2;
+    }
+
+    function crc6(digits) {
+        let crc = 0x3F;
+        for (const digit of digits) {
+            crc ^= digit;
+            for (let i = 0; i < 6; i++) crc = crc & 0x20 ? (crc << 1 ^ 0x03) & 0x3F : crc << 1;
+        }
+        return crc;
+    }
+
+    // The fields of one string, with or without its "HS=". Throws if it can't be read.
+    function decode(text) {
+        const match = text.match(new RegExp('(?:^|HS=|\\s)([0-9A-Za-z_-]{' + LENGTH + ',})\\s*$'));
+        if (!match) throw new Error('Not a health string: expected ' + LENGTH + ' characters.');
+        const string = match[1];
+        if (string[0] !== String(FORMAT)) {
+            if (/[0-9]/.test(string[0]) && Number(string[0]) > FORMAT) {
+                throw new Error('Newer format (' + string[0] + '): get the current decoder.');
+            }
+            throw new Error('Unknown format (' + string[0] + ').');
+        }
+        const d = [...string].map((c) => DIGITS.indexOf(c));
+        if (string.length !== LENGTH || crc6(d.slice(0, -1)) !== d[LENGTH - 1] || d[4] >> 3 >= RECEIVERS.length) {
+            throw new Error('Damaged: the check character doesn\'t match.');
+        }
+        const level = (code) => code === 63 ? null : code * 2 - 120;
+        const version = d[1] << 12 | d[2] << 6 | d[3];
+        return {
+            major: version >> 15, minor: version >> 10 & 31, patch: version >> 5 & 31, rc: version & 31,
+            receiver: d[4] >> 3, boost: d[4] & 7, gain: d[5] >> 2, gnss: d[5] & 3, reset: d[6] >> 3, subgMode: d[6] & 7,
+            uptimeS: stepValue(d[7] << 6 | d[8], 8), packets: stepValue(d[9]) / 10,
+            validPercent: d[10] === 63 ? null : Math.floor(d[10] * 100 / 62 + 0.5),
+            extendedSquitters: stepValue(d[11]) / 10,
+            strongestDbm: level(d[12]), averageDbm: level(d[13]), noiseDbm: level(d[14]),
+            framesLost: stepValue(d[15]) / 10, radioRestarts: stepValue(d[16]), flags: d[17],
+            aircraft: d[18] === 63 ? 400 : stepValue(d[18]), listFull: d[18] === 63, withPosition: stepValue(d[19]),
+            outputDropped: stepValue(d[20]) / 10, subgPackets: stepValue(d[21]) / 10, maxLoopMs: stepValue(d[22]) / 10,
+            temperatureC: d[23] * 3 - 63, receiverStartTemperatureC: d[24] * 3 - 63, minSupplyMv: d[25] * 40 + 1600,
+        };
+    }
+
+    // Two digits are as good as the steps are.
+    function number(value) {
+        if (value < 10) return String(Math.floor(value * 10 + 0.5) / 10);
+        const unit = 10 ** (String(Math.floor(value)).length - 2);
+        return (Math.floor(value / unit + 0.5) * unit).toLocaleString('en-US');
+    }
+
+    function duration(seconds) {
+        const minutes = Math.floor(seconds / 60);
+        if (minutes < 1) return Math.floor(seconds) + ' s';
+        if (minutes < 60) return minutes + ' min';
+        if (minutes < 48 * 60) return Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min';
+        return Math.floor(minutes / 1440) + ' days ' + Math.floor(minutes % 1440 / 60) + ' h';
+    }
+
+    // {look: things to look at, lines: sentences}
+    function explain(h) {
+        const look = [];
+        const receiving = h.receiver >= 3;
+        const busy = Math.min(99, Math.floor(h.packets * PACKET_US / 10000 + 0.5));
+        if (h.receiver === 0) look.push('The 1090 MHz receiver is off (AT+RX_ENABLE).');
+        else if (h.receiver === 1) look.push('The 1090 MHz radio is released to another host (AT+LR_ENABLE or SYNC).');
+        else if (h.receiver === 2) look.push('The 1090 MHz radio isn\'t receiving. The module keeps restarting it.');
+        else if (h.packets < 1) look.push('Deaf: almost nothing received. Check the antenna and the gain.');
+        else if (h.extendedSquitters === 0 && h.validPercent <= 10) {
+            look.push('Only noise received, no aircraft. Check the antenna and the gain.');
+        }
+        if (receiving && busy >= 35) {
+            look.push('Swamped: the receiver is busy about ' + busy + '% of the time and misses messages.');
+        }
+        if (h.framesLost > 0) look.push('Packets are being lost inside the module.');
+        if (receiving && h.gain > 0 && h.gain < 10) {
+            look.push('The gain is set low (' + h.gain + '). AUTO or 13 receives more.');
+        }
+        if (h.listFull) {
+            look.push('The aircraft list is full, so aircraft are dropped.' +
+                (h.receiver === 3 ? ' AT+R1090_PREAMBLE=DF17 keeps it to aircraft with ADS-B.' : ''));
+        }
+        if (h.outputDropped > 0) {
+            look.push('The console is too slow for the output: raise AT+BAUD_RATE or choose a smaller protocol.');
+        }
+        if (h.flags & 8) look.push('The 1090 MHz radio restarted in the last minute.');
+        if (h.uptimeS < 600) {
+            look.push('The module started only ' + duration(h.uptimeS) + ' ago (' + RESET_CAUSES[h.reset] + ').');
+        } else if ([2, 4, 5].includes(h.reset)) {
+            look.push('The last start was after a ' + RESET_CAUSES[h.reset] + '.');
+        }
+        if (receiving && Math.abs(h.temperatureC - h.receiverStartTemperatureC) >= 30) {
+            look.push('The radio last calibrated at ' + h.receiverStartTemperatureC + ' C and it is now ' +
+                h.temperatureC + ' C: send AT+LR_ENABLE=0, then AT+LR_ENABLE=1.');
+        }
+        if (h.minSupplyMv < 1900) look.push('The supply is low.');
+        if (h.maxLoopMs >= 50) look.push('The module stalled for ' + number(h.maxLoopMs) + ' ms.');
+
+        const lines = ['Firmware ' + h.major + '.' + h.minor + '.' + h.patch + (h.rc ? '-rc' + h.rc : '') +
+            ', running for ' + duration(h.uptimeS) + ', last start: ' + RESET_CAUSES[h.reset] + '.'];
+        if (receiving) {
+            const level = (dbm) => dbm === null ? 'none' : dbm + ' dBm';
+            lines.push('1090 MHz: ' + RECEIVERS[h.receiver] + ', gain ' + (h.gain || 'AUTO') + ', boost ' + h.boost + '.');
+            lines.push('Received per second: ' + number(h.packets) + ' packets' +
+                (h.validPercent === null ? '' : ' (' + h.validPercent + '% valid)') + ', ' +
+                number(h.extendedSquitters) + ' ADS-B messages. Busy ' + busy + '% of the time.');
+            lines.push('Levels: strongest ' + level(h.strongestDbm) + ', average ' + level(h.averageDbm) + ', noise ' +
+                level(h.noiseDbm) + '.');
+        } else {
+            lines.push('1090 MHz: ' + RECEIVERS[h.receiver] + '.');
+        }
+        lines.push('Aircraft: ' + (h.listFull ? 'list full (400)' : number(h.aircraft)) + ', ' + number(h.withPosition) +
+            ' with a position.' + (h.flags & 2 && !h.listFull ? ' The list was full before.' : ''));
+        lines.push('Sub-GHz: ' + (SUBG_MODES[h.subgMode] || 'mode ' + h.subgMode) +
+            (h.subgMode ? ', ' + number(h.subgPackets) + ' packets per second' : '') + '.' +
+            (h.flags & 16 ? ' It has restarted.' : ''));
+        lines.push('Since the start: ' + number(h.radioRestarts) + ' radio restarts, packets lost: ' +
+            (h.flags & 1 ? 'yes' : 'no') + ', output dropped: ' + (h.flags & 4 ? 'yes' : 'no') + '.');
+        lines.push('Chip ' + h.temperatureC + ' C (' + h.receiverStartTemperatureC +
+            ' C when the radio last calibrated), lowest supply ' + (h.minSupplyMv / 1000).toFixed(2) + ' V, longest pause ' +
+            number(h.maxLoopMs) + ' ms, GNSS ' + GNSS[h.gnss] + '.');
+        return { look, lines };
+    }
+
+    function report(text) {
+        try {
+            const { look, lines } = explain(decode(text));
+            return [...(look.length ? look.map((item) => 'LOOK HERE: ' + item) : ['OK']), ...lines].join('\n');
+        } catch (error) {
+            return 'CAN\'T READ: ' + error.message;
+        }
+    }
+
+    const api = { decode, report };
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+    else root.HealthString = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+    </script>
+    <!-- ══ END health string ══ -->
     <!-- ══ BEGIN VENDORED Leaflet 1.9.4 JS ══
          Source: https://unpkg.com/leaflet@1.9.4/dist/leaflet.js (BSD-2-Clause,
          (c) 2010-2023 Vladimir Agafonkin, (c) 2010-2011 CloudMade).
@@ -5565,8 +5759,34 @@ function makeRxEnableEntry() {
                 // Same deal for AT+UPTIME?, which answers with a bare UPTIME=<seconds>.
                 const um = t.match(/^UPTIME=(\d+)$/);
                 if (um) statsPanel.updateUptime(Number(um[1]));
+                // And for AT+HS?.
+                if (/^HS=\S+$/.test(t)) healthPanel.show(t);
                 appendToTerminal(line + '\n');
             }
+        };
+
+        // Decodes a health string pasted into the box, or read with AT+HS? in the terminal.
+        const healthPanel = {
+            init() {
+                this.input = document.getElementById('health-string-input');
+                this.input.addEventListener('input', () => this._render());
+            },
+
+            show(text) {
+                this.input.value = text;
+                this._render();
+            },
+
+            _render() {
+                const text = this.input.value.trim();
+                document.getElementById('health-string-report').replaceChildren(
+                    ...(text ? HealthString.report(text).split('\n') : []).map((line) => {
+                        const div = document.createElement('div');
+                        div.className = /^(OK$|LOOK HERE|CAN'T READ)/.test(line) ? 'health-look' : '';
+                        div.textContent = line;
+                        return div;
+                    }));
+            },
         };
 
         // ─── Statistics panel ────────────────────────────────────────────────────
@@ -7824,6 +8044,7 @@ function makeRxEnableEntry() {
         let firmwareCheck = null;
         document.addEventListener('DOMContentLoaded', () => {
             statsPanel.init();
+            healthPanel.init();
             connectionUI.init();
             flashController.init();
             firmwareCheck = AdsbeeFirmwareRelease.mount(document.getElementById('fw-check'), {
