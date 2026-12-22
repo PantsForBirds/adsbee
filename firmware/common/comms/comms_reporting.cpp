@@ -1,5 +1,6 @@
 #include <algorithm>  // For std::max.
 #include <cstring>    // For memcpy.
+#include <type_traits>
 
 #include "comms.hh"
 #include "hal.hh"  // For timestamping.
@@ -19,7 +20,7 @@
 
 #ifdef ON_ESP32
 #include "network_time.hh"
-AircraftDictionary& aircraft_dictionary = adsbee_server.aircraft_dictionary;
+AircraftDictionary& aircraft_dictionary = ADSBeeServer::GetAircraftDictionary();
 #else
 #include "adsbee.hh"  // For access to the aircraft dictionary.
 #ifdef ON_TI
@@ -28,7 +29,9 @@ AircraftDictionary& aircraft_dictionary = adsbee_server.aircraft_dictionary;
 #include "esp32.hh"           // For UTC from SNTP on the ESP32.
 #include "gnss_interface.hh"  // The GNSS receiver.
 #endif
-AircraftDictionary& aircraft_dictionary = adsbee.aircraft_dictionary;
+// The dictionary must be part of adsbee itself: a reference member would be null until adsbee's constructor ran.
+static_assert(!std::is_reference_v<decltype(ADSBee::aircraft_dictionary)>);
+AircraftDictionary& aircraft_dictionary = adsbee.aircraft_dictionary;  // static-init-ok: only takes its address.
 #endif
 
 GDL90Reporter gdl90(aircraft_dictionary.baro_altitude);
