@@ -3,6 +3,7 @@ const METRIC_UNITS = {
     'num_uat_aircraft': 'aircraft',
     'num_remote_id_aircraft': 'drones',
     'num_adsl_aircraft': 'aircraft',
+    'num_contact_aircraft': 'aircraft',
 };
 
 // Input types that take no typed or pasted text.
@@ -1647,6 +1648,7 @@ const TRAFFIC_SOURCES = {
     tisb: { label: 'TIS-B', stroke: '#7b2fbe', dash: '2,2' },
     rid: { label: 'Remote ID', stroke: '#c026d3', dash: '' },
     adsl: { label: 'ADS-L', stroke: '#15803d', dash: '' },
+    contact: { label: 'Custom receiver', stroke: '#0097a7', dash: '' },
 };
 // Positions older than this (seconds, from "seen_pos") are drawn faded.
 const kStalePositionS = 15;
@@ -1655,12 +1657,19 @@ function acSource(ac) {
     const type = ac.type ?? '';
     if (type === 'remote_id') return 'rid';
     if (type === 'adsl') return 'adsl';
+    if (type === 'custom') return 'contact';
     if (type.startsWith('tisb')) return 'tisb';
     if (type.startsWith('adsr')) return 'adsr';
     return ac.link === 'uat' ? 'adsb_uat' : 'adsb_1090';  // Firmware without "link" only sent 1090 as direct ADS-B.
 }
 
-const kTrueOnlyFields = ['on_ground', 'alert', 'spi', 'emergency'];
+// "link" names the receiver a contact came from, "custom" if the firmware was built without a name for it.
+function acSourceLabel(ac, src) {
+    const label = src === 'contact' && ac.link && ac.link !== 'custom' ? ac.link : TRAFFIC_SOURCES[src].label;
+    return ac.test ? `${label} (test)` : label;
+}
+
+const kTrueOnlyFields = ['on_ground', 'alert', 'spi', 'emergency', 'test', 'local_only'];
 
 class AircraftStore {
     constructor() {
@@ -1674,10 +1683,12 @@ class AircraftStore {
         if (!ac.hex) return;
         const src = acSource(ac);
         // ADS-L senders are keyed by address mapping (ICAO, FLARM, OGN, ...) and address, apart from ADS-B.
-        const key = src === 'adsl' ? `adsl-${ac.adsl_amt}-${ac.hex}` : ac.hex;
+        // Contacts are kept apart by address type in the same way.
+        const key = src === 'adsl' ? `adsl-${ac.adsl_amt}-${ac.hex}`
+            : src === 'contact' ? `contact-${ac.addr_type}-${ac.hex}` : ac.hex;
         let prev = this.aircraft.get(key) || {};
         if (prev.src && prev.src !== src) prev = {};  // Don't mix fields from two sources; the trail carries over.
-        const merged = { ...prev, ...ac, key, src, srcLabel: TRAFFIC_SOURCES[src].label };
+        const merged = { ...prev, ...ac, key, src, srcLabel: acSourceLabel(ac, src) };
         // The firmware sends these only while true, so a report without one clears it.
         for (const f of kTrueOnlyFields) if (!(f in ac)) delete merged[f];
         this.aircraft.set(key, merged);
@@ -1712,6 +1723,26 @@ class AircraftStore {
     }
 
     all() { return [...this.aircraft.values()]; }
+}
+
+// Outline label under a simulated aircraft (AT+CONTACT_TEST), and the notice on top of the map while there are any.
+const kTestTagSVG = '<text x="96" y="123" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="700" ' +
+    'fill="#b91c1c" stroke="#fff" stroke-width="3" paint-order="stroke">TEST</text>';
+
+function showTestAircraftNotice(mapId, numTest) {
+    const mapEl = document.getElementById(mapId);
+    let notice = document.getElementById('test-aircraft-notice');
+    if (!notice) {
+        if (numTest === 0) return;
+        notice = document.createElement('div');
+        notice.id = 'test-aircraft-notice';
+        notice.style.cssText = 'position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1000;' +
+            'pointer-events:none;background:#b91c1c;color:#fff;padding:5px 12px;border-radius:4px;' +
+            'font:600 13px sans-serif;text-align:center';
+        mapEl.parentElement.appendChild(notice);
+    }
+    notice.hidden = numTest === 0;
+    notice.textContent = `${numTest} test aircraft (AT+CONTACT_TEST), not real traffic`;
 }
 
 // ─── LiveMap ─────────────────────────────────────────────────────────────────
@@ -1800,7 +1831,7 @@ class LiveMap {
     _addSourceLegend() {
         const legend = L.control({ position: 'bottomleft' });
         legend.onAdd = () => {
-            const div = L.DomUtil.create('div', 'map-source-legend');
+            const div = this.sourceLegend = L.DomUtil.create('div', 'map-source-legend');
             div.style.cssText = 'background:rgba(255,255,255,0.9);color:#222;padding:4px 8px;border-radius:4px;' +
                 'font:12px sans-serif;line-height:18px';
             const swatch = (s, opacity = 1) =>
@@ -1809,7 +1840,8 @@ class LiveMap {
                 `stroke-width="${s === TRAFFIC_SOURCES.adsb_1090 ? 1 : 2}" stroke-dasharray="${s.dash ? '2,1' : ''}"/></svg>`;
             div.innerHTML = Object.entries(TRAFFIC_SOURCES)
                 .filter(([k]) => k !== 'rid')
-                .map(([, s]) => `<div>${swatch(s)}${s.label}</div>`).join('') +
+                .map(([k, s]) => `<div data-source="${k}"${k === 'contact' ? ' hidden' : ''}>${swatch(s)}${s.label}</div>`)
+                .join('') +
                 `<div>${swatch(TRAFFIC_SOURCES.adsb_1090, 0.35)}Position held &gt;${kStalePositionS} s</div>`;
             return div;
         };
@@ -1851,7 +1883,8 @@ class LiveMap {
         }
     }
 
-    _makeIcon(color, track, isGround, isSelected, isDrone, gs, src = 'adsb_1090', isStale = false) {
+    _makeIcon(color, track, isGround, isSelected, isDrone, gs, src = 'adsb_1090', isStale = false,
+        isTest = false) {
         if (isDrone) {
             // Remote ID drones get a distinct quadcopter marker (four rotors) in a fixed accent color so they stand out
             // from ADS-B / UAT aircraft. Not rotated (Remote ID track is often unavailable or noisy at low speed), and
@@ -1889,7 +1922,7 @@ class LiveMap {
             vec +
             `<polygon points="96,82 103,107 96,102 89,107" style="pointer-events:auto" fill="${fill}" opacity="${opacity}" ` +
             `stroke="${source.stroke}" stroke-width="${strokeWidth}" stroke-dasharray="${source.dash}"/>` +
-            `</g></svg>`;
+            `</g>${isTest ? kTestTagSVG : ''}</svg>`;
         return L.divIcon({ html: svg, className: '', iconSize: [32, 32], iconAnchor: [16, 16] });
     }
 
@@ -1929,8 +1962,13 @@ class LiveMap {
     update() {
         if (!this._ready) return;
         const live = new Set();
+        const aircraft = this.store.all();
+        showTestAircraftNotice(this.containerId, aircraft.filter(ac => ac.test).length);
+        // The legend lists a custom receiver once it has reported something.
+        const contactRow = this.sourceLegend?.querySelector('[data-source="contact"]');
+        if (contactRow?.hidden && aircraft.some(ac => ac.src === 'contact')) contactRow.hidden = false;
 
-        for (const ac of this.store.all()) {
+        for (const ac of aircraft) {
             if (ac.lat == null || ac.lon == null) continue;
             live.add(ac.key);
             const isDrone = ac.type === 'remote_id';
@@ -1938,7 +1976,8 @@ class LiveMap {
             const isGround = !!ac.on_ground;
             const isSel = ac.key === this.selectedHex;
             const isStale = ac.seen_pos != null && ac.seen_pos > kStalePositionS;
-            const icon = this._makeIcon(color, acDirection(ac), isGround, isSel, isDrone, ac.gs, ac.src, isStale);
+            const icon = this._makeIcon(color, acDirection(ac), isGround, isSel, isDrone, ac.gs, ac.src, isStale,
+                ac.test);
 
             if (this.markers.has(ac.key)) {
                 const m = this.markers.get(ac.key);
@@ -2075,6 +2114,11 @@ class LiveMap {
             ['alert', 'Alert', v => v ? 'Yes' : null],
             ['spi', 'SPI (Ident)', v => v ? 'Yes' : null],
             ['emergency', 'Emergency', v => v],
+            // Contacts from a custom receiver.
+            ['addr_type', 'Address type', v => v],
+            ['hacc', 'Accuracy', v => v + ' m'],
+            ['local_only', 'Local only', v => v ? 'Yes' : null],
+            ['test', 'Test aircraft', v => v ? 'Yes' : null],
             // Broadcast Remote ID (drone) fields.
             ['rid_uas_id', 'UAS ID', v => v.trim() || null],
             ['rid_id_type', 'UAS ID type', v => RID_ID_TYPE_STRINGS[v] || String(v)],

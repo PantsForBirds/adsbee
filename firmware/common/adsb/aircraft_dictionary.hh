@@ -19,6 +19,7 @@
 #include "baro_altitude.hh"
 #include "range_map.hh"
 #include "remote_id_packet.hh"
+#include "sub_ghz_contact.hh"
 #ifdef SWARM_RECORDING
 #include "swarm_recorder.hh"
 #else
@@ -54,6 +55,7 @@ class Aircraft {
         kAircraftTypeUAT = 1,
         kAircraftTypeRemoteID = 2,  // Broadcast Remote ID (ASTM F3411) drone, received over BLE / WiFi on the ESP32.
         kAircraftTypeADSL = 3,      // ADS-L (EASA ADS-L 4 SRD-860) sender, received on the sub-GHz radio.
+        kAircraftTypeContact = 4,   // SubGHzContact: decoded by a sub-GHz receiver that isn't built in, or a test one.
     };
 
     virtual ~Aircraft() = default;
@@ -73,6 +75,8 @@ class Aircraft {
                 return (icao_address & ~kAircraftTypeMask) | (kAircraftTypeRemoteID << kAircraftTypeShiftBits);
             case kAircraftTypeADSL:
                 return (icao_address & ~kAircraftTypeMask) | (kAircraftTypeADSL << kAircraftTypeShiftBits);
+            case kAircraftTypeContact:
+                return (icao_address & ~kAircraftTypeMask) | (kAircraftTypeContact << kAircraftTypeShiftBits);
             default:
                 // We can't print here or else we cause a circular dependency with comms.hh.
                 // CONSOLE_ERROR("Aircraft::ICAOToUID", "Invalid aircraft type %d for ICAO address 0x%lx.", type,
@@ -942,15 +946,12 @@ class RemoteIDAircraft : public Aircraft {
 };
 
 /**
- * ADS-L (EASA ADS-L 4 SRD-860) sender, from Traffic and Status payloads.
- *
- * UID: the 24-bit sender address, with the address mapping table entry (AMT: random, ICAO, FLARM, OGN, ...) in the
- * address qualifier bits. AMT 15 and up (manufacturer page 6 and the reserved values) share qualifier 15.
+ * Aircraft received on the sub-GHz radio that send only a geometric altitude: ADS-L senders and contacts. GDL90,
+ * MAVLink, ASTERIX and FLARM NMEA report them all through this class.
  */
-class ADSLAircraft : public Aircraft {
+class GeometricAircraft : public Aircraft {
    public:
-    static constexpr uint8_t kMaxAddressQualifier = 0xF;
-
+    // CSBee sends these as FLAGS.
     enum BitFlag : uint32_t {
         kBitFlagIsAirborne = 0,
         kBitFlagPositionValid = 1,
@@ -958,15 +959,82 @@ class ADSLAircraft : public Aircraft {
         kBitFlagHorizontalSpeedValid = 3,
         kBitFlagGNSSAltitudeValid = 4,
         kBitFlagGNSSVerticalRateValid = 5,
-        kBitFlagBaroAltitudeValid = 6,  // ADS-L has no barometric altitude; never set.
-        kBitFlagRelayed = 7,            // Last Traffic payload was relayed on behalf of the sender.
-        kBitFlagStatusValid = 8,        // A Status payload has been received.
+        kBitFlagBaroAltitudeValid = 6,  // No barometric altitude; never set.
+        // ADS-L only.
+        kBitFlagRelayed = 7,      // Last Traffic payload was relayed on behalf of the sender.
+        kBitFlagStatusValid = 8,  // A Status payload has been received.
+        // Contacts only: SubGHzContact::Flag.
+        kBitFlagLocalOnly = 9,
+        kBitFlagTest = 10,
+        kBitFlagTestAllOutputs = 11,
         kBitFlagNumFlagBits
     };
 
     struct Metrics {
-        uint16_t valid_frames = 0;  // Valid ADS-L packets from this sender this reporting interval.
+        uint16_t valid_frames = 0;  // Valid packets from this sender this reporting interval.
     };
+
+    // ADS-B (DO-260B) quality codes, 0 for unknown.
+    struct Quality {
+        uint8_t nic = 0;
+        uint8_t nac_p = 0;
+        uint8_t nac_v = 0;
+        uint8_t sil = 0;
+        uint8_t gva = 0;
+        uint8_t sda = 0;
+    };
+
+    inline void UpdateMetrics() final {
+        metrics = metrics_counter_;
+        metrics_counter_ = Metrics();
+    }
+
+    virtual bool HasICAOAddress() const = 0;
+    virtual ADSBTypes::EmitterCategory GetEmitterCategory() const = 0;
+    virtual bool IsOnGround() const = 0;
+    virtual Quality GetQuality() const = 0;
+
+    inline bool HasBitFlag(BitFlag bit) const { return flags & (0b1 << bit) ? true : false; }
+    inline void WriteBitFlag(BitFlag bit, bool value) { value ? flags |= (0b1 << bit) : flags &= ~(0b1 << bit); }
+    inline void IncrementNumFramesReceived() {
+        metrics_counter_.valid_frames++;
+        num_frames_received++;
+    }
+
+    static constexpr uint8_t kCallsignBufLen = 9;
+    /**
+     * Callsign that marks a test contact, "TEST01" to "TEST16". No other aircraft of this class has a callsign.
+     * @param[out] callsign Left alone if there is none.
+     * @retval False if there is none.
+     */
+    bool GetCallsign(char (&callsign)[kCallsignBufLen]) const {
+        if (!HasBitFlag(kBitFlagTest)) return false;
+        snprintf(callsign, sizeof(callsign), "TEST%02u", static_cast<unsigned>((address & 0xFF) + 1) % 100);
+        return true;
+    }
+
+    uint32_t flags = 0b0;
+    uint32_t address = 0;              // 24-bit sender address.
+    uint32_t num_frames_received = 0;  // Valid frames since the aircraft was added, never reset.
+    uint8_t emergency = 0;             // DecodedADSLPacket::EmergencyStatus. Contacts have none.
+    int8_t last_message_signal_strength_dbm = 0;
+    int8_t last_message_signal_quality_bits = 0;  // Bits repaired in the last packet.
+
+    Metrics metrics;
+
+   private:
+    Metrics metrics_counter_;
+};
+
+/**
+ * ADS-L (EASA ADS-L 4 SRD-860) sender, from Traffic and Status payloads.
+ *
+ * UID: the 24-bit sender address, with the address mapping table entry (AMT: random, ICAO, FLARM, OGN, ...) in the
+ * address qualifier bits. AMT 15 and up (manufacturer page 6 and the reserved values) share qualifier 15.
+ */
+class ADSLAircraft : public GeometricAircraft {
+   public:
+    static constexpr uint8_t kMaxAddressQualifier = 0xF;
 
     /**
      * UID for a sender: 24-bit address, AMT in the qualifier bits.
@@ -980,23 +1048,13 @@ class ADSLAircraft : public Aircraft {
      * @param[in] address_in 24-bit address with the AMT (capped at 15) in the address qualifier bits, as in the UID.
      */
     ADSLAircraft(uint32_t address_in)
-        : address(address_in & 0xFFFFFF),
-          address_mapping((address_in & kAddressQualifierMask) >> kAddressQualifierBitShift) {}
+        : address_mapping((address_in & kAddressQualifierMask) >> kAddressQualifierBitShift) {
+        address = address_in & 0xFFFFFF;
+    }
     ADSLAircraft() {}
 
-    inline uint32_t GetUID() const { return AddressToUID(address, address_mapping); }
-
-    inline void UpdateMetrics() {
-        metrics = metrics_counter_;
-        metrics_counter_ = Metrics();
-    }
-
-    inline bool HasBitFlag(BitFlag bit) const { return flags & (0b1 << bit) ? true : false; }
-    inline void WriteBitFlag(BitFlag bit, bool value) { value ? flags |= (0b1 << bit) : flags &= ~(0b1 << bit); }
-    inline void IncrementNumFramesReceived() {
-        metrics_counter_.valid_frames++;
-        num_frames_received++;
-    }
+    inline uint32_t GetUID() const override { return AddressToUID(address, address_mapping); }
+    inline bool HasICAOAddress() const override { return address_mapping == DecodedADSLPacket::kAddressMappingICAO; }
 
     /**
      * Updates the aircraft from a decoded Traffic payload.
@@ -1006,10 +1064,10 @@ class ADSLAircraft : public Aircraft {
     /**
      * ADS-B emitter category (DO-260B / GDL90 table) for the ADS-L aircraft category.
      */
-    ADSBTypes::EmitterCategory GetEmitterCategory() const;
+    ADSBTypes::EmitterCategory GetEmitterCategory() const override;
 
     // Only a reported on-ground state counts: senders may leave the flight state undefined in flight.
-    inline bool IsOnGround() const { return flight_state == DecodedADSLPacket::kFlightStateOnGround; }
+    inline bool IsOnGround() const override { return flight_state == DecodedADSLPacket::kFlightStateOnGround; }
 
     /**
      * DO-260B NACp from the ADS-L horizontal accuracy code (spec G.1.14): 1 (< 0.5 NM) .. 7 (< 3 m) map to 5 .. 11.
@@ -1021,13 +1079,14 @@ class ADSLAircraft : public Aircraft {
      */
     inline uint8_t GetNIC() const { return navigation_integrity >= 2 && navigation_integrity <= 12 ? navigation_integrity - 1 : 0; }
 
-    uint32_t flags = 0b0;
-    uint32_t address = 0;          // 24-bit sender address.
-    uint32_t num_frames_received = 0;  // Valid frames since the aircraft was added, never reset.
+    inline Quality GetQuality() const override {
+        return {GetNIC(),          GetNACp(),        velocity_accuracy, source_integrity_level,
+                vertical_accuracy, design_assurance};
+    }
+
     uint8_t address_mapping = 0;   // DecodedADSLPacket::AddressMapping.
     uint8_t category = 0;          // DecodedADSLPacket::AircraftCategory.
     uint8_t flight_state = 0;      // DecodedADSLPacket::FlightState.
-    uint8_t emergency = 0;         // DecodedADSLPacket::EmergencyStatus.
     uint8_t protocol_version = 0;  // Network header version of the last packet.
     uint8_t max_protocol_version = 0;  // From the Status payload.
     uint8_t navigation_integrity = 0;  // NIC equivalent (spec G.1.13).
@@ -1037,13 +1096,49 @@ class ADSLAircraft : public Aircraft {
     uint8_t source_integrity_level = 0;
     uint8_t design_assurance = 0;
     uint8_t channel = RawADSLPacket::kChannelUnknown;  // RawADSLPacket::Channel of the last packet.
-    int8_t last_message_signal_strength_dbm = 0;
-    int8_t last_message_signal_quality_bits = 0;  // Manchester erasures repaired in the last packet.
+};
 
-    Metrics metrics;
+/**
+ * Aircraft from SubGHzContacts.
+ *
+ * UID: the 24-bit address, with the source (upper 2 bits) and address type in the address qualifier bits.
+ */
+class ContactAircraft : public GeometricAircraft {
+   public:
+    static inline uint32_t AddressToUID(uint32_t address, SubGHzContact::Source source,
+                                        SubGHzContact::AddressType address_type) {
+        const uint32_t qualifier = (source & 0b11) << 2 | (address_type & 0b11);
+        return ICAOToUID((address & 0xFFFFFF) | (qualifier << kAddressQualifierBitShift), kAircraftTypeContact);
+    }
+    // Whether a contact's UID holds an ICAO address.
+    static inline bool UIDHasICAOAddress(uint32_t uid) {
+        return ((uid >> kAddressQualifierBitShift) & 0b11) == SubGHzContact::kAddressICAO;
+    }
 
-   private:
-    Metrics metrics_counter_;
+    /**
+     * @param[in] address_in 24-bit address with the source and address type in the address qualifier bits.
+     */
+    ContactAircraft(uint32_t address_in)
+        : address_type(static_cast<SubGHzContact::AddressType>((address_in >> kAddressQualifierBitShift) & 0b11)),
+          source(static_cast<SubGHzContact::Source>((address_in >> (kAddressQualifierBitShift + 2)) & 0b11)) {
+        address = address_in & 0xFFFFFF;
+    }
+    ContactAircraft() {}
+
+    inline uint32_t GetUID() const override { return AddressToUID(address, source, address_type); }
+    inline bool HasICAOAddress() const override { return address_type == SubGHzContact::kAddressICAO; }
+    inline ADSBTypes::EmitterCategory GetEmitterCategory() const override { return emitter_category; }
+    inline bool IsOnGround() const override { return !HasBitFlag(kBitFlagIsAirborne); }
+    // NACp from the accuracy; a contact says nothing about the rest.
+    Quality GetQuality() const override;
+    inline const SubGHzContactSourceInfo& SourceInfo() const { return kSubGHzContactSources[source]; }
+
+    void ApplyContact(const SubGHzContact& contact);
+
+    SubGHzContact::AddressType address_type = SubGHzContact::kAddressDevice;
+    SubGHzContact::Source source = SubGHzContact::kSourceCustom;
+    ADSBTypes::EmitterCategory emitter_category = ADSBTypes::kEmitterCategoryNoCategoryInfo;
+    uint8_t horizontal_accuracy_m = 0;  // 95 % radius, 0: unknown.
 };
 
 /**
@@ -1113,7 +1208,7 @@ class AircraftDictionary {
     static constexpr uint32_t kPositionFilterDeadbandMeters = 20e3;
 #endif
 
-    typedef std::variant<ModeSAircraft, UATAircraft, RemoteIDAircraft, ADSLAircraft> AircraftEntry;
+    typedef std::variant<ModeSAircraft, UATAircraft, RemoteIDAircraft, ADSLAircraft, ContactAircraft> AircraftEntry;
 
     // Ensure that valid variant indices matche the AircraftType enum value so that we can use them interchangeably.
     static_assert(
@@ -1132,6 +1227,20 @@ class AircraftDictionary {
                   "ADSLAircraft variant index must match Aircraft::kAircraftTypeADSL");
     static_assert(sizeof(ADSLAircraft) <= sizeof(ModeSAircraft),
                   "ADSLAircraft must not exceed ModeSAircraft or it grows the AircraftEntry pool on both MCUs.");
+    static_assert(
+        std::is_same_v<std::variant_alternative_t<Aircraft::kAircraftTypeContact, AircraftEntry>, ContactAircraft>,
+        "ContactAircraft variant index must match Aircraft::kAircraftTypeContact");
+    static_assert(sizeof(ContactAircraft) <= sizeof(ModeSAircraft),
+                  "ContactAircraft must not exceed ModeSAircraft or it grows the AircraftEntry pool on both MCUs.");
+
+    // The ADS-L sender or contact in an entry, else nullptr.
+    static inline const GeometricAircraft* AsGeometricAircraft(const AircraftEntry& entry) {
+        if (const ADSLAircraft* aircraft = std::get_if<ADSLAircraft>(&entry)) return aircraft;
+        return std::get_if<ContactAircraft>(&entry);
+    }
+
+    // Test contacts repeat every second and go soon after the last one, even if the processor sending them stopped.
+    static constexpr uint32_t kTestContactPruneIntervalMs = 5e3;
 
     struct AircraftDictionaryConfig {
         uint32_t aircraft_prune_interval_ms = 60e3;
@@ -1167,7 +1276,7 @@ class AircraftDictionary {
     static constexpr uint16_t kMaxAddressParityCorrectionAttemptsPerUpdate = 250;
 
     struct Metrics {
-        static const uint16_t kMetricsJSONMaxLen = 1100;  // Includes null terminator.
+        static const uint16_t kMetricsJSONMaxLen = 1200;  // Includes null terminator.
 
         uint32_t raw_squitter_frames = 0;
         uint32_t valid_squitter_frames = 0;
@@ -1191,12 +1300,15 @@ class AircraftDictionary {
         uint16_t num_uat_aircraft = 0;
         uint16_t num_remote_id_aircraft = 0;
         uint16_t num_adsl_aircraft = 0;
+        uint16_t num_contact_aircraft = 0;
 
         uint16_t raw_remote_id_frames = 0;    // Remote ID advertisements received (pre-decode).
         uint16_t valid_remote_id_frames = 0;  // Remote ID advertisements that decoded successfully.
 
         uint16_t raw_adsl_frames = 0;    // ADS-L receptions after a sync word.
         uint16_t valid_adsl_frames = 0;  // ADS-L packets that passed the CRC.
+
+        uint16_t valid_contact_frames = 0;  // Contacts ingested, test contacts included.
 
         uint16_t corrected_frames[kNumCorrectionKinds] = {0};  // By CorrectionKind.
 
@@ -1280,12 +1392,17 @@ class AircraftDictionary {
                                       ", \"raw_adsl_frames\": %u, \"valid_adsl_frames\": %u", raw_adsl_frames,
                                       valid_adsl_frames);
 
+            // Add contact stats.
+            chars_written += snprintf(buf + chars_written, buf_len - chars_written, ", \"valid_contact_frames\": %u",
+                                      valid_contact_frames);
+
             // Add dictionary stats.
             chars_written +=
                 snprintf(buf + chars_written, buf_len - chars_written,
                          ", \"num_mode_s_aircraft\": %u, \"num_uat_aircraft\": %u, \"num_remote_id_aircraft\": %u"
-                         ", \"num_adsl_aircraft\": %u",
-                         num_mode_s_aircraft, num_uat_aircraft, num_remote_id_aircraft, num_adsl_aircraft);
+                         ", \"num_adsl_aircraft\": %u, \"num_contact_aircraft\": %u",
+                         num_mode_s_aircraft, num_uat_aircraft, num_remote_id_aircraft, num_adsl_aircraft,
+                         num_contact_aircraft);
             chars_written += snprintf(buf + chars_written, buf_len - chars_written, ", \"corrected_frames\": {");
             for (uint16_t i = 0; i < kNumCorrectionKinds; i++) {
                 chars_written += snprintf(buf + chars_written, buf_len - chars_written, "%s\"%s\": %u", i ? ", " : "",
@@ -1403,6 +1520,19 @@ class AircraftDictionary {
      * @retval True if the packet updated an aircraft.
      */
     bool IngestADSLPacket(const RawADSLPacket &packet);
+
+    /**
+     * Ingests a contact (RawSubGHzPacket::kProtocolContact). A test contact never pushes another aircraft out of a full
+     * dictionary.
+     * @retval False if the packet holds no valid contact.
+     */
+    bool IngestContactPacket(const RawSubGHzPacket &packet);
+
+    /**
+     * Ingests a packet of the shared sub-GHz queue or CompositeArray section, by its protocol tag.
+     * @retval False if the packet is to be dropped, not passed on: an invalid UAT packet or contact, or an unknown tag.
+     */
+    bool IngestSubGHzPacket(const RawSubGHzPacket &packet);
 
     /**
      * Mode S Packet Decoding
@@ -1591,8 +1721,8 @@ class AircraftDictionary {
      */
     bool ContainsAircraft(uint32_t uid) const;
 
-    // One ICAO address can have up to four entries: Mode S (direct, ADS-R or TIS-B, see ModeSAircraft::AddressType),
-    // UAT ADS-B, UAT TIS-B/ADS-R, and ADS-L with an ICAO address. Address-keyed outputs (aircraft JSON, GDL90 traffic,
+    // One ICAO address can have up to five entries: Mode S (direct, ADS-R or TIS-B, see ModeSAircraft::AddressType),
+    // UAT ADS-B, UAT TIS-B/ADS-R, and ADS-L and a contact with an ICAO address. Address-keyed outputs (aircraft JSON, GDL90 traffic,
     // ASTERIX) report one: the best-ranked entry with a position newer than kPreferredReportPositionFreshMs, else the
     // newest position. 15 s covers a TIS-B radar scan.
     static constexpr uint32_t kPreferredReportPositionFreshMs = 15e3;
@@ -1601,6 +1731,7 @@ class AircraftDictionary {
         kAddressSourceRankRebroadcast = 1,  // 1090 ADS-R (DF18 CF=6) with an ICAO address.
         kAddressSourceRankTISB = 2,         // 1090 TIS-B, or UAT TIS-B/ADS-R, with an ICAO address.
         kAddressSourceRankADSL = 3,         // ADS-L with an ICAO address (geometric altitude only).
+        kAddressSourceRankContact = 4,      // Contact with an ICAO address: like ADS-L, with less accuracy data.
         kAddressSourceRankUnique = -1       // Not an ICAO-addressed entry (Remote ID, track files, anonymous).
     };
 
@@ -1639,7 +1770,7 @@ class AircraftDictionary {
 
     /**
      * Whether a dictionary entry is ownship: an entry that carries ownship's ICAO address (Mode S from ADS-B, ADS-R,
-     * TIS-B or Mode S replies, UAT ADS-B or TIS-B, or ADS-L with an ICAO address). Remote ID and entries without an
+     * TIS-B or Mode S replies, UAT ADS-B or TIS-B, or ADS-L or a contact with an ICAO address). Remote ID and entries without an
      * ICAO address (anonymous, self-assigned, track files) never are, and nothing is for kNoOwnshipICAOAddress.
      * @param[in] uid UID of the entry.
      * @param[in] ownship_icao_address From OwnshipICAOAddress().
@@ -1657,14 +1788,42 @@ class AircraftDictionary {
                        qualifier == UATAircraft::kTISBTargetWithICAO24BitAddress;
             case Aircraft::kAircraftTypeADSL:
                 return qualifier == DecodedADSLPacket::kAddressMappingICAO;
+            case Aircraft::kAircraftTypeContact:
+                return ContactAircraft::UIDHasICAOAddress(uid);
             default:
                 return false;
         }
     }
 
+    // How an aircraft report tells its reader that an aircraft is simulated.
+    enum TestMark : uint8_t {
+        kTestMarkClear,          // CSBee, aircraft JSON: every reader sees it.
+        kTestMarkSimulatedFlag,  // MAVLink, ASTERIX: a flag that an autopilot or surveillance display may ignore.
+        kTestMarkNone            // GDL90, FLARM NMEA: no way to say it.
+    };
+
     /**
-     * Whether a traffic report (GDL90, FLARM NMEA) covers a dictionary entry: it isn't ownship, the report filter
-     * (AT+FILTER_DISTANCE_NM, AT+FILTER_ALTITUDE_FT) keeps it, and it is the entry reported for its ICAO address.
+     * Whether an aircraft report may carry a dictionary entry. Only contacts are ever held back:
+     *  - A local only contact never goes to a network feed.
+     *  - A test contact goes to reports without a clear mark only if the test covers all outputs, and never to a network
+     *    feed that can't mark it.
+     * @param[in] entry Dictionary entry.
+     * @param[in] mark How the report marks test contacts.
+     * @param[in] network_feed True for a feed to a server, false for a serial port, Bluetooth or the device's own WiFi.
+     */
+    static bool MayReport(const AircraftEntry& entry, TestMark mark, bool network_feed) {
+        const ContactAircraft* contact = std::get_if<ContactAircraft>(&entry);
+        if (contact == nullptr) return true;
+        if (network_feed && contact->HasBitFlag(ContactAircraft::kBitFlagLocalOnly)) return false;
+        if (!contact->HasBitFlag(ContactAircraft::kBitFlagTest) || mark == kTestMarkClear) return true;
+        return contact->HasBitFlag(ContactAircraft::kBitFlagTestAllOutputs) &&
+               !(network_feed && mark == kTestMarkNone);
+    }
+
+    /**
+     * Whether a traffic report on Bluetooth or the device's own WiFi (GDL90, FLARM NMEA) covers a dictionary entry: it
+     * isn't ownship, MayReport() allows it, the report filter (AT+FILTER_DISTANCE_NM, AT+FILTER_ALTITUDE_FT) keeps it,
+     * and it is the entry reported for its ICAO address.
      * Whether it has a position is up to the report.
      * @param[in] uid UID of the entry.
      * @param[in] entry The entry.
@@ -1675,6 +1834,7 @@ class AircraftDictionary {
     bool IsReportedTraffic(uint32_t uid, const AircraftEntry& entry, uint32_t timestamp_ms,
                            const AircraftReportFilter& filter, uint32_t ownship_icao_address) const {
         if (IsOwnship(uid, ownship_icao_address)) return false;
+        if (!MayReport(entry, kTestMarkNone, /*network_feed=*/false)) return false;
         if (std::visit([&filter](const auto& a) { return filter.Excludes(a); }, entry)) return false;
         return IsPreferredReportForAddress(uid, timestamp_ms);
     }

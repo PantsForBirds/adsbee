@@ -7,6 +7,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     ${ADSBEE_COMMON_DIR}/adsb/uat_packet.cpp
     ${ADSBEE_COMMON_DIR}/adsb/adsl_packet.cpp
     ${ADSBEE_COMMON_DIR}/adsb/aircraft_dictionary.cpp
+    ${ADSBEE_COMMON_DIR}/adsb/contact_test.cpp
     ${ADSBEE_COMMON_DIR}/adsb/decode_utils.cpp
     ${ADSBEE_COMMON_DIR}/adsb/mode_s_packet_decoder.cc
 

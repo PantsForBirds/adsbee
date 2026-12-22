@@ -25,7 +25,8 @@ class ASTERIXReporter {
     static constexpr uint8_t kServiceIDUAT = 2;
     static constexpr uint8_t kServiceID1090ESRebroadcast = 3;  // DF18 TIS-B and ADS-R.
     static constexpr uint8_t kServiceIDUATRebroadcast = 4;     // UAT TIS-B and ADS-R.
-    // ADS-L and Remote ID: CAT023 has no service type for them, so they get no service status report.
+    // ADS-L, Remote ID and contacts (kSubGHzContactSources, from 7): CAT023 has no service type for them, so they get no
+    // service status report.
     static constexpr uint8_t kServiceIDADSL = 5;
     static constexpr uint8_t kServiceIDRemoteID = 6;
     // Remote ID operational status (ASTM F3411 Location message).
@@ -98,6 +99,7 @@ class ASTERIXReporter {
         AltitudeReportingCapability altitude_reporting_capability = kARCUnknown;
         bool from_field_monitor = false;  // RAB: fixed beacon.
         bool on_ground = false;           // GBS.
+        bool simulated = false;           // SIM.
         bool no_go = false;               // NOGO: mirrors I023/100, set while there is no UTC.
 
         bool has_track_number = false;
@@ -236,6 +238,13 @@ class ASTERIXReporter {
     static bool BuildCAT021Report(CAT021TargetReport& report, const ADSLAircraft& aircraft, const ReportContext& ctx);
 
     /**
+     * Fills a CAT021 report from a contact (service of its source, kSubGHzContactSources).
+     * @retval False if the contact isn't reported in CAT021: no position.
+     */
+    static bool BuildCAT021Report(CAT021TargetReport& report, const ContactAircraft& aircraft,
+                                  const ReportContext& ctx);
+
+    /**
      * Fills a CAT021 report from a Remote ID drone (service 6).
      * @retval False if the drone isn't reported in CAT021: no position.
      */
@@ -289,4 +298,8 @@ class ASTERIXReporter {
 
     // Converts a squawk read as decimal digits (e.g. 7700) to the 12-bit Mode 3/A code. False if a digit is above 7.
     static bool SquawkToMode3A(uint16_t squawk, uint16_t& mode_3a);
+
+   private:
+    static bool BuildCAT021Report(CAT021TargetReport& report, const GeometricAircraft& aircraft, uint8_t service_id,
+                                  const ReportContext& ctx);
 };

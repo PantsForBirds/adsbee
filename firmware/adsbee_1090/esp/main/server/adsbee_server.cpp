@@ -430,22 +430,9 @@ bool ADSBeeServer::Update() {
                 }
             }
 
-            // UAT ADSB Packets, and ADS-L packets in the same section (protocol tag).
+            // UAT ADS-B and ADS-L packets and contacts share a section.
             for (uint16_t i = 0; i < raw_packets.header->num_sub_ghz_packets; i++) {
-                RawSubGHzPacket& sub_ghz_packet = raw_packets.sub_ghz_packets[i];
-                if (sub_ghz_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
-                    aircraft_dictionary.IngestADSLPacket(RawADSLPacket(sub_ghz_packet));
-                    continue;
-                }
-                DecodedUATADSBPacket decoded_packet = DecodedUATADSBPacket(sub_ghz_packet);
-                if (!decoded_packet.is_valid) {
-                    CONSOLE_ERROR("ADSBeeServer::Update", "Received invalid UAT ADSB packet.");
-                    continue;
-                }
-                if (!aircraft_dictionary.IngestDecodedUATADSBPacket(decoded_packet)) {
-                    CONSOLE_ERROR("ADSBeeServer::Update",
-                                  "Failed to ingest decoded UAT ADSB packet into aircraft dictionary.");
-                }
+                aircraft_dictionary.IngestSubGHzPacket(raw_packets.sub_ghz_packets[i]);
             }
 
             // UAT Uplink Packets
@@ -628,11 +615,11 @@ bool ADSBeeServer::ReportGDL90() {
             }
             return gdl90.WriteGDL90TargetReportMessage(buf, buf_len, *remote_id_aircraft, false);
         }
-        if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr.second)); adsl_aircraft) {
-            if (!adsl_aircraft->HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) {
+        if (const GeometricAircraft* aircraft = AircraftDictionary::AsGeometricAircraft(itr.second); aircraft) {
+            if (!aircraft->HasBitFlag(GeometricAircraft::kBitFlagPositionValid)) {
                 return 0;
             }
-            return gdl90.WriteGDL90TargetReportMessage(buf, buf_len, *adsl_aircraft, false);
+            return gdl90.WriteGDL90TargetReportMessage(buf, buf_len, *aircraft, false);
         }
         if (log) {
             CONSOLE_WARNING("CommsManager::ReportGDL90", "Unknown aircraft type in dictionary for UID 0x%lx.",

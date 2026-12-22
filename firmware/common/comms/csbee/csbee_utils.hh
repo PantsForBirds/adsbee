@@ -304,6 +304,35 @@ inline int16_t WriteCSBeeADSLAircraftMessageStr(char message_buf[], const ADSLAi
 }
 
 /**
+ * Writes a contact as the CSBee sentence of its source, #X. String buffer must be of length kCSBeeMessageStrMaxLen.
+ * @retval Number of characters written, negative on an encoding error, or kCSBeeMessageStrMaxLen if truncated.
+ */
+inline int16_t WriteCSBeeContactAircraftMessageStr(char message_buf[], const ContactAircraft& aircraft) {
+    // #X:ADDR,ADDR_TYPE,FLAGS,ECAT,LAT,LON,GNSS_ALT,DIR,SPEED,GNSS_VRATE,HACC,SIGS,SIGQ,FPS,CRC\r\n
+    char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
+    FormatAWBDeg(lat_str, sizeof(lat_str), aircraft.latitude_awb, 5);
+    FormatAWBDeg(lon_str, sizeof(lon_str), aircraft.longitude_awb, 5);
+
+    int num_chars = snprintf(message_buf, kCSBeeMessageStrMaxLen,
+                             "#%c:%06lX,%u,%lX,%d,%s,%s,%ld,%.0f,%ld,%ld,%u,%d,%d,%u,",
+                             aircraft.SourceInfo().csbee_letter,
+                             (unsigned long)(aircraft.address & 0xFFFFFF),  // ADDR
+                             aircraft.address_type,                         // ADDR_TYPE
+                             (unsigned long)aircraft.flags,                 // FLAGS
+                             aircraft.emitter_category,                     // ECAT
+                             lat_str, lon_str,                              // LAT, LON
+                             (long)aircraft.gnss_altitude_ft,               // GNSS_ALT
+                             aircraft.direction_deg,                        // DIR
+                             (long)aircraft.speed_kts,                      // SPEED
+                             (long)aircraft.gnss_vertical_rate_fpm,         // GNSS_VRATE
+                             aircraft.horizontal_accuracy_m,                // HACC
+                             aircraft.last_message_signal_strength_dbm,     // SIGS
+                             aircraft.last_message_signal_quality_bits,     // SIGQ
+                             aircraft.metrics.valid_frames);                // FPS
+    return AppendCSBeeCRC(message_buf, num_chars);
+}
+
+/**
  * Writes a Remote ID drone as a CSBee #R sentence. String buffer must be of length kCSBeeMessageStrMaxLen.
  * @retval Number of characters written, negative on an encoding error, or kCSBeeMessageStrMaxLen if truncated.
  */

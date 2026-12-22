@@ -1474,8 +1474,11 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
         uint32_t last_message_timestamp_ms =
             std::visit([](Aircraft& aircraft) -> uint32_t { return aircraft.last_message_timestamp_ms; }, it->second);
 
-        // Extract the last message timestamp of the underlying ModeSAircraft or UATAircraft.
-        if (timestamp_ms - last_message_timestamp_ms > config_.aircraft_prune_interval_ms) {
+        const ContactAircraft* contact = std::get_if<ContactAircraft>(&it->second);
+        const uint32_t prune_interval_ms = contact != nullptr && contact->HasBitFlag(ContactAircraft::kBitFlagTest)
+                                               ? kTestContactPruneIntervalMs
+                                               : config_.aircraft_prune_interval_ms;
+        if (timestamp_ms - last_message_timestamp_ms > prune_interval_ms) {
             // Aircraft entry is stale, remove it.
 
             // Reset lowest_aircraft_entry if it points to the aircraft being removed.
@@ -1494,6 +1497,8 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
                 metrics_counter_.num_remote_id_aircraft++;
             } else if (std::holds_alternative<ADSLAircraft>(it->second)) {
                 metrics_counter_.num_adsl_aircraft++;
+            } else if (std::holds_alternative<ContactAircraft>(it->second)) {
+                metrics_counter_.num_contact_aircraft++;
             } else {
                 // This should never happen.
                 CONSOLE_ERROR("AircraftDictionary::Update", "Encountered aircraft entry with unknown type.");
@@ -1542,8 +1547,10 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
             } else if (std::holds_alternative<RemoteIDAircraft>(it->second)) {
                 // Remote ID drones fly low and close to the receiver, so they must not be used as the lowest-aircraft
                 // position reference (which assumes an aircraft roughly overhead). Leave has_valid_gnss_altitude false.
-            } else if (std::holds_alternative<ADSLAircraft>(it->second)) {
-                // ADS-L senders are mostly gliders, paragliders and drones close to the ground: not a reference either.
+            } else if (std::holds_alternative<ADSLAircraft>(it->second) ||
+                       std::holds_alternative<ContactAircraft>(it->second)) {
+                // ADS-L senders and contacts are mostly gliders, paragliders and drones close to the ground: not a
+                // reference either.
             } else {
                 CONSOLE_ERROR("AircraftDictionary::Update", "Encountered aircraft entry with unknown variant type.");
             }
@@ -1612,9 +1619,10 @@ bool AircraftDictionary::GetLowestAircraftPosition(uint32_t& latitude_awb, uint3
             aircraft->HasBitFlag(UATAircraft::BitFlag::kBitFlagHorizontalSpeedValid) ? aircraft->speed_kts : NAN;
         return true;
     } else if (std::holds_alternative<RemoteIDAircraft>(*lowest_aircraft_entry) ||
-               std::holds_alternative<ADSLAircraft>(*lowest_aircraft_entry)) {
-        // Remote ID and ADS-L aircraft are never used as a position reference (see AircraftDictionary::Update), so this
-        // should not normally be reached; guard defensively.
+               std::holds_alternative<ADSLAircraft>(*lowest_aircraft_entry) ||
+               std::holds_alternative<ContactAircraft>(*lowest_aircraft_entry)) {
+        // Remote ID and ADS-L aircraft and contacts are never used as a position reference (see
+        // AircraftDictionary::Update), so this should not normally be reached; guard defensively.
         return false;
     } else {
         CONSOLE_ERROR("AircraftDictionary::GetLowestAircraftPosition",
@@ -1664,6 +1672,10 @@ AircraftDictionary::AddressSourceRank AircraftDictionary::GetAddressSourceRank(c
         icao_address = ac->address;
         return kAddressSourceRankADSL;
     }
+    if (const ContactAircraft* ac = std::get_if<ContactAircraft>(&entry); ac && ac->HasICAOAddress()) {
+        icao_address = ac->address;
+        return kAddressSourceRankContact;
+    }
     return kAddressSourceRankUnique;
 }
 
@@ -1687,7 +1699,9 @@ bool AircraftDictionary::IsPreferredReportForAddress(uint32_t uid, uint32_t time
             icao_address | (UATAircraft::kTISBTargetWithICAO24BitAddress << Aircraft::kAddressQualifierBitShift),
             Aircraft::kAircraftTypeUAT),
         ADSLAircraft::AddressToUID(icao_address, DecodedADSLPacket::kAddressMappingICAO),
+        ContactAircraft::AddressToUID(icao_address, SubGHzContact::kSourceCustom, SubGHzContact::kAddressICAO),
     };
+    static_assert(SubGHzContact::kNumSources == 1, "Add a candidate for each contact source.");
     uint32_t best_uid = uid;
     bool best_fresh = false;
     int8_t best_rank = INT8_MAX;
@@ -1708,6 +1722,9 @@ bool AircraftDictionary::IsPreferredReportForAddress(uint32_t uid, uint32_t time
             position_age_ms = timestamp_ms - ac->last_position_update_ms;
         } else if (const ADSLAircraft* ac = std::get_if<ADSLAircraft>(&candidate->second);
                    ac && ac->HasBitFlag(ADSLAircraft::BitFlag::kBitFlagPositionValid)) {
+            position_age_ms = timestamp_ms - ac->last_position_update_ms;
+        } else if (const ContactAircraft* ac = std::get_if<ContactAircraft>(&candidate->second);
+                   ac && ac->HasBitFlag(ContactAircraft::BitFlag::kBitFlagPositionValid)) {
             position_age_ms = timestamp_ms - ac->last_position_update_ms;
         }
         bool fresh = position_age_ms <= kPreferredReportPositionFreshMs;
@@ -2894,4 +2911,95 @@ bool AircraftDictionary::IngestADSLPacket(const RawADSLPacket& packet) {
         aircraft->WriteBitFlag(ADSLAircraft::kBitFlagStatusValid, true);
     }
     return true;
+}
+
+GeometricAircraft::Quality ContactAircraft::GetQuality() const {
+    Quality quality;
+    const uint8_t m = horizontal_accuracy_m;
+    // DO-260B NACp limits on the 95 % radius: 3, 10, 30, 92.6 and 185.2 m. The largest accuracy is 255 m.
+    quality.nac_p = m == 0 ? 0 : m < 3 ? 11 : m < 10 ? 10 : m < 30 ? 9 : m <= 92 ? 8 : m <= 185 ? 7 : 6;
+    return quality;
+}
+
+void ContactAircraft::ApplyContact(const SubGHzContact& contact) {
+    const uint32_t now_ms = get_time_since_boot_ms();
+    emitter_category = static_cast<ADSBTypes::EmitterCategory>(contact.emitter_category);
+    horizontal_accuracy_m = contact.horizontal_accuracy_m;
+    WriteBitFlag(kBitFlagIsAirborne, !contact.HasFlag(SubGHzContact::kOnGround));
+    WriteBitFlag(kBitFlagLocalOnly, contact.HasFlag(SubGHzContact::kLocalOnly));
+    WriteBitFlag(kBitFlagTest, contact.HasFlag(SubGHzContact::kTest));
+    WriteBitFlag(kBitFlagTestAllOutputs, contact.HasFlag(SubGHzContact::kTestAllOutputs));
+
+    const bool position_valid = contact.HasFlag(SubGHzContact::kPositionValid);
+    if (position_valid) {
+        latitude_awb = DegE7ToAWB(contact.latitude_e7);
+        longitude_awb = DegE7ToAWB(contact.longitude_e7);
+        last_position_update_ms = now_ms;
+    }
+    WriteBitFlag(kBitFlagPositionValid, position_valid);
+    const bool altitude_valid = contact.HasFlag(SubGHzContact::kAltitudeValid);
+    if (altitude_valid) gnss_altitude_ft = MetersToFeet(contact.altitude_m);
+    WriteBitFlag(kBitFlagGNSSAltitudeValid, altitude_valid);
+    const bool speed_valid = contact.HasFlag(SubGHzContact::kSpeedValid);
+    if (speed_valid) {
+        speed_kts = DivRound(contact.speed_cmps * 36, kMetersPerNauticalMile);
+        last_velocity_update_ms = now_ms;
+    }
+    WriteBitFlag(kBitFlagHorizontalSpeedValid, speed_valid);
+    const bool track_valid = contact.HasFlag(SubGHzContact::kTrackValid);
+    if (track_valid) direction_deg = contact.track_cdeg / 100.0f;
+    WriteBitFlag(kBitFlagDirectionValid, track_valid);
+    const bool climb_valid = contact.HasFlag(SubGHzContact::kClimbValid);
+    if (climb_valid) gnss_vertical_rate_fpm = DivRound(contact.climb_cmps * 6000, 3048);
+    WriteBitFlag(kBitFlagGNSSVerticalRateValid, climb_valid);
+}
+
+bool AircraftDictionary::IngestContactPacket(const RawSubGHzPacket& packet) {
+    SubGHzContact contact;
+    if (!SubGHzContact::FromPacket(packet, contact)) return false;
+    metrics_counter_.valid_contact_frames++;
+    const uint32_t uid = ContactAircraft::AddressToUID(contact.address, contact.source, contact.address_type);
+    const bool known = ContainsAircraft(uid);
+    if (contact.HasFlag(SubGHzContact::kTestRemove)) {
+        if (known) RemoveAircraft(uid);
+        return true;
+    }
+    if (!known && contact.HasFlag(SubGHzContact::kTest) && GetNumAircraft() >= kMaxNumAircraft) {
+        return true;  // Real aircraft keep their places.
+    }
+    ContactAircraft* aircraft = GetAircraftPtr<ContactAircraft>(uid);
+    if (aircraft == nullptr) {
+        CONSOLE_WARNING("AircraftDictionary::IngestContactPacket", "Unable to find or create contact 0x%08lx.", uid);
+        return true;
+    }
+    aircraft->last_message_timestamp_ms = get_time_since_boot_ms();
+    aircraft->last_message_signal_strength_dbm = packet.sigs_dbm < INT8_MIN ? INT8_MIN : packet.sigs_dbm;
+    aircraft->last_message_signal_quality_bits = packet.sigq_bits < 0 ? 0 : packet.sigq_bits;
+    aircraft->IncrementNumFramesReceived();
+    PositionSnapshot position_before = PositionSnapshot::Of(*aircraft);
+    aircraft->ApplyContact(contact);
+    UpdateDistanceAndBearingIfMoved(*aircraft, position_before);
+    return true;
+}
+
+bool AircraftDictionary::IngestSubGHzPacket(const RawSubGHzPacket& packet) {
+    switch (packet.protocol) {
+        case RawSubGHzPacket::kProtocolUATADSB: {
+            DecodedUATADSBPacket decoded_packet(packet);
+            if (!decoded_packet.is_valid) {
+                CONSOLE_ERROR("AircraftDictionary::IngestSubGHzPacket", "Invalid UAT ADS-B packet.");
+                return false;
+            }
+            IngestDecodedUATADSBPacket(decoded_packet);
+            return true;
+        }
+        case RawSubGHzPacket::kProtocolADSL:
+            IngestADSLPacket(RawADSLPacket(packet));
+            return true;
+        case RawSubGHzPacket::kProtocolContact:
+            return IngestContactPacket(packet);
+        default:
+            CONSOLE_ERROR("AircraftDictionary::IngestSubGHzPacket", "Unknown sub-GHz protocol %u.", packet.protocol);
+            return false;
+    }
 }

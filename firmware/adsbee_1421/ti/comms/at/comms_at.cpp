@@ -152,6 +152,36 @@ CPP_AT_CALLBACK(CommsManager::ATGNSSFixCallback) {
     CPP_AT_SILENT_SUCCESS();
 }
 
+CPP_AT_CALLBACK(CommsManager::ATContactTestCallback) {
+    ContactTest& test = adsbee.contact_test;
+    const uint32_t now_ms = get_time_since_boot_ms();
+    switch (op) {
+        case '=': {
+            ContactTest::Config config;
+            const char* error = ContactTest::ParseArgs(args, num_args, config);
+            if (error != nullptr) CPP_AT_ERROR("%s", error);
+            if (config.count == 0) {
+                test.Stop();
+                CPP_AT_SUCCESS();
+            }
+            if (!adsbee.rx_position_available) {
+                CPP_AT_ERROR("No receiver position to circle. Set one, e.g. AT+RX_POSITION=FIXED,<lat_deg>,<lon_deg>.");
+            }
+            test.Start(config, GeoReference(adsbee.rx_position.latitude_awb, adsbee.rx_position.longitude_awb),
+                       ContactTest::CenterAltitudeM(adsbee.rx_position.gnss_altitude_ft), now_ms);
+            CPP_AT_SUCCESS();
+            break;
+        }
+        case '?':
+            CPP_AT_CMD_PRINTF("=%u,%s,%u,%s", test.config().count,
+                              kSubGHzContactSources[test.config().source].at_name, test.RemainingS(now_ms),
+                              ContactTest::kOutputsStrs[test.config().outputs]);
+            CPP_AT_SILENT_SUCCESS();
+            break;
+    }
+    CPP_AT_ERROR("Operator '%c' not supported.", op);
+}
+
 CPP_AT_CALLBACK(CommsManager::ATDeviceInfoCallback) {
     switch (op) {
         case '?': {
@@ -1644,6 +1674,11 @@ const CppAT::ATCommandDef_t at_command_list[] = {
          "Expected firmware and CCFG values: the .hashes.txt file of a release, or "
          "firmware/scripts/firmware_hashes.py.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATConfigHashCallback, comms_manager)},
+    {.command = "CONTACT_TEST",
+     .min_args = 0,
+     .max_args = 4,
+     .help_string = ContactTest::kATHelpStr,
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATContactTestCallback, comms_manager)},
     {.command = "DEVICE_INFO",
      .min_args = 0,
      .max_args = 5,  // TODO: check this value.

@@ -16,5 +16,5 @@ uint8_t AircraftCategoryToMAVLINKEmitterType(ADSBTypes::EmitterCategory emitter_
 
 mavlink_adsb_vehicle_t ModeSAircraftToMAVLINKADSBVehicleMessage(const ModeSAircraft &aircraft);
 mavlink_adsb_vehicle_t UATAircraftToMAVLINKADSBVehicleMessage(const UATAircraft &aircraft);
-mavlink_adsb_vehicle_t ADSLAircraftToMAVLINKADSBVehicleMessage(const ADSLAircraft &aircraft);
+mavlink_adsb_vehicle_t GeometricAircraftToMAVLINKADSBVehicleMessage(const GeometricAircraft &aircraft);
 mavlink_adsb_vehicle_t RemoteIDAircraftToMAVLINKADSBVehicleMessage(const RemoteIDAircraft &aircraft);

@@ -256,6 +256,14 @@ bool ADSBee::Update() {
 
     UpdateRxPosition();
 
+    if (contact_test.IsActive() && !raw_sub_ghz_packet_queue.IsFull()) {
+        RawSubGHzPacket packet;
+        if (contact_test.Next(get_time_since_boot_ms(),
+                              ContactTest::OwnshipSpeedKts(rx_position, rx_position_available), packet)) {
+            raw_sub_ghz_packet_queue.Enqueue(packet);
+        }
+    }
+
     IngestAndForwardPackets();
 
     if (r1090_packet_queue_overflowed_) {
@@ -849,24 +857,11 @@ void ADSBee::IngestAndForwardPackets() {
     // NOTE: The UAT packet queues are updated on this core, so we don't need to count the number of packets to
     // process before dequeueing.
 
-    // Ingest new UAT packets into the dictionary and report them. ADS-L packets share the queue (protocol tag).
+    // Ingest new UAT and ADS-L packets and contacts into the dictionary and report them.
     RawSubGHzPacket sub_ghz_packet;
     while (raw_sub_ghz_packet_queue.Dequeue(sub_ghz_packet)) {
-        if (sub_ghz_packet.protocol == RawSubGHzPacket::kProtocolADSL) {
-            aircraft_dictionary.IngestADSLPacket(RawADSLPacket(sub_ghz_packet));
-        } else {
-            DecodedUATADSBPacket decoded_uat_adsb_packet = DecodedUATADSBPacket(sub_ghz_packet);
-            if (!decoded_uat_adsb_packet.is_valid) {
-                CONSOLE_ERROR("ADSBee::IngestAndForwardPackets", "Invalid UAT ADS-B packet received.");
-                continue;
-            }
-            if (aircraft_dictionary.IngestDecodedUATADSBPacket(decoded_uat_adsb_packet)) {
-                // Packet was used to update the dictionary or was silently ignored (but presumed to be valid).
-                // NOTE: Pushing to the reporting queue here means that we only will report validated packets!
-                // comms_manager.sub_ghz_packet_reporting_queue.Enqueue(sub_ghz_packet);
-                CONSOLE_INFO("ADSBee::IngestAndForwardPackets", "\taircraft_dictionary: %d aircraft",
-                             aircraft_dictionary.GetNumAircraft());
-            }
+        if (!aircraft_dictionary.IngestSubGHzPacket(sub_ghz_packet)) {
+            continue;
         }
         // Push all decoded packets to the reporting queue, even if the aircraft dictionary didn't know what to do
         // with them.
@@ -874,7 +869,7 @@ void ADSBee::IngestAndForwardPackets() {
             comms_manager.ForceFlushRawPackets();
         }
         if (!comms_manager.sub_ghz_packet_reporting_queue.Enqueue(sub_ghz_packet)) {
-            CONSOLE_ERROR("ADSBee::IngestAndForwardPackets", "UAT ADS-B packet reporting queue overflowed.");
+            CONSOLE_ERROR("ADSBee::IngestAndForwardPackets", "Sub-GHz packet reporting queue overflowed.");
         }
     }
 

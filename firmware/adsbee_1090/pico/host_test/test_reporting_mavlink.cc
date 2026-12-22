@@ -133,7 +133,7 @@ TEST(MAVLinkUtils, ADSLAircraftToADSBVehicle) {
     aircraft.category = DecodedADSLPacket::kCategoryGlider;
     aircraft.last_message_timestamp_ms = 8000;
 
-    mavlink_adsb_vehicle_t msg = ADSLAircraftToMAVLINKADSBVehicleMessage(aircraft);
+    mavlink_adsb_vehicle_t msg = GeometricAircraftToMAVLINKADSBVehicleMessage(aircraft);
     EXPECT_EQ(msg.ICAO_address, 0xBEE001u);  // ICAO address mapping: the plain address.
     EXPECT_NEAR(msg.lat, 465000000, 2);
     EXPECT_NEAR(msg.lon, 72500000, 2);
@@ -152,11 +152,11 @@ TEST(MAVLinkUtils, ADSLAircraftToADSBVehicle) {
 
 TEST(MAVLinkUtils, ADSLNonICAOAddressKeepsTypeAndMappingBits) {
     ADSLAircraft flarm(ADSLAircraft::AddressToUID(0xBEE001, DecodedADSLPacket::kAddressMappingFLARM));
-    EXPECT_EQ(ADSLAircraftToMAVLINKADSBVehicleMessage(flarm).ICAO_address, 0x36BEE001u);
+    EXPECT_EQ(GeometricAircraftToMAVLINKADSBVehicleMessage(flarm).ICAO_address, 0x36BEE001u);
     ADSLAircraft random(ADSLAircraft::AddressToUID(0xBEE001, DecodedADSLPacket::kAddressMappingRandom));
-    EXPECT_EQ(ADSLAircraftToMAVLINKADSBVehicleMessage(random).ICAO_address, 0x30BEE001u);
+    EXPECT_EQ(GeometricAircraftToMAVLINKADSBVehicleMessage(random).ICAO_address, 0x30BEE001u);
     // Nothing valid yet: no flags.
-    EXPECT_EQ(ADSLAircraftToMAVLINKADSBVehicleMessage(random).flags, 0);
+    EXPECT_EQ(GeometricAircraftToMAVLINKADSBVehicleMessage(random).flags, 0);
 }
 
 TEST(MAVLinkUtils, RemoteIDAircraftToADSBVehicle) {
