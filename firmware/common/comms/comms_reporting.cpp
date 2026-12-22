@@ -19,7 +19,7 @@
 
 #ifdef ON_ESP32
 #include "network_time.hh"
-AircraftDictionary& aircraft_dictionary = adsbee_server.aircraft_dictionary;
+AircraftDictionary& aircraft_dictionary = ADSBeeServer::GetAircraftDictionary();
 #else
 #include "adsbee.hh"  // For access to the aircraft dictionary.
 #ifdef ON_TI
