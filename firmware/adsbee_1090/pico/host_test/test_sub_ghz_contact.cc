@@ -312,8 +312,9 @@ TEST(ContactOutputs, TestContacts) {
     for (const Case& c : kCases) {
         const AD::AircraftEntry entry = Entry(TestContact(0, c.flags));
         for (uint8_t mark = 0; mark < 3; mark++) {
-            EXPECT_EQ(AD::MayReport(entry, static_cast<AD::TestMark>(mark), false), c.local[mark]) << c.flags << int{mark};
-            EXPECT_EQ(AD::MayReport(entry, static_cast<AD::TestMark>(mark), true), c.feed[mark]) << c.flags << int{mark};
+            const AD::TestMark m = static_cast<AD::TestMark>(mark);
+            EXPECT_EQ(AD::MayReport(entry, m, false), c.local[mark]) << c.flags << " " << int{mark};
+            EXPECT_EQ(AD::MayReport(entry, m, true), c.feed[mark]) << c.flags << " " << int{mark};
         }
     }
 }
@@ -451,7 +452,9 @@ TEST(ContactOutputs, GDL90) {
         uint8_t frame[GDL90Reporter::kGDL90MessageMaxLenBytes];
         const uint16_t len = gdl90.WriteGDL90TargetReportMessage(frame, sizeof(frame), ac, false);
         std::string out;
-        for (uint16_t i = 1; i + 1 < len; i++) out += static_cast<char>(frame[i] == 0x7D ? frame[++i] ^ 0x20 : frame[i]);
+        for (uint16_t i = 1; i + 1 < len; i++) {
+            out += static_cast<char>(frame[i] == 0x7D ? frame[++i] ^ 0x20 : frame[i]);
+        }
         return out;
     };
     std::string m = message(*Ingest(dict, Contact()));

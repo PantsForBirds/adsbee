@@ -171,10 +171,10 @@ bool FLARMNMEAReporter::TargetFromAircraft(Target& target, const RemoteIDAircraf
 }
 
 bool FLARMNMEAReporter::TargetFromAircraft(Target& target, const ADSLAircraft& aircraft) {
-    return TargetFromGeometricAircraft(target, aircraft,
-                                       aircraft.HasICAOAddress()                                             ? kIDTypeICAO
-                                       : aircraft.address_mapping == DecodedADSLPacket::kAddressMappingFLARM ? kIDTypeFLARM
-                                                                                                             : kIDTypeRandom);
+    IDType id_type = kIDTypeRandom;
+    if (aircraft.HasICAOAddress()) id_type = kIDTypeICAO;
+    if (aircraft.address_mapping == DecodedADSLPacket::kAddressMappingFLARM) id_type = kIDTypeFLARM;
+    return TargetFromGeometricAircraft(target, aircraft, id_type);
 }
 
 bool FLARMNMEAReporter::TargetFromAircraft(Target& target, const ContactAircraft& aircraft) {

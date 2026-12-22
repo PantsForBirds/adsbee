@@ -787,7 +787,7 @@ CPP_AT_HELP_CALLBACK(CommsManager::ATProtocolOutHelpCallback) {
     for (uint16_t protocol = 0; protocol < SettingsManager::ReportingProtocol::kNumProtocols; protocol++) {
         CPP_AT_PRINTF("\t\t%s ", SettingsManager::kReportingProtocolStrs[protocol]);
     }
-    CPP_AT_PRINTF("\r\n\tCSBEE writes CSBee protocol version %u (#A, #U, #L, #R, #S).", kCSBeeProtocolVersion);
+    CPP_AT_PRINTF("\r\n\tCSBEE writes CSBee protocol version %u (#A, #U, #L, #R, #X, #S).", kCSBeeProtocolVersion);
     CPP_AT_PRINTF("\r\n\tQuery the reporting protocol used on all interfaces:\r\n");
     CPP_AT_PRINTF("\tAT+PROTOCOL_OUT?\r\n\tPROTOCOL_OUT=<iface>,<protocol>\r\n\t...\r\n");
 }

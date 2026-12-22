@@ -1722,7 +1722,7 @@ class AircraftDictionary {
     bool ContainsAircraft(uint32_t uid) const;
 
     // One ICAO address can have up to five entries: Mode S (direct, ADS-R or TIS-B, see ModeSAircraft::AddressType),
-    // UAT ADS-B, UAT TIS-B/ADS-R, and ADS-L and a contact with an ICAO address. Address-keyed outputs (aircraft JSON, GDL90 traffic,
+    // UAT ADS-B, UAT TIS-B/ADS-R, ADS-L and a contact. Address-keyed outputs (aircraft JSON, GDL90 traffic,
     // ASTERIX) report one: the best-ranked entry with a position newer than kPreferredReportPositionFreshMs, else the
     // newest position. 15 s covers a TIS-B radar scan.
     static constexpr uint32_t kPreferredReportPositionFreshMs = 15e3;
@@ -1770,8 +1770,8 @@ class AircraftDictionary {
 
     /**
      * Whether a dictionary entry is ownship: an entry that carries ownship's ICAO address (Mode S from ADS-B, ADS-R,
-     * TIS-B or Mode S replies, UAT ADS-B or TIS-B, or ADS-L or a contact with an ICAO address). Remote ID and entries without an
-     * ICAO address (anonymous, self-assigned, track files) never are, and nothing is for kNoOwnshipICAOAddress.
+     * TIS-B or Mode S replies, UAT ADS-B or TIS-B, ADS-L or a contact with an ICAO address). Remote ID and entries without
+     * an ICAO address (anonymous, self-assigned, track files) never are, and nothing is for kNoOwnshipICAOAddress.
      * @param[in] uid UID of the entry.
      * @param[in] ownship_icao_address From OwnshipICAOAddress().
      */
@@ -1805,8 +1805,8 @@ class AircraftDictionary {
     /**
      * Whether an aircraft report may carry a dictionary entry. Only contacts are ever held back:
      *  - A local only contact never goes to a network feed.
-     *  - A test contact goes to reports without a clear mark only if the test covers all outputs, and never to a network
-     *    feed that can't mark it.
+     *  - A test contact goes to reports without a clear mark only if the test covers all outputs, and never to a
+     *    network feed that can't mark it.
      * @param[in] entry Dictionary entry.
      * @param[in] mark How the report marks test contacts.
      * @param[in] network_feed True for a feed to a server, false for a serial port, Bluetooth or the device's own WiFi.

@@ -271,8 +271,8 @@ class GDL90Reporter {
     uint16_t WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes, const RemoteIDAircraft& aircraft,
                                            bool ownship = false);
     // ADS-L sender or contact as a GDL90 traffic target: geometric altitude, ICAO address type only for ICAO addresses.
-    uint16_t WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes, const GeometricAircraft& aircraft,
-                                           bool ownship = false);
+    uint16_t WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes,
+                                           const GeometricAircraft& aircraft, bool ownship = false);
 
     // Sentinels for the ForeFlight AHRS message.
     static constexpr uint16_t kAHRSAngleInvalid = 0x7FFF;     // Roll / pitch invalid.

@@ -36,8 +36,9 @@ struct SubGHzContact {
         kOnGround = 1 << 5,
         kLocalOnly = 1 << 6,  // Not for network feeds. On by default: a receiver clears it if the sender allows them.
         kTest = 1 << 7,       // Simulated aircraft (AT+CONTACT_TEST). Goes with kAddressTest.
-        kTestAllOutputs = 1 << 8,  // Test contacts only: also for the outputs AircraftDictionary::MayReport() holds back.
-        kTestRemove = 1 << 9,      // Test contacts only: the test is over, remove the aircraft.
+        // Test contacts only.
+        kTestAllOutputs = 1 << 8,  // Also for the outputs AircraftDictionary::MayReport() holds back.
+        kTestRemove = 1 << 9,      // The test is over, remove the aircraft.
     };
 
     // Test contacts have an address type of their own, so they never share an entry with a real aircraft, and these
@@ -100,7 +101,9 @@ inline RawSubGHzPacket SubGHzContact::ToPacket(int16_t sigs_dbm, int16_t sigq_bi
 }
 
 inline bool SubGHzContact::FromPacket(const RawSubGHzPacket& packet, SubGHzContact& contact) {
-    if (packet.protocol != RawSubGHzPacket::kProtocolContact || packet.buffer_len_bytes != sizeof(contact)) return false;
+    if (packet.protocol != RawSubGHzPacket::kProtocolContact || packet.buffer_len_bytes != sizeof(contact)) {
+        return false;
+    }
     memcpy(&contact, packet.buffer, sizeof(contact));
     return contact.IsValid();
 }

@@ -25,8 +25,8 @@ class ASTERIXReporter {
     static constexpr uint8_t kServiceIDUAT = 2;
     static constexpr uint8_t kServiceID1090ESRebroadcast = 3;  // DF18 TIS-B and ADS-R.
     static constexpr uint8_t kServiceIDUATRebroadcast = 4;     // UAT TIS-B and ADS-R.
-    // ADS-L, Remote ID and contacts (kSubGHzContactSources, from 7): CAT023 has no service type for them, so they get no
-    // service status report.
+    // ADS-L, Remote ID and contacts (kSubGHzContactSources, from 7) get no service status report: CAT023 has no service
+    // type for them.
     static constexpr uint8_t kServiceIDADSL = 5;
     static constexpr uint8_t kServiceIDRemoteID = 6;
     // Remote ID operational status (ASTM F3411 Location message).

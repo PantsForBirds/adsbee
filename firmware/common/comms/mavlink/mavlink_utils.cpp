@@ -210,7 +210,9 @@ mavlink_adsb_vehicle_t GeometricAircraftToMAVLINKADSBVehicleMessage(const Geomet
     if (aircraft.HasBitFlag(GeometricAircraft::kBitFlagGNSSAltitudeValid)) flags |= ADSB_FLAGS_VALID_ALTITUDE;
     if (aircraft.HasBitFlag(GeometricAircraft::kBitFlagDirectionValid)) flags |= ADSB_FLAGS_VALID_HEADING;
     if (aircraft.HasBitFlag(GeometricAircraft::kBitFlagHorizontalSpeedValid)) flags |= ADSB_FLAGS_VALID_VELOCITY;
-    if (aircraft.HasBitFlag(GeometricAircraft::kBitFlagGNSSVerticalRateValid)) flags |= ADSB_FLAGS_VERTICAL_VELOCITY_VALID;
+    if (aircraft.HasBitFlag(GeometricAircraft::kBitFlagGNSSVerticalRateValid)) {
+        flags |= ADSB_FLAGS_VERTICAL_VELOCITY_VALID;
+    }
 
     mavlink_adsb_vehicle_t msg = {};
     // ICAO addresses as is; others keep the UID's aircraft and address type bits so they can't match one.

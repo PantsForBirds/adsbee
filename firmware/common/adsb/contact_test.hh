@@ -37,8 +37,8 @@ class ContactTest {
         "They have the non-ICAO addresses FFFF00 to FFFF0F and are marked as a test: CSBee #X FLAGS bit 10, Aircraft "
         "JSON \"test\":true, MAVLink SIMULATED flag, ASTERIX SIM bit, callsign TEST01 to TEST16.\r\n\t"
         "LOCAL: CSBee, Aircraft JSON and web map. FEEDS: also CSBee and Aircraft JSON network feeds. ALL: also MAVLink "
-        "and ASTERIX, and GDL90 and FLARM NMEA except on network feeds; none of these four while ownship is faster than "
-        "30 kt.\r\n\t"
+        "and ASTERIX, and GDL90 and FLARM NMEA except on network feeds; none of these four while ownship is faster "
+        "than 30 kt.\r\n\t"
         "AT+CONTACT_TEST?\r\n\tCONTACT_TEST=<count>,<source>,<seconds left>,<outputs>";
 
     struct Config {
@@ -79,7 +79,7 @@ class ContactTest {
                    : 0;
     }
 
-    // Altitude for Start() from RxPosition::gnss_altitude_ft, which holds a sentinel if the aircraft it follows has none.
+    // Altitude for Start() from RxPosition::gnss_altitude_ft, a sentinel if the aircraft it follows has none.
     static int32_t CenterAltitudeM(int32_t gnss_altitude_ft) {
         return gnss_altitude_ft >= -2000 && gnss_altitude_ft <= 60000 ? FeetToMetersRounded(gnss_altitude_ft) : 0;
     }
