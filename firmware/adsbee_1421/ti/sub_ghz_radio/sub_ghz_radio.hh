@@ -225,9 +225,9 @@ private:
     bool RestoreRx();
 
     /**
-     * Posts the receive command. Main-loop or RF callback context.
-     * @param[in] exact True to start UAT reception at an exact time (UATRxStart::ChipTiming::lead_rat after now), false
-     * to start immediately. ADS-L reception always starts immediately: it has no phase table.
+     * Posts the receive command.
+     * @param[in] exact True to start UAT reception at an exact time (UATRxStart::ChipTiming::lead_rat after now), RF
+     * callback only; false to start immediately. ADS-L reception always starts immediately: it has no phase table.
      * @retval True if the command was posted.
      */
     bool PostPacketRx(bool exact);

@@ -469,9 +469,7 @@ bool SubGHzRadio::HandleUATPacketRx(uint8_t* packet_data, uint16_t packet_len_by
 }
 
 bool SubGHzRadio::PostPacketRx(bool exact) {
-    // Start immediately while an RSSI scan owns the receive command (rx_enabled is false): nothing restarts a command
-    // that missed its start time then.
-    exact = exact && rx_format == kRxFormatUAT && rx_enabled;
+    exact = exact && rx_format == kRxFormatUAT;
     if (exact) {
         // pastTrig = 0: a start time already past when the RF core gets the command ends it with ERROR_PAST_START.
         RF_cmdPropRxAdv.startTrigger.triggerType = TRIG_ABSTIME;
@@ -492,7 +490,9 @@ bool SubGHzRadio::PostPacketRx(bool exact) {
 bool SubGHzRadio::StartPacketRx() {
     last_rx_start_timestamp_ms_ = get_time_since_boot_ms();
     rx_restart_status_ = 0;
-    if (!PostPacketRx(true)) {
+    // Not exact: the callback would restart a missed start before RF_postCmd() returns here, and rx_cmd_handle_ would
+    // end up with the ended command's handle.
+    if (!PostPacketRx(false)) {
         CONSOLE_ERROR("SubGHzRadio::Init", "Failed to post command PROP_RX: returned code %d.", rx_cmd_handle_);
         return false;  // Failed to post command PROP_RX.
     }

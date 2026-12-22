@@ -485,7 +485,9 @@ bool SubGHzRadio::PostPacketRx(bool exact) {
 bool SubGHzRadio::StartPacketRx() {
     last_rx_start_timestamp_ms_ = get_time_since_boot_ms();
     rx_restart_status_ = 0;
-    if (!PostPacketRx(true)) {
+    // Not exact: the callback would restart a missed start before RF_postCmd() returns here, and rx_cmd_handle_ would
+    // end up with the ended command's handle.
+    if (!PostPacketRx(false)) {
         CONSOLE_ERROR("SubGHzRadio::Init", "Failed to post command PROP_RX: returned code %d.", rx_cmd_handle_);
         return false;  // Failed to post command PROP_RX.
     }
