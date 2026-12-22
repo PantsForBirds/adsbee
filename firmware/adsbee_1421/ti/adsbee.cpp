@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include <ti/devices/cc13x4_cc26x4/driverlib/aon_batmon.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/ccfgread.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/osc.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/sys_ctrl.h>
@@ -18,6 +19,7 @@
 #include "gnss/gnss_rx_position.hh"
 #include "gnss_receiver.hh"
 #include "led.hh"
+#include "object_dictionary.hh"
 #include "sync_policy.hh"
 #include "mlat/mlat_capture.hh"
 #include "mlat/mlat_clear_dma.hh"
@@ -272,6 +274,7 @@ bool ADSBee::ApplyReceiverConfig() {
     if (!success) {
         lr2021_config_fail_count++;
     }
+    receiver_start_temperature_c_ = static_cast<int16_t>(AONBatMonTemperatureGetDegC());
     // Restart the RX-health clocks on BOTH outcomes so retries are paced by the recovery backoff (a
     // failed bring-up self-heals via the health ladder in UpdateLR2021 instead of dying silently).
     uint32_t now_ms = get_time_since_boot_ms();
@@ -739,6 +742,7 @@ void ADSBee::IngestAndForwardPackets() {
         // dictionary didn't know what to do with them.
         if (decoded_packet.is_valid) {
             lr2021_frames_since_valid_ = 0;  // Healthy stream: reset the validity watchdog.
+            health.AddValidPacket(decoded_packet.downlink_format, decoded_packet.raw.sigs_dbm);
             // Counted, not logged: at high packet rates a per-packet CONSOLE_ERROR here floods the UART
             // TX ring and stalls the main loop -- the very thing that makes the queue overflow.
             if (comms_manager.mode_s_packet_reporting_queue.IsFull()) {
@@ -828,7 +832,70 @@ void ADSBee::PruneAircraftDictionary() {
         }
 
         last_aircraft_dictionary_update_timestamp_ms_ = timestamp_ms;
+        UpdateHealth(timestamp_ms);
     }
+}
+
+void ADSBee::UpdateHealth(uint32_t timestamp_ms) {
+    const uint32_t totals[HealthMonitor::kNumCounters] = {
+        lr2021.fifo_overflow_count + lr2021_fifo_full_count + packet_decoder.raw_queue_overflow_count,
+        lr2021_rx_rearm_count + lr2021_rx_reconfig_count + lr2021_validity_reconfig_count + lr2021_config_fail_count,
+        comms_manager.uart_tx_drop_count + comms_manager.mode_s_report_queue_ovf_count,
+        subg_radio.rx_error_restart_count,
+    };
+    const uint32_t receiver_config = lr2021_enabled_ << 16 | rx_1090_enabled_ << 15 | r1090_preamble_mode_ << 8 |
+                                     r1090_gain_ << 4 | r1090_rx_boost_;
+    const AircraftDictionary::Metrics& metrics = aircraft_dictionary.metrics;
+    health.Update(timestamp_ms, receiver_config, totals, metrics.raw_extended_squitter_frames,
+                  metrics.valid_squitter_frames + metrics.valid_extended_squitter_frames,
+                  metrics.valid_uat_adsb_frames + metrics.valid_uat_uplink_frames + metrics.valid_adsl_frames,
+                  aircraft_dictionary.GetNumAircraft() >= AircraftDictionary::kMaxNumAircraft,
+                  static_cast<uint16_t>(AONBatMonBatteryVoltageGet() * 1000 >> 8));  // 1/256 V.
+}
+
+HealthReport ADSBee::GetHealthReport() {
+    HealthReport report;
+    health.Fill(report);
+    report.version_major = object_dictionary.kFirmwareVersionMajor;
+    report.version_minor = object_dictionary.kFirmwareVersionMinor;
+    report.version_patch = object_dictionary.kFirmwareVersionPatch;
+    report.version_rc = object_dictionary.kFirmwareVersionReleaseCandidate;
+    const uint32_t now_ms = get_time_since_boot_ms();
+    if (!lr2021_enabled_ || receiver_released_for_sync_) {
+        report.receiver = HealthReport::kReleased;
+    } else if (!rx_1090_enabled_) {
+        report.receiver = HealthReport::kOff;
+    } else if (!receiver_config_ok_ || now_ms - lr2021_last_rx_ok_ms_ > kRxHealthTimeoutMs) {
+        report.receiver = HealthReport::kFault;
+    } else {
+        report.receiver = r1090_preamble_mode_ == SettingsManager::kR1090PreambleModeDF17 ? HealthReport::kDF17
+                                                                                         : HealthReport::kModeS;
+        // Lowest of a few readings: the level between packets.
+        for (uint8_t i = 0; i < kNoiseReadings; i++) {
+            LR2021::RssiInstRsp rsp;
+            if (!lr2021.GetRssiInst(&rsp)) break;
+            const int16_t dbm = static_cast<int16_t>(-static_cast<int16_t>(rsp.rssi / 2));
+            if (report.noise_dbm == HealthReport::kNoLevel || dbm < report.noise_dbm) report.noise_dbm = dbm;
+        }
+    }
+    report.rx_boost = r1090_rx_boost_;
+    report.gain = r1090_gain_;
+    if (gnss_receiver.IsActive()) {
+        report.gnss = gnss_receiver.HasValidFix()              ? HealthReport::kGNSSFix
+                      : gnss_receiver.fix().utc_timestamp_ms != 0 ? HealthReport::kGNSSNoFix
+                                                                  : HealthReport::kGNSSNoData;
+    }
+    report.reset_cause = static_cast<uint8_t>(SysCtrlResetSourceGet());
+    if (subg_radio.RxIsEnabled()) report.subg_mode = 1 + subg_radio.GetMode();
+    report.uptime_s = now_ms / 1000;
+    report.aircraft = aircraft_dictionary.GetNumAircraft();
+    for (const auto& [uid, aircraft] : aircraft_dictionary.dict) {
+        report.aircraft_with_position += std::visit(
+            [](const auto& a) { return a.HasBitFlag(std::decay_t<decltype(a)>::kBitFlagPositionValid); }, aircraft);
+    }
+    report.temperature_c = static_cast<int16_t>(AONBatMonTemperatureGetDegC());
+    report.receiver_start_temperature_c = receiver_start_temperature_c_;
+    return report;
 }
 
 bool ADSBee::UpdateLR2021() {

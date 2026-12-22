@@ -1246,6 +1246,14 @@ CPP_AT_CALLBACK(CommsManager::ATSubGRxModeCallback) {
     CPP_AT_ERROR("Operator '%c' not supported.", op);
 }
 
+CPP_AT_CALLBACK(CommsManager::ATHealthStringCallback) {
+    if (op != '?') CPP_AT_ERROR("Operator '%c' not supported.", op);
+    char health[HealthReport::kNumChars + 1];
+    adsbee.GetHealthReport().Encode(health);
+    CPP_AT_CMD_PRINTF("=%s", health);
+    CPP_AT_SILENT_SUCCESS();
+}
+
 CPP_AT_CALLBACK(CommsManager::ATUptimeCallback) {
     switch (op) {
         case '?':
@@ -1690,6 +1698,13 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "since the last GNSS enable or disable operation, then four fields of GNSS time on the MLAT counter "
                     "as on the ADSBee 1090 (always 0,0.000,0,0 on the m1421).",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGNSSFixCallback, comms_manager)},
+    {.command = "HS",
+     .min_args = 0,
+     .max_args = 0,
+     .help_string = "AT+HS?\r\n\tReceiver health in 27 characters: reception over the last minute, aircraft, radio "
+                    "restarts, temperature, supply. Read it with the ADSBee 1421 Web Console or health_string.py. "
+                    "Changes no counters.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATHealthStringCallback, comms_manager)},
     {.command = "LED_BLINK",
      .min_args = 2,
      .max_args = 4,
