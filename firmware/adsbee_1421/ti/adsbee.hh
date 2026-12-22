@@ -143,7 +143,8 @@ class ADSBee {
     LR2021RssiLevels& lr2021_rssi_levels() { return lr2021_rssi_levels_; }
     uint32_t lr2021_rssi_missing_count = 0;  // Packets read without a signal level while the patch is loaded.
     uint32_t lr2021_rssi_chain_count = 0;    // Packets of IRQ-paced chain reads that got a signal level.
-    uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an observed overflow.
+    uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an overflow or a shift.
+    uint32_t lr2021_fifo_shift_count = 0;    // Packets found shifted in the FIFO (lr2021_fifo_align.hh).
     uint32_t lr2021_rx_rearm_count = 0;      // Health ladder: minimal SetRxAdv re-arm (chip left RX).
     uint32_t lr2021_rx_reconfig_count = 0;   // Health ladder: full ApplyReceiverConfig escalation.
     uint32_t lr2021_config_fail_count = 0;   // ApplyReceiverConfig attempts that failed (retried on backoff).
@@ -330,7 +331,8 @@ class ADSBee {
                rejected_rx_boost_ == r1090_rx_boost_;
     }
     uint32_t last_drain_error_log_ms_ = 0;  // Rate-limits the drain-failure CONSOLE_ERROR (1/s).
-    uint32_t lr2021_frames_since_valid_ = 0;  // Parsed frames since the last CRC-valid decode (watchdog input).
+    // Parsed frames since the last CRC-valid decode: input of the validity watchdog and of the FIFO shift check.
+    uint32_t lr2021_frames_since_valid_ = 0;
     uint16_t busy_reads_left_ = 0;  // FIFO reads with frames until bit error searches resume.
 };
 
