@@ -159,6 +159,9 @@ class ModeSAircraft : public Aircraft {
     static constexpr uint32_t kRefCPRIntervalMs = 20e3;  // Reference interval for rejecting CPR packet pairs at 500kts.
     static constexpr uint32_t kMaxCPRIntervalMs = 20e3;  // Never accept CPR packet pairs more than 20 seconds apart.
     static constexpr uint32_t kMaxTrackUpdateIntervalMs = 20e3;  // Tracks older than this are considered stale.
+    // How long a position message keeps an aircraft without a position in a full dictionary. Aircraft in the air send
+    // two a second, and the first position takes an even and an odd one.
+    static constexpr int32_t kAwaitPositionMs = 2000;
 
     static constexpr uint16_t kCallSignMaxNumChars = 8;
     static constexpr uint16_t kCallSignMinNumChars = 3;  // Callsigns must be at this long to be valid.
@@ -297,6 +300,19 @@ class ModeSAircraft : public Aircraft {
         // as wiping all of the received packet contents.
         last_odd_packet_.received_timestamp_ms = 0;
         last_even_packet_.received_timestamp_ms = 0;
+    }
+
+    /**
+     * Whether a position message arrived within kAwaitPositionMs, so the next one may give the aircraft its position.
+     * @param[in] packet_timestamp_ms MLAT time of the newest extended squitter from any aircraft, in ms.
+     */
+    inline bool AwaitsPosition(uint32_t packet_timestamp_ms) const {
+        auto recent = [packet_timestamp_ms](const CPRPacket& packet) {
+            const int32_t age_ms = static_cast<int32_t>(packet_timestamp_ms - packet.received_timestamp_ms);
+            // Packets can arrive slightly out of order.
+            return packet.received_timestamp_ms != 0 && age_ms <= kAwaitPositionMs && age_ms >= -kAwaitPositionMs;
+        };
+        return recent(last_even_packet_) || recent(last_odd_packet_);
     }
 
     /**
@@ -1522,7 +1538,9 @@ class AircraftDictionary {
     bool RemoveAircraft(uint32_t uid);
 
     /**
-     * Remove the aircraft with the oldest last_message_timestamp_ms from the dictionary.
+     * Remove the aircraft that a full dictionary can best do without: the one silent longest among those without a
+     * valid position, else the one silent longest. A Mode S aircraft that has just sent a position message counts as
+     * having a position (ModeSAircraft::AwaitsPosition()), or new aircraft would never get one while the others have.
      * @retval True if an aircraft was removed, false if the dictionary was empty.
      */
     bool RemoveOldestAircraft();
@@ -1808,6 +1826,7 @@ class AircraftDictionary {
 
    private:
     uint32_t overflow_evictions_ = 0;
+    uint32_t last_extended_squitter_timestamp_ms_ = 0;  // MLAT time.
     uint32_t last_overflow_log_timestamp_ms_ = 0;
     bool overflow_logged_ = false;
 

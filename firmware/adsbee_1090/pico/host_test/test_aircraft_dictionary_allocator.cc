@@ -8,6 +8,7 @@
 
 #include "aircraft_dictionary.hh"
 #include "gtest/gtest.h"
+#include "hal_god_powers.hh"
 
 // Helper: build a unique ICAO address from a slot index, avoiding collisions.
 static constexpr uint32_t SlotToICAO(uint16_t i) { return (static_cast<uint32_t>(i) + 1u) * 599u; }
@@ -208,4 +209,112 @@ TEST(AircraftDictionaryAllocator, OverflowWarningRateLimited) {
     overflow(2);
     dict.Update(2000 + 5 * AircraftDictionary::kOverflowLogIntervalMs);
     EXPECT_EQ(dict.TakeOverflowEvictionsToLog(2000 + 7 * AircraftDictionary::kOverflowLogIntervalMs), 0u);
+}
+
+// What a full dictionary removes.
+
+template <typename T>
+static uint32_t InsertHeardAt(AircraftDictionary& dict, uint32_t address, uint32_t last_message_timestamp_ms,
+                              bool has_position) {
+    T aircraft(address);
+    aircraft.last_message_timestamp_ms = last_message_timestamp_ms;
+    aircraft.WriteBitFlag(T::kBitFlagPositionValid, has_position);
+    EXPECT_NE(dict.InsertAircraft(aircraft), nullptr);
+    return aircraft.GetUID();
+}
+
+// Fills the dictionary with aircraft that have a position, heard from first_timestamp_ms on, 1 ms apart.
+static void FillWithPositions(AircraftDictionary& dict, uint32_t first_timestamp_ms) {
+    for (uint16_t i = dict.GetNumAircraft(); i < AircraftDictionary::kMaxNumAircraft; i++) {
+        InsertHeardAt<ModeSAircraft>(dict, SlotToICAO(i), first_timestamp_ms + i, true);
+    }
+}
+
+template <typename T>
+class FullDictionaryTest : public ::testing::Test {};
+typedef ::testing::Types<ModeSAircraft, UATAircraft, RemoteIDAircraft, ADSLAircraft> AircraftTypes;
+TYPED_TEST_SUITE(FullDictionaryTest, AircraftTypes);
+
+// Aircraft without a position go first, the longest silent of them first, though all others are silent longer.
+TYPED_TEST(FullDictionaryTest, RemovesAircraftWithoutPositionFirst) {
+    AircraftDictionary dict;
+    const uint32_t newer = InsertHeardAt<TypeParam>(dict, 0xA00001, 9000, false);
+    const uint32_t older = InsertHeardAt<TypeParam>(dict, 0xA00002, 8000, false);
+    const uint32_t with_position = InsertHeardAt<TypeParam>(dict, 0xA00003, 500, true);
+    FillWithPositions(dict, 1000);
+
+    InsertHeardAt<ModeSAircraft>(dict, 0xB00001, 10000, true);
+    EXPECT_FALSE(dict.ContainsAircraft(older));
+    EXPECT_TRUE(dict.ContainsAircraft(newer));
+    InsertHeardAt<ModeSAircraft>(dict, 0xB00002, 10001, true);
+    EXPECT_FALSE(dict.ContainsAircraft(newer));
+
+    // All have a position now: the longest silent goes.
+    EXPECT_TRUE(dict.ContainsAircraft(with_position));
+    InsertHeardAt<ModeSAircraft>(dict, 0xB00003, 10002, true);
+    EXPECT_FALSE(dict.ContainsAircraft(with_position));
+    EXPECT_EQ(dict.GetNumAircraft(), AircraftDictionary::kMaxNumAircraft);
+}
+
+// Even and odd position messages of 0x40621D.
+static constexpr uint32_t kNewAddress = 0x40621D;
+static const char* const kEvenPosition = "8D40621D58C382D690C8AC2863A7";
+static const char* const kOddPosition = "8D40621D58C386435CC412692AD6";
+// Packet time isn't local time: on the ESP32 it is the RP2040's.
+static constexpr uint32_t kPacketTimeOffsetMs = 777000;
+
+static bool Receive(AircraftDictionary& dict, const char* packet, uint32_t time_ms) {
+    set_time_since_boot_ms(time_ms);
+    DecodedModeSPacket decoded(const_cast<char*>(packet), 0, -80, 0,
+                               static_cast<uint64_t>(time_ms + kPacketTimeOffsetMs) * 48000);
+    return dict.IngestDecodedModeSPacket(decoded);
+}
+
+// A new aircraft gets its first position though all others have one and aircraft without a position keep arriving.
+TEST(FullDictionary, NewAircraftGetsItsFirstPosition) {
+    AircraftDictionary dict;
+    FillWithPositions(dict, 60000);
+    ASSERT_TRUE(Receive(dict, kEvenPosition, 70000));
+    const ModeSAircraft* aircraft = dict.GetAircraftPtr<ModeSAircraft>(kNewAddress, false);
+    ASSERT_NE(aircraft, nullptr);
+    EXPECT_FALSE(aircraft->HasBitFlag(ModeSAircraft::kBitFlagPositionValid));
+
+    for (uint32_t i = 0; i < 100; i++) InsertHeardAt<ModeSAircraft>(dict, 0xC00000 + i, 70001 + i, false);
+    ASSERT_TRUE(Receive(dict, kOddPosition, 70500));
+    aircraft = dict.GetAircraftPtr<ModeSAircraft>(kNewAddress, false);
+    ASSERT_NE(aircraft, nullptr);
+    EXPECT_TRUE(aircraft->HasBitFlag(ModeSAircraft::kBitFlagPositionValid));
+    // The 100 took one place between them, and the new aircraft another.
+    uint16_t num_with_position = 0;
+    for (const auto& [uid, entry] : dict.dict) {
+        num_with_position += std::get<ModeSAircraft>(entry).HasBitFlag(ModeSAircraft::kBitFlagPositionValid);
+    }
+    EXPECT_EQ(num_with_position, AircraftDictionary::kMaxNumAircraft - 1);
+}
+
+// One position message holds a place for kAwaitPositionMs only.
+TEST(FullDictionary, SinglePositionMessageExpires) {
+    // Another aircraft's message tells the dictionary the time.
+    static const char* const kOtherIdentification = "8D76CE88204C9072CB48209A504D";
+    for (bool expired : {false, true}) {
+        AircraftDictionary dict;
+        ASSERT_TRUE(Receive(dict, kEvenPosition, 70000));
+        ASSERT_TRUE(Receive(dict, kOtherIdentification, 70000 + ModeSAircraft::kAwaitPositionMs + (expired ? 1 : 0)));
+        ASSERT_TRUE(dict.RemoveAircraft(0x76CE88));
+        FillWithPositions(dict, 60000);
+        InsertHeardAt<ModeSAircraft>(dict, 0xB00001, 73000, true);
+        EXPECT_EQ(dict.ContainsAircraft(kNewAddress), !expired);
+        EXPECT_EQ(dict.ContainsAircraft(SlotToICAO(1)), expired);  // The longest silent with a position.
+    }
+}
+
+// An aircraft that reports that it lost its position goes first, too.
+TEST(FullDictionary, LostPositionCountsAsNone) {
+    AircraftDictionary dict;
+    FillWithPositions(dict, 1000);
+    const uint32_t uid = SlotToICAO(5);
+    dict.GetAircraftPtr<ModeSAircraft>(uid, false)->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, false);
+    InsertHeardAt<ModeSAircraft>(dict, 0xB00001, 9000, true);
+    EXPECT_FALSE(dict.ContainsAircraft(uid));
+    EXPECT_TRUE(dict.ContainsAircraft(SlotToICAO(0)));
 }
