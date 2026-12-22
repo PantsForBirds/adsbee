@@ -806,7 +806,7 @@ TEST(GDL90Utils, ADSLTrafficReport) {
 }
 
 TEST(GDL90Utils, UATTORTicksAre80Nanoseconds) {
-    EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(0), 0u);
+    EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(0), 0xFFFFFFu);  // Unstamped: no valid TOR.
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(96), 25u);         // 2 us.
     EXPECT_EQ(GDL90Reporter::MLAT48MHz64BitCountsToUATTORTicks(48'000'000), 12'500'000u);  // 1 s.
     // Wraps at 2^24 ticks (1.342 s), also from large counts.

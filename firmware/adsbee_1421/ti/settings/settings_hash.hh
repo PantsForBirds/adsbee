@@ -13,7 +13,7 @@ enum Scope : uint8_t {
 
 // Left out of kScopeFleet: the receiver position values and the ASTERIX SIC.
 inline uint32_t Compute(const SettingsManager::Settings& settings, Scope scope) {
-    static_assert(kSettingsVersion == 9 && sizeof(SettingsManager::Settings) == 86,
+    static_assert(kSettingsVersion == 10 && sizeof(SettingsManager::Settings) == 87,
                   "Settings changed: add the new fields below, then update this check.");
     ConfigHasher hasher;
 
@@ -55,6 +55,7 @@ inline uint32_t Compute(const SettingsManager::Settings& settings, Scope scope) 
     hasher.AddU8(settings.gnss_receiver_type);
     hasher.AddBool(settings.gnss_notify);
     hasher.AddU32(settings.gnss_uart_baud_rate);
+    hasher.AddBool(settings.uat_strict_timing);
 
     return hasher.Value();
 }

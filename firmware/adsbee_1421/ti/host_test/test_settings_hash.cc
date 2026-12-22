@@ -15,8 +15,8 @@ TEST(SettingsHash, SameSettingsSameHash) {
 TEST(SettingsHash, DefaultSettingsHashIsPinned) {
     // Changes only with the Settings struct or its defaults.
     SM::Settings settings;
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0x2D23EFEAu);
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x64860F09u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0xC5D2EB56u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x2E88C3D2u);
 }
 
 TEST(SettingsHash, FixedPositionHashIsPinned) {
@@ -25,7 +25,7 @@ TEST(SettingsHash, FixedPositionHashIsPinned) {
     settings.rx_position.source = SM::RxPosition::kPositionSourceFixed;
     settings.rx_position.latitude_awb = 0x1A987654u;   // 37.4 deg.
     settings.rx_position.longitude_awb = 0xA92C5F93u;  // -122.1 deg.
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xF730C573u);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xC46BB128u);
 }
 
 TEST(SettingsHash, MagicAndStoredCRCDoNotCount) {
@@ -70,6 +70,7 @@ TEST(SettingsHash, EverySettingChangesBothHashes) {
     ExpectChangesBoth("gnss_receiver_type", [](SM::Settings& s) { s.gnss_receiver_type = SM::kGNSSReceiverUBXMIA; });
     ExpectChangesBoth("gnss_notify", [](SM::Settings& s) { s.gnss_notify = true; });
     ExpectChangesBoth("gnss_uart_baud_rate", [](SM::Settings& s) { s.gnss_uart_baud_rate = 9600; });
+    ExpectChangesBoth("uat_strict_timing", [](SM::Settings& s) { s.uat_strict_timing = true; });
 }
 
 TEST(SettingsHash, ASTERIXSICCountsOnlyInTheFullHash) {

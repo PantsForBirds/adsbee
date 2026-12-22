@@ -21,7 +21,7 @@
 #include "pico/rand.h"
 #endif
 
-static constexpr uint32_t kSettingsVersion = 22;  // Change this when settings format changes!
+static constexpr uint32_t kSettingsVersion = 23;  // Change this when settings format changes!
 static constexpr uint32_t kDeviceInfoVersion = 2;
 
 class SettingsManager : public GNSSSettingsOptions {
@@ -476,6 +476,9 @@ class SettingsManager : public GNSSSettingsOptions {
 
         // Bluetooth LE output (AT+BLE_OUTPUT), a BLEOutputMode. Off by default. New in v21, in v20's tail padding.
         BLEOutputMode ble_output_mode = kBLEOutputOff;
+
+        // AT+UAT_STRICT_TIMING: true sets UAT timestamps that aren't high precision to 0 (unstamped). New in v23.
+        bool uat_strict_timing = false;
 
         /**
          * Default constructor.
@@ -1052,9 +1055,9 @@ extern SettingsManager settings_manager;
 //      settings_migration.cpp (see the recipe at the top of settings_versions.hh).
 //   3. Update the version and the numbers below to the new layout.
 // Do not just edit the numbers. They hold on every target (host tests, RP2040, ESP32-S3, CC1312).
-static_assert(kSettingsVersion == 22,
+static_assert(kSettingsVersion == 23,
               "kSettingsVersion changed: update the Settings layout lock below to the new version's layout.");
-static_assert(sizeof(SettingsManager::Settings) == 2044,
+static_assert(sizeof(SettingsManager::Settings) == 2048,
               "Settings layout changed without a kSettingsVersion bump and a migration. See the comment above.");
 static_assert(alignof(SettingsManager::Settings) == 4, "Settings alignment changed. See the comment above.");
 static_assert(sizeof(SettingsManager::Settings::CoreNetworkSettings) == 240,
@@ -1098,5 +1101,6 @@ static_assert(sizeof(IPv6Config) == 66, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, ethernet_ipv6) == 1911, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, wifi_sta_ipv6) == 1977, "Settings layout changed. See above.");
 static_assert(offsetof(SettingsManager::Settings, ble_output_mode) == 2043, "Settings layout changed. See above.");
+static_assert(offsetof(SettingsManager::Settings, uat_strict_timing) == 2044, "Settings layout changed. See above.");
 
 #endif /* SETTINGS_HH_ */

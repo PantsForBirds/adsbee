@@ -138,7 +138,8 @@ TEST(SettingsMigration, LayoutLockedSizes) {
     EXPECT_EQ(sizeof(settings_v18::Settings), 1340u);
     EXPECT_EQ(sizeof(settings_v19::Settings), 1792u);
     EXPECT_EQ(sizeof(settings_v21::Settings), 1964u);
-    EXPECT_EQ(sizeof(SettingsManager::Settings), 2044u);
+    EXPECT_EQ(sizeof(settings_v22::Settings), 2044u);
+    EXPECT_EQ(sizeof(SettingsManager::Settings), 2048u);
     EXPECT_EQ(offsetof(settings_v19::Settings, swarm_token), offsetof(settings_v21::Settings, swarm_token));
 
     EXPECT_EQ(sizeof(settings_v14::Settings), 1140u);
@@ -809,7 +810,7 @@ TEST(Settings, AutoUpdateDefaultsOffAndDumpsAfterTheNetworkLines) {
     size_t ntp = dump.find("AT+NTP_SERVER=pool.ntp.org");
     ASSERT_NE(ntp, std::string::npos);
     EXPECT_LT(asterix, ntp);
-    // Then the altitude filter, swarm reports, static IPv4 and IPv6, and GDL90 over Bluetooth last.
+    // Then the altitude filter, swarm reports, static IPv4 and IPv6, GDL90 over Bluetooth, and strict UAT timing last.
     EXPECT_LT(ntp, filter_altitude);
     size_t swarm = dump.find("AT+SWARM=0,https://adsbee.aero,-\r\n");
     ASSERT_NE(swarm, std::string::npos);
@@ -826,7 +827,10 @@ TEST(Settings, AutoUpdateDefaultsOffAndDumpsAfterTheNetworkLines) {
     size_t ble_output = dump.find("AT+BLE_OUTPUT=OFF\r\n");
     ASSERT_NE(ble_output, std::string::npos);
     EXPECT_EQ(dump.find("AT+", prev + 1), ble_output);
-    EXPECT_EQ(dump.find("AT+", ble_output + 1), std::string::npos);
+    size_t uat_strict_timing = dump.find("AT+UAT_STRICT_TIMING=0\r\n");
+    ASSERT_NE(uat_strict_timing, std::string::npos);
+    EXPECT_EQ(dump.find("AT+", ble_output + 1), uat_strict_timing);
+    EXPECT_EQ(dump.find("AT+", uat_strict_timing + 1), std::string::npos);
 
     uint8_t raw = 0x5A;
     memcpy(&manager.settings.auto_update_enabled, &raw, 1);
@@ -1590,9 +1594,11 @@ TEST(SettingsMigration, V20ToCurrentKeepsEverythingAndLeavesBLEOutputOff) {
 
     static SettingsManager::Settings out;
     out.ble_output_mode = SettingsManager::kBLEOutputGDL90;  // Stale: must not survive.
+    out.uat_strict_timing = true;
     ASSERT_TRUE(SettingsMigrator::Migrate(blob, sizeof(blob), 20, out));
     EXPECT_EQ(out.settings_version, kSettingsVersion);
     EXPECT_EQ(out.ble_output_mode, SettingsManager::kBLEOutputOff);  // New in v21.
+    EXPECT_FALSE(out.uat_strict_timing);                             // New in v23.
     // AWB since v21, in the same bytes.
     EXPECT_EQ(out.rx_position.latitude_awb, FloatDegToAWB(-34.603722f));
     EXPECT_EQ(out.rx_position.longitude_awb, FloatDegToAWB(151.2099f));
@@ -1933,6 +1939,39 @@ TEST(SettingsMigration, V21ToCurrentKeepsEverythingAndTheFeedsUUIDs) {
     EXPECT_FALSE(manager.Sanitize());
     EXPECT_FALSE(SettingsMigrator::Migrate(blob, sizeof(settings_v21::Settings) - 1, 21, out));
     EXPECT_FALSE(SettingsMigrator::Migrate(blob, sizeof(blob), kSettingsVersion, out));
+}
+
+TEST(SettingsMigration, V22ToCurrentKeepsEverythingAndLeavesStrictUATTimingOff) {
+    // A v22 blob as 0.10.0-rc3 and 0.10.0-rc4 wrote it: today's layout up to uat_strict_timing, then erased EEPROM.
+    static SettingsManager::Settings v22;
+    v22 = SettingsManager::Settings();
+    v22.settings_version = 22;
+    strcpy(v22.core_network_settings.hostname, "hangar-bee");
+    v22.core_network_settings.UpdateCRC32();
+    v22.subg_supply = SettingsManager::kSubGHzSupplyGLDO;
+    v22.subg_mode = SettingsManager::kSubGHzRadioModeADSLRx868_4MHz;
+    strcpy(v22.feed_uris[9], "feed.adsb.fi");
+    for (uint16_t i = 0; i < SettingsManager::Settings::kFeedUUIDNumBytes; i++) v22.feed_uuids[9][i] = 0xF0 + i;
+    v22.rx_position.icao_address = 0xBEE001;
+    v22.ble_output_mode = SettingsManager::kBLEOutputGDL90;
+    uint8_t blob[sizeof(SettingsManager::Settings)];
+    memset(blob, 0xFF, sizeof(blob));
+    memcpy(blob, &v22, sizeof(settings_v22::Settings));
+
+    static SettingsManager::Settings out;
+    out.uat_strict_timing = true;  // Stale: must not survive.
+    ASSERT_TRUE(SettingsMigrator::Migrate(blob, sizeof(settings_v22::Settings), 22, out));
+    EXPECT_EQ(out.settings_version, kSettingsVersion);
+    EXPECT_FALSE(out.uat_strict_timing);
+    // Every v22 byte after the version is kept.
+    EXPECT_EQ(memcmp(reinterpret_cast<const uint8_t*>(&out) + 4, blob + 4, sizeof(settings_v22::Settings) - 4), 0);
+    EXPECT_EQ(out.subg_supply, SettingsManager::kSubGHzSupplyGLDO);
+    EXPECT_EQ(out.subg_mode, SettingsManager::kSubGHzRadioModeADSLRx868_4MHz);
+
+    SettingsManager manager;
+    manager.settings = out;
+    EXPECT_FALSE(manager.Sanitize());
+    EXPECT_FALSE(SettingsMigrator::Migrate(blob, sizeof(settings_v22::Settings) - 1, 22, out));
 }
 
 TEST(Settings, ManufactureDateIsTheFeedUUIDTimestamp) {

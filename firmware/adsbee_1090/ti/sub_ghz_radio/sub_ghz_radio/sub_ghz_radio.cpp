@@ -14,6 +14,7 @@ extern "C" {
 }
 
 static const uint32_t kRxRestartTimeoutMs = 5000;
+static const UATRxStart::ChipTiming& kRxStartTiming = UATRxStart::kCC1312;
 
 // Records the radio timer at each rising edge of the RP2040's sync pulse.
 static void rat_sync_capture_callback(RF_Handle h, RF_RatHandle rh, RF_EventMask e, uint32_t capture_time) {
@@ -425,12 +426,17 @@ bool SubGHzRadio::HandleUATPacketRx(uint8_t* packet_data, uint16_t packet_len_by
     if (packet_len_bytes != static_cast<uint16_t>(current_packet_len_bytes)) {
         uat_len_mismatch_count = uat_len_mismatch_count + 1;
     }
+    bool unstamped = strict_uat_timing_ &&
+                     !UATRxStart::StampIsPrecise(kRxStartTiming,
+                                                 packet_len_bytes == RawUATUplinkPacket::kUplinkMessageNumBytes,
+                                                 ended_rx_start_, timestamp);
+    uint64_t mlat_48mhz_counts = unstamped ? 0 : time_sync_.ToMLAT48MHzCounts(timestamp);  // 0 = unstamped.
     switch (packet_len_bytes) {
         case RawSubGHzPacket::kUATShortADSBMessageNumBytes:
         case RawSubGHzPacket::kUATLongADSBMessageNumBytes: {
             RawSubGHzPacket raw_packet = RawSubGHzPacket(packet_data, packet_len_bytes);
             raw_packet.sigs_dbm = rssi_dbm;
-            raw_packet.mlat_48mhz_64bit_counts = time_sync_.ToMLAT48MHzCounts(timestamp);
+            raw_packet.mlat_48mhz_64bit_counts = mlat_48mhz_counts;
 
             object_dictionary.metrics.num_raw_sub_ghz_packets++;
             sub_ghz_packet_decoder.raw_sub_ghz_packet_queue.Enqueue(raw_packet);
@@ -439,7 +445,7 @@ bool SubGHzRadio::HandleUATPacketRx(uint8_t* packet_data, uint16_t packet_len_by
         case RawUATUplinkPacket::kUplinkMessageNumBytes: {
             RawUATUplinkPacket raw_packet = RawUATUplinkPacket(packet_data, packet_len_bytes);
             raw_packet.sigs_dbm = rssi_dbm;
-            raw_packet.mlat_48mhz_64bit_counts = time_sync_.ToMLAT48MHzCounts(timestamp);
+            raw_packet.mlat_48mhz_64bit_counts = mlat_48mhz_counts;
 
             object_dictionary.metrics.num_raw_uat_uplink_packets++;
             if (!sub_ghz_packet_decoder.raw_uat_uplink_packet_queue.Enqueue(raw_packet)) {
@@ -457,11 +463,31 @@ bool SubGHzRadio::HandleUATPacketRx(uint8_t* packet_data, uint16_t packet_len_by
     return true;
 }
 
+bool SubGHzRadio::PostPacketRx(bool exact) {
+    exact = exact && rx_format == kRxFormatUAT;
+    if (exact) {
+        // pastTrig = 0: a start time already past when the RF core gets the command ends it with ERROR_PAST_START.
+        RF_cmdPropRxAdv.startTrigger.triggerType = TRIG_ABSTIME;
+        RF_cmdPropRxAdv.startTrigger.pastTrig = 0;
+        rx_start_.rat = RF_getCurrentTime() + kRxStartTiming.lead_rat;
+        RF_cmdPropRxAdv.startTime = rx_start_.rat;
+    } else {
+        RF_cmdPropRxAdv.startTrigger.triggerType = TRIG_NOW;
+        RF_cmdPropRxAdv.startTime = 0;
+    }
+    // The RF driver hands the command to the RF core before RF_postCmd() returns while the core is on.
+    rx_cmd_handle_ = RF_postCmd(rf_handle_, (RF_Op*)&RF_cmdPropRxAdv, RF_PriorityNormal, rf_cmd_callback, kRxEventMask);
+    rx_start_.exact =
+        exact && UATRxStart::StartIsExact(rx_start_.rat, RF_getCurrentTime(), kRxStartTiming.min_margin_rat);
+    return rx_cmd_handle_ >= 0;
+}
+
 bool SubGHzRadio::StartPacketRx() {
     last_rx_start_timestamp_ms_ = get_time_since_boot_ms();
     rx_restart_status_ = 0;
-    rx_cmd_handle_ = RF_postCmd(rf_handle_, (RF_Op*)&RF_cmdPropRxAdv, RF_PriorityNormal, rf_cmd_callback, kRxEventMask);
-    if (rx_cmd_handle_ < 0) {
+    // Not exact: the callback would restart a missed start before RF_postCmd() returns here, and rx_cmd_handle_ would
+    // end up with the ended command's handle.
+    if (!PostPacketRx(false)) {
         CONSOLE_ERROR("SubGHzRadio::Init", "Failed to post command PROP_RX: returned code %d.", rx_cmd_handle_);
         return false;  // Failed to post command PROP_RX.
     }
@@ -470,11 +496,13 @@ bool SubGHzRadio::StartPacketRx() {
 
 void SubGHzRadio::HandleRxCommandEnd() {
     uint16_t rx_status = ((volatile RF_Op*)&RF_cmdPropRxAdv)->status;
-    if (rx_enabled && (rx_status & 0xFF00) == (PROP_DONE_OK & 0xFF00)) {
-        rx_cmd_handle_ =
-            RF_postCmd(rf_handle_, (RF_Op*)&RF_cmdPropRxAdv, RF_PriorityNormal, rf_cmd_callback, kRxEventMask);
-        if (rx_cmd_handle_ >= 0) {
+    ended_rx_start_ = rx_start_;
+    if (rx_enabled) {
+        if ((rx_status & 0xFF00) == (PROP_DONE_OK & 0xFF00) && PostPacketRx(true)) {
             return;
+        }
+        if (rx_status == ERROR_PAST_START && PostPacketRx(false)) {
+            return;  // Missed the start time: restarted immediately, with imprecise stamps.
         }
     }
     rx_restart_status_ = rx_status;
