@@ -17,8 +17,8 @@
 #include "cycle_counter.hh"
 #include "gnss/gnss_rx_position.hh"
 #include "gnss_receiver.hh"
-#include "lr2021/lr2021_fifo_align.hh"
 #include "led.hh"
+#include "lr2021/lr2021_fifo_align.hh"
 #include "sync_policy.hh"
 #include "mlat/mlat_capture.hh"
 #include "mlat/mlat_clear_dma.hh"
@@ -883,14 +883,14 @@ bool ADSBee::UpdateLR2021() {
     }
 
     // FIFO tear hazard observed (level read back full, a Full/Overflow/Underflow sub-flag seen by
-    // either drain tail, or packets found shifted by ParseLR2021RxFifo()): the FIFO byte stream may be torn mid-packet, and
-    // because every read pops whole 14-byte packets, the misalignment would persist forever (every
-    // slice failing CRC -- reception looks dead while the chip-side counters keep climbing). Flush the
-    // FIFO to realign, then clear the (possibly re-latched) FIFO sub-flags and the global IRQ latch so
-    // edge generation recovers. LR_IRQ is disarmed around the sequence so a fresh edge can't start a
-    // chain between the commands; each command's bus lock waits for any in-flight drain/chain to
-    // finish first. Already-staged data is still parsed: slices from before the tear are good, the
-    // rest fail CRC harmlessly.
+    // either drain tail, or packets found shifted by ParseLR2021RxFifo()): the FIFO byte stream may
+    // be torn mid-packet, and because every read pops whole 14-byte packets, the misalignment would
+    // persist forever (every slice failing CRC -- reception looks dead while the chip-side counters
+    // keep climbing). Flush the FIFO to realign, then clear the (possibly re-latched) FIFO sub-flags
+    // and the global IRQ latch so edge generation recovers. LR_IRQ is disarmed around the sequence so
+    // a fresh edge can't start a chain between the commands; each command's bus lock waits for any
+    // in-flight drain/chain to finish first. Already-staged data is still parsed: slices from before
+    // the tear are good, the rest fail CRC harmlessly.
     if (lr2021.fifo_overflow_pending) {
         GPIO_disableInt(bsp.kLR2021IrqPin);
         LR2021::GetAndClearIrqRsp irq_rsp;
