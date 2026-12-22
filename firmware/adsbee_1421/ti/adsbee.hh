@@ -2,6 +2,7 @@
 
 #include "aircraft_dictionary.hh"
 #include "bsp.hh"
+#include "health_string.hh"
 #include "lr2021.hh"
 #include "lr2021_rssi_levels.hh"
 #include "mlat/mlat_clear_dma.hh"
@@ -174,6 +175,9 @@ class ADSBee {
     // Reported and reset via AT+RX_STATS.
     uint32_t lr2021_drain_max_us = 0;
 
+    HealthMonitor health;
+    HealthReport GetHealthReport();  // AT+HS?
+
     SettingsManager::RxPosition rx_position;
     bool rx_position_available = false;
 
@@ -183,6 +187,8 @@ class ADSBee {
 #endif
     void IngestAndForwardPackets();
     void PruneAircraftDictionary();
+    static constexpr uint8_t kNoiseReadings = 8;
+    void UpdateHealth(uint32_t timestamp_ms);  // After each dictionary update.
     // Periodically refreshes rx_position / rx_position_available from the configured source (e.g. the
     // lowest airborne aircraft) and pushes the result into the aircraft dictionary's reference position,
     // which gates Mode S surface position decoding. Ported from the ADSBee 1090.
@@ -312,6 +318,7 @@ class ADSBee {
     uint32_t lr2021_last_recovery_ms_ = 0;  // Last recovery attempt (re-arm or reconfig), for backoff.
     uint8_t lr2021_rearm_attempts_ = 0;     // Consecutive minimal re-arms without a confirmed kRx.
     bool receiver_config_ok_ = false;       // Last ApplyReceiverConfig attempt succeeded end-to-end.
+    int16_t receiver_start_temperature_c_ = 0;  // The LR2021 calibrates only in ApplyReceiverConfig().
     // Every retry of the current config got CMD_PERR; the receiver is held in reset. Cleared when a config applies.
     bool receiver_config_rejected_ = false;
     uint32_t config_rejected_backoff_ms_ = 0;  // Health-ladder backoff while rejected (doubles per failed try).

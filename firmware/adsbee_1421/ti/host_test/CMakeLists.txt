@@ -45,6 +45,7 @@ target_sources(host_test PRIVATE
     ${ADSBEE_COMMON_DIR}/utils/crc/crc.cpp  # crc32_ieee_802_3 for Settings::IsValid(), and the Mode S CRC.
     ${ADSBEE_COMMON_DIR}/gnss/m10_receiver.cc
     ${ADSBEE_COMMON_DIR}/gnss/ubx.cc
+    test_health_string.cc
     test_led_blink_args.cc
     test_lr2021_drain_state.cc
     test_lr2021_ook_adsb.cc
@@ -59,7 +60,9 @@ target_sources(host_test PRIVATE
     test_sync_boot.cc
     test_uplink_tx_budget.cc
 )
-target_compile_definitions(host_test PRIVATE ADSBEE_1421_SYSCFG_DIR="${ADSBEE_1421_TI_DIR}/syscfg")
+target_compile_definitions(host_test PRIVATE
+    ADSBEE_1421_SYSCFG_DIR="${ADSBEE_1421_TI_DIR}/syscfg"
+    HEALTH_STRING_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/health_string/vectors.txt")
 
 # mode_s_packet.cpp prints uint32_t with %lX, which warns on 64-bit hosts.
 set_source_files_properties(${ADSBEE_COMMON_DIR}/adsb/mode_s_packet.cpp PROPERTIES COMPILE_OPTIONS -Wno-format)
@@ -69,6 +72,7 @@ target_include_directories(host_test PRIVATE
     ${ADSBEE_1421_TI_DIR}
     ${ADSBEE_1421_TI_DIR}/lr2021
     ${ADSBEE_1421_TI_DIR}/settings
+    ${ADSBEE_1421_TI_DIR}/utils
     ${ADSBEE_COMMON_DIR}
     ${ADSBEE_COMMON_DIR}/adsb
     ${ADSBEE_COMMON_DIR}/comms/uat_uplink

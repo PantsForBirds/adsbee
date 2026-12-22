@@ -194,6 +194,7 @@ int main(void) {
         if (loop_us > adsbee.max_loop_us) {
             adsbee.max_loop_us = loop_us;
         }
+        adsbee.health.AddLoop(loop_us);
         const uint32_t loop_cycles = CycleCounter::Since(loop_start_cycles);
         if (loop_cycles > adsbee.max_loop_cycles) {
             adsbee.max_loop_cycles = loop_cycles;
