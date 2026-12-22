@@ -245,6 +245,54 @@ TEST(ContactAircraft, TestContactsLeaveAFullDictionaryAlone) {
     for (uint32_t i = 0; i < AD::kMaxNumAircraft; i++) ASSERT_TRUE(dict.ContainsAircraft(0x400000 + i));
 }
 
+// A running test has the newest reports in the dictionary, and still gives way.
+TEST(ContactAircraft, TestContactsMakeRoomForRealAircraft) {
+    set_time_since_boot_ms(1000);
+    AD dict;
+    const uint32_t kNumReal = AD::kMaxNumAircraft - 16;
+    for (uint32_t i = 0; i < kNumReal; i++) dict.InsertAircraft(ModeSAircraft(0x400000 + i));
+    set_time_since_boot_ms(2000);
+    for (uint8_t i = 0; i < 16; i++) ASSERT_NE(Ingest(dict, TestContact(i)), nullptr);
+    ASSERT_EQ(dict.GetNumAircraft(), AD::kMaxNumAircraft);
+
+    // 16 more real aircraft, with the test reporting on: each takes the place of a test aircraft, for good.
+    for (uint32_t i = 0; i < 16; i++) {
+        ASSERT_NE(dict.GetAircraftPtr<ModeSAircraft>(0x500000 + i), nullptr);
+        for (uint8_t j = 0; j < 16; j++) Ingest(dict, TestContact(j));
+        uint32_t num_tests = 0;
+        for (const auto& [uid, entry] : dict.dict) num_tests += AD::IsTestContact(entry);
+        ASSERT_EQ(num_tests, 15 - i);
+        ASSERT_EQ(dict.GetNumAircraft(), AD::kMaxNumAircraft);
+    }
+    for (uint32_t i = 0; i < kNumReal; i++) ASSERT_TRUE(dict.ContainsAircraft(0x400000 + i));
+
+    // None left: one real aircraft goes, as without a test.
+    dict.GetAircraftPtr<ModeSAircraft>(0x600000);
+    EXPECT_EQ(dict.GetNumAircraft(), AD::kMaxNumAircraft);
+    EXPECT_TRUE(dict.ContainsAircraft(0x600000));
+
+    // With a place free, the test is back, and gives way again.
+    dict.RemoveAircraft(0x600000);
+    EXPECT_NE(Ingest(dict, TestContact()), nullptr);
+    dict.GetAircraftPtr<ModeSAircraft>(0x600001);
+    EXPECT_FALSE(dict.ContainsAircraft(UID(TestContact())));
+    EXPECT_TRUE(dict.ContainsAircraft(0x600001));
+}
+
+// Contacts from a receiver are real aircraft: they don't give way to others.
+TEST(ContactAircraft, ReceivedContactsKeepTheirPlaces) {
+    set_time_since_boot_ms(1000);
+    AD dict;
+    for (uint32_t i = 0; i < AD::kMaxNumAircraft - 2; i++) dict.InsertAircraft(ModeSAircraft(0x400000 + i));
+    set_time_since_boot_ms(2000);
+    Ingest(dict, Contact());
+    Ingest(dict, TestContact());
+    dict.GetAircraftPtr<ModeSAircraft>(0x500000);
+    dict.GetAircraftPtr<ModeSAircraft>(0x500001);
+    EXPECT_TRUE(dict.ContainsAircraft(UID(Contact())));
+    EXPECT_FALSE(dict.ContainsAircraft(UID(TestContact())));
+}
+
 // One ICAO address: direct ADS-B, then ADS-L, then the contact, as long as their positions are fresh.
 TEST(ContactAircraft, ReportedOnlyWithoutABetterSource) {
     set_time_since_boot_ms(10000);
@@ -276,6 +324,65 @@ TEST(ContactAircraft, ReportedOnlyWithoutABetterSource) {
 
     // A device address with the same digits is another aircraft.
     EXPECT_TRUE(dict.IsPreferredReportForAddress(UID(Contact(kICAO, SubGHzContact::kAddressDevice)), 10000));
+}
+
+// A local only contact isn't on network feeds, so it can't replace an aircraft there.
+TEST(ContactAircraft, LocalOnlyContactHidesNoAircraftFromNetworkFeeds) {
+    const uint32_t kICAO = 0xBEE001;
+    const uint32_t adsl_uid = ADSLAircraft::AddressToUID(kICAO, DecodedADSLPacket::kAddressMappingICAO);
+    SubGHzContact contact = Contact(kICAO, SubGHzContact::kAddressICAO);
+    // What one report sends for the address: the entries that pass both checks, as in comms_reporting.cpp.
+    auto reported = [](const AD& dict, uint32_t now_ms, bool network_feed) {
+        std::vector<uint32_t> uids;
+        for (const auto& [uid, entry] : dict.dict) {
+            if (AD::MayReport(entry, AD::kTestMarkClear, network_feed) &&
+                dict.IsPreferredReportForAddress(uid, now_ms, network_feed)) {
+                uids.push_back(uid);
+            }
+        }
+        return uids;
+    };
+    for (uint32_t real_uid : {kICAO, adsl_uid}) {
+        for (bool local_only : {true, false}) {
+            set_time_since_boot_ms(10000);
+            AD dict;
+            if (real_uid == kICAO) {
+                ModeSAircraft* mode_s = dict.GetAircraftPtr<ModeSAircraft>(kICAO);
+                mode_s->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, true);
+                mode_s->last_position_update_ms = 10000;
+            } else {
+                ADSLAircraft* adsl = dict.GetAircraftPtr<ADSLAircraft>(adsl_uid);
+                adsl->WriteBitFlag(ADSLAircraft::kBitFlagPositionValid, true);
+                adsl->last_position_update_ms = 10000;
+            }
+            // Its position is old, the contact's is new.
+            set_time_since_boot_ms(30000);
+            contact.flags = local_only ? contact.flags | SubGHzContact::kLocalOnly
+                                       : contact.flags & ~SubGHzContact::kLocalOnly;
+            Ingest(dict, contact);
+            EXPECT_EQ(reported(dict, 30000, false), std::vector<uint32_t>{UID(contact)});
+            EXPECT_EQ(reported(dict, 30000, true), std::vector<uint32_t>{local_only ? real_uid : UID(contact)});
+        }
+    }
+}
+
+// NUM_AIRCRAFT of the CSBee statistics and the MQTT metrics, on network feeds.
+TEST(ContactAircraft, LocalOnlyContactsDontCountOnNetworkFeeds) {
+    set_time_since_boot_ms(1000);
+    AD dict;
+    dict.InsertAircraft(ModeSAircraft(0x400000));
+    dict.GetAircraftPtr<ModeSAircraft>(0x400000)->last_message_timestamp_ms = 1000;
+    dict.Update(1000);
+    EXPECT_EQ(dict.GetNumNetworkFeedAircraft(), 1);
+    for (uint8_t i = 0; i < 4; i++) Ingest(dict, TestContact(i));  // LOCAL
+    Ingest(dict, Contact());                                       // A receiver's, local only.
+    EXPECT_EQ(dict.GetNumNetworkFeedAircraft(), 1);                // Not even before the next Update().
+    dict.Update(1001);
+    EXPECT_EQ(dict.GetNumAircraft(), 6);
+    EXPECT_EQ(dict.GetNumNetworkFeedAircraft(), 1);
+    for (uint8_t i = 0; i < 4; i++) Ingest(dict, TestContact(i, 0));  // FEEDS: they are on the feed, too.
+    dict.Update(1002);
+    EXPECT_EQ(dict.GetNumNetworkFeedAircraft(), 5);
 }
 
 TEST(ContactAircraft, Ownship) {
@@ -329,7 +436,7 @@ TEST(ContactOutputs, OtherAircraftGoEverywhere) {
     }
 }
 
-// Bluetooth GDL90 and FLARM NMEA, and GDL90 on the device's WiFi, go through IsReportedTraffic().
+// GDL90 on Bluetooth and the device's WiFi goes through IsReportedTraffic(), like FLARM NMEA (see its test).
 TEST(ContactOutputs, PilotTrafficReportsLeaveTestContactsOut) {
     AD dict;
     auto reported = [&dict](const SubGHzContact& c) {
@@ -518,6 +625,11 @@ TEST(ContactOutputs, FLARMNMEA) {
     ASSERT_TRUE(FLARMNMEAReporter::TargetFromAircraft(target,
                                                       *Ingest(dict, Contact(0xBEE001, SubGHzContact::kAddressICAO))));
     EXPECT_EQ(target.id_type, FLARMNMEAReporter::kIDTypeICAO);
+
+    // Never a test contact, whatever the test covers.
+    for (uint16_t flags : {uint16_t{SubGHzContact::kLocalOnly}, uint16_t{0}, uint16_t{SubGHzContact::kTestAllOutputs}}) {
+        EXPECT_FALSE(FLARMNMEAReporter::TargetFromAircraft(target, *Ingest(dict, TestContact(0, flags)))) << flags;
+    }
 }
 
 /** AT+CONTACT_TEST **/
@@ -530,12 +642,12 @@ const char* Parse(std::vector<std::string_view> args, ContactTest::Config& confi
 const GeoReference kCenter(DegToAWB(46.5), DegToAWB(7.25));
 
 // Runs the test like the main loop does, up to (not at) end_ms, and puts what it sends into the dictionary.
-uint32_t RunTest(ContactTest& test, AD& dict, uint32_t from_ms, uint32_t end_ms, int32_t ownship_speed_kts = 0) {
+uint32_t RunTest(ContactTest& test, AD& dict, uint32_t from_ms, uint32_t end_ms, bool position_is_fixed = true) {
     uint32_t num_packets = 0;
     for (uint32_t now_ms = from_ms; now_ms < end_ms; now_ms += 5) {
         set_time_since_boot_ms(now_ms);
         RawSubGHzPacket packet;
-        if (test.Next(now_ms, ownship_speed_kts, packet)) {
+        if (test.Next(now_ms, position_is_fixed, packet)) {
             EXPECT_TRUE(dict.IngestSubGHzPacket(packet));
             num_packets++;
         }
@@ -588,8 +700,8 @@ TEST(ContactTest, NothingRunsAfterBoot) {
     ContactTest test;
     RawSubGHzPacket packet;
     EXPECT_FALSE(test.IsActive());
-    EXPECT_FALSE(test.Next(1000, 0, packet));
-    EXPECT_FALSE(test.Next(100000, 0, packet));
+    EXPECT_FALSE(test.Next(1000, true, packet));
+    EXPECT_FALSE(test.Next(100000, true, packet));
 }
 
 TEST(ContactTest, AircraftCircleTheReceiver) {
@@ -667,7 +779,7 @@ TEST(ContactTest, LongestTest) {
     uint32_t num_packets = 0;
     RawSubGHzPacket packet;
     for (uint32_t elapsed_ms = 0; elapsed_ms < 700000; elapsed_ms += 50) {
-        if (test.Next(start_ms + elapsed_ms, 0, packet)) num_packets++;
+        if (test.Next(start_ms + elapsed_ms, true, packet)) num_packets++;
     }
     EXPECT_EQ(num_packets, 601u);  // 600 reports and the removal.
     EXPECT_FALSE(test.IsActive());
@@ -705,45 +817,62 @@ TEST(ContactTest, GoneSoonAfterTheLastReport) {
     EXPECT_EQ(dict.GetNumAircraft(), 0);
 }
 
-TEST(ContactTest, OutputsAndOwnshipSpeed) {
-    auto flags = [](ContactTest::Outputs outputs, int32_t ownship_speed_kts) {
+TEST(ContactTest, AllOutputsOnlyWithAFixedPosition) {
+    auto flags = [](ContactTest::Outputs outputs, bool position_is_fixed) {
         AD dict;
         ContactTest test;
         test.Start(Config(1, 60, outputs), kCenter, 0, 0);
-        RunTest(test, dict, 0, 1000, ownship_speed_kts);
+        RunTest(test, dict, 0, 1000, position_is_fixed);
         const ContactAircraft* ac = TestAircraft(dict, 0);
         EXPECT_TRUE(ac->HasBitFlag(ContactAircraft::kBitFlagTest));
         return std::make_pair(ac->HasBitFlag(ContactAircraft::kBitFlagLocalOnly),
                               ac->HasBitFlag(ContactAircraft::kBitFlagTestAllOutputs));
     };
-    EXPECT_EQ(flags(ContactTest::kOutputsLocal, 0), std::make_pair(true, false));
-    EXPECT_EQ(flags(ContactTest::kOutputsFeeds, 0), std::make_pair(false, false));
-    EXPECT_EQ(flags(ContactTest::kOutputsAll, 0), std::make_pair(false, true));
-    EXPECT_EQ(flags(ContactTest::kOutputsAll, 30), std::make_pair(false, true));
-    // In flight, pilot outputs stop and the others go on.
-    EXPECT_EQ(flags(ContactTest::kOutputsAll, 31), std::make_pair(false, false));
+    for (bool fixed : {false, true}) {
+        EXPECT_EQ(flags(ContactTest::kOutputsLocal, fixed), std::make_pair(true, false));
+        EXPECT_EQ(flags(ContactTest::kOutputsFeeds, fixed), std::make_pair(false, false));
+        EXPECT_EQ(flags(ContactTest::kOutputsAll, fixed), std::make_pair(false, fixed));
+    }
 
-    // Takeoff during a test.
+    // The position source changes during a test: within a second the pilot outputs stop, and the others go on.
     AD dict;
     ContactTest test;
-    test.Start(Config(1, 60, ContactTest::kOutputsAll), kCenter, 0, 0);
-    RunTest(test, dict, 0, 2000, 0);
-    EXPECT_TRUE(TestAircraft(dict, 0)->HasBitFlag(ContactAircraft::kBitFlagTestAllOutputs));
-    RunTest(test, dict, 2000, 3000, 60);
-    EXPECT_FALSE(TestAircraft(dict, 0)->HasBitFlag(ContactAircraft::kBitFlagTestAllOutputs));
+    test.Start(Config(16, 60, ContactTest::kOutputsAll), kCenter, 0, 0);
+    auto num_all_outputs = [&dict]() {
+        uint8_t num = 0;
+        for (uint8_t i = 0; i < 16; i++) num += TestAircraft(dict, i)->HasBitFlag(ContactAircraft::kBitFlagTestAllOutputs);
+        return num;
+    };
+    RunTest(test, dict, 0, 2500, true);
+    EXPECT_EQ(num_all_outputs(), 16);
+    RunTest(test, dict, 2500, 3500, false);
+    EXPECT_EQ(num_all_outputs(), 0);
+    EXPECT_EQ(dict.GetNumAircraft(), 16);
 }
 
-TEST(ContactTest, OwnshipSpeedOnlyFromOwnshipPositions) {
-    static_assert(ContactTest::kAirborneSpeedKts == GDL90Reporter::kOwnshipAirborneSpeedKts);
+// Only a position the user entered: a GNSS or ICAO source may be in an aircraft, moving, standing or without a fix.
+TEST(ContactTest, PositionSources) {
     using RxPosition = SettingsManager::RxPosition;
-    RxPosition position;
-    position.speed_kts = 90;
+    const ContactTest::Config local = Config(4), feeds = Config(4, 60, ContactTest::kOutputsFeeds),
+                              all = Config(4, 60, ContactTest::kOutputsAll);
     for (int source = 0; source < RxPosition::kNumPositionSources; source++) {
+        RxPosition position;
         position.source = static_cast<RxPosition::PositionSource>(source);
-        EXPECT_EQ(ContactTest::OwnshipSpeedKts(position, true),
-                  GDL90Reporter::IsValidOwnshipSource(position.source) ? 90 : 0);
-        EXPECT_EQ(ContactTest::OwnshipSpeedKts(position, false), 0);
+        const bool fixed = source == RxPosition::kPositionSourceFixed;
+        for (int32_t speed_kts : {0, 15, 100}) {
+            position.speed_kts = speed_kts;
+            EXPECT_EQ(ContactTest::IsFixedPosition(position), fixed) << source;
+            for (bool available : {false, true}) {
+                EXPECT_EQ(ContactTest::CheckPosition(local, position, available) == nullptr, available) << source;
+                EXPECT_EQ(ContactTest::CheckPosition(feeds, position, available) == nullptr, available) << source;
+                EXPECT_EQ(ContactTest::CheckPosition(all, position, available) == nullptr, fixed && available) << source;
+                if (!fixed) EXPECT_EQ(std::string(ContactTest::CheckPosition(all, position, available)).find("ALL "), 0u);
+            }
+        }
     }
+}
+
+TEST(ContactTest, CenterAltitude) {
     EXPECT_EQ(ContactTest::CenterAltitudeM(1000), 305);
     EXPECT_EQ(ContactTest::CenterAltitudeM(INT32_MIN), 0);
 }

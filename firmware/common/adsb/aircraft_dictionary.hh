@@ -1618,6 +1618,12 @@ class AircraftDictionary {
     inline uint16_t GetNumAircraft() { return dict.size(); }
 
     /**
+     * Returns the number of aircraft that network feeds may carry, as of the last Update(): local only contacts don't
+     * count.
+     */
+    inline uint16_t GetNumNetworkFeedAircraft() const { return num_network_feed_aircraft_; }
+
+    /**
      * Adds an Aircraft object to the aircraft dictionary, hashed by ICAO address.
      * @param[in] aircraft Aircraft to insert.
      * @retval Pointer to the aircraft that was added, or nullptr if the aircraft could not be added. If the aircraft
@@ -1654,6 +1660,7 @@ class AircraftDictionary {
     /**
      * Remove the aircraft with the oldest last_message_timestamp_ms from the dictionary.
      * @retval True if an aircraft was removed, false if the dictionary was empty.
+     * @note Test contacts (AT+CONTACT_TEST) go before any real aircraft.
      */
     bool RemoveOldestAircraft();
 
@@ -1748,9 +1755,10 @@ class AircraftDictionary {
      * kPreferredReportPositionFreshMs). Entries that aren't ICAO-addressed are always reported.
      * @param[in] uid UID of the entry.
      * @param[in] timestamp_ms Current local time, in ms.
+     * @param[in] network_feed True for a feed to a server: entries that MayReport() keeps off it don't compete.
      * @retval True if the entry should be reported, false if another entry for the same address is preferred.
      */
-    bool IsPreferredReportForAddress(uint32_t uid, uint32_t timestamp_ms) const;
+    bool IsPreferredReportForAddress(uint32_t uid, uint32_t timestamp_ms, bool network_feed = false) const;
 
     // No ownship among the tracked aircraft: IsOwnship() never matches it.
     static constexpr uint32_t kNoOwnshipICAOAddress = UINT32_MAX;
@@ -1799,8 +1807,14 @@ class AircraftDictionary {
     enum TestMark : uint8_t {
         kTestMarkClear,          // CSBee, aircraft JSON: every reader sees it.
         kTestMarkSimulatedFlag,  // MAVLink, ASTERIX: a flag that an autopilot or surveillance display may ignore.
-        kTestMarkNone            // GDL90, FLARM NMEA: no way to say it.
+        kTestMarkNone            // GDL90: no way to say it. (FLARM NMEA neither: it never carries test contacts.)
     };
+
+    // Whether an entry is a simulated aircraft (AT+CONTACT_TEST).
+    static bool IsTestContact(const AircraftEntry& entry) {
+        const ContactAircraft* contact = std::get_if<ContactAircraft>(&entry);
+        return contact != nullptr && contact->HasBitFlag(ContactAircraft::kBitFlagTest);
+    }
 
     /**
      * Whether an aircraft report may carry a dictionary entry. Only contacts are ever held back:
@@ -1967,6 +1981,12 @@ class AircraftDictionary {
     uint32_t TakeOverflowEvictionsToLog(uint32_t timestamp_ms);
 
    private:
+    // Removes a test contact, if there is one.
+    bool RemoveTestContact();
+
+    uint16_t num_network_feed_aircraft_ = 0;
+    bool may_hold_test_contacts_ = false;  // Set with each test contact, cleared once none is found.
+
     uint32_t overflow_evictions_ = 0;
     uint32_t last_overflow_log_timestamp_ms_ = 0;
     bool overflow_logged_ = false;

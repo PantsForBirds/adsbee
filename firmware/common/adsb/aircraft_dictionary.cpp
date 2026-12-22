@@ -1468,16 +1468,15 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
 #ifdef SWARM_RECORDING
     uint16_t num_swarm_aircraft = 0;
 #endif
+    uint16_t num_network_feed_aircraft = 0;
     baro_altitude.Clear();
     // Iterate over each key-value pair in the unordered_map. Prune if stale, update metrics if still fresh.
     for (auto it = dict.begin(); it != dict.end(); /* No increment here */) {
         uint32_t last_message_timestamp_ms =
             std::visit([](Aircraft& aircraft) -> uint32_t { return aircraft.last_message_timestamp_ms; }, it->second);
 
-        const ContactAircraft* contact = std::get_if<ContactAircraft>(&it->second);
-        const uint32_t prune_interval_ms = contact != nullptr && contact->HasBitFlag(ContactAircraft::kBitFlagTest)
-                                               ? kTestContactPruneIntervalMs
-                                               : config_.aircraft_prune_interval_ms;
+        const uint32_t prune_interval_ms =
+            IsTestContact(it->second) ? kTestContactPruneIntervalMs : config_.aircraft_prune_interval_ms;
         if (timestamp_ms - last_message_timestamp_ms > prune_interval_ms) {
             // Aircraft entry is stale, remove it.
 
@@ -1503,6 +1502,7 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
                 // This should never happen.
                 CONSOLE_ERROR("AircraftDictionary::Update", "Encountered aircraft entry with unknown type.");
             }
+            if (MayReport(it->second, kTestMarkClear, /*network_feed=*/true)) num_network_feed_aircraft++;
             // Call UpdateMetrics on the underlying aircraft type, and catch up distances after the receiver moved.
             std::visit(
                 [this](auto& aircraft) {
@@ -1569,6 +1569,7 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
     }
 
     // Update aggregate statistics.
+    num_network_feed_aircraft_ = num_network_feed_aircraft;
 #ifdef SWARM_RECORDING
     if (swarm_recorder_ != nullptr) swarm_recorder_->NoteAircraftCount(num_swarm_aircraft);
 #endif
@@ -1679,7 +1680,7 @@ AircraftDictionary::AddressSourceRank AircraftDictionary::GetAddressSourceRank(c
     return kAddressSourceRankUnique;
 }
 
-bool AircraftDictionary::IsPreferredReportForAddress(uint32_t uid, uint32_t timestamp_ms) const {
+bool AircraftDictionary::IsPreferredReportForAddress(uint32_t uid, uint32_t timestamp_ms, bool network_feed) const {
     auto itr = dict.find(uid);
     if (itr == dict.end()) {
         return false;
@@ -1710,6 +1711,9 @@ bool AircraftDictionary::IsPreferredReportForAddress(uint32_t uid, uint32_t time
         auto candidate = dict.find(candidate_uid);
         if (candidate == dict.end()) {
             continue;
+        }
+        if (!MayReport(candidate->second, kTestMarkClear, network_feed)) {
+            continue;  // Not on this feed, so it can't stand in for the others.
         }
         uint32_t candidate_icao = 0;
         int8_t rank = GetAddressSourceRank(candidate->second, candidate_icao);
@@ -2725,7 +2729,20 @@ bool AircraftDictionary::RemoveAircraft(uint32_t uid) {
     return false;  // aircraft was not found in the dictionary
 }
 
+bool AircraftDictionary::RemoveTestContact() {
+    if (!may_hold_test_contacts_) return false;
+    for (auto it = dict.begin(); it != dict.end(); ++it) {
+        if (IsTestContact(it->second)) {
+            dict.erase(it);
+            return true;
+        }
+    }
+    may_hold_test_contacts_ = false;
+    return false;
+}
+
 bool AircraftDictionary::RemoveOldestAircraft() {
+    if (RemoveTestContact()) return true;  // Real aircraft keep their places.
     if (dict.empty()) {
         return false;
     }
@@ -2964,8 +2981,9 @@ bool AircraftDictionary::IngestContactPacket(const RawSubGHzPacket& packet) {
         if (known) RemoveAircraft(uid);
         return true;
     }
-    if (!known && contact.HasFlag(SubGHzContact::kTest) && GetNumAircraft() >= kMaxNumAircraft) {
-        return true;  // Real aircraft keep their places.
+    if (contact.HasFlag(SubGHzContact::kTest)) {
+        if (!known && GetNumAircraft() >= kMaxNumAircraft) return true;  // Real aircraft keep their places.
+        may_hold_test_contacts_ = true;  // They give way to real ones, see RemoveOldestAircraft().
     }
     ContactAircraft* aircraft = GetAircraftPtr<ContactAircraft>(uid);
     if (aircraft == nullptr) {

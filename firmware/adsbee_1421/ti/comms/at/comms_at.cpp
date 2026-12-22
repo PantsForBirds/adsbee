@@ -164,9 +164,8 @@ CPP_AT_CALLBACK(CommsManager::ATContactTestCallback) {
                 test.Stop();
                 CPP_AT_SUCCESS();
             }
-            if (!adsbee.rx_position_available) {
-                CPP_AT_ERROR("No receiver position to circle. Set one, e.g. AT+RX_POSITION=FIXED,<lat_deg>,<lon_deg>.");
-            }
+            error = ContactTest::CheckPosition(config, adsbee.rx_position, adsbee.rx_position_available);
+            if (error != nullptr) CPP_AT_ERROR("%s", error);
             test.Start(config, GeoReference(adsbee.rx_position.latitude_awb, adsbee.rx_position.longitude_awb),
                        ContactTest::CenterAltitudeM(adsbee.rx_position.gnss_altitude_ft), now_ms);
             CPP_AT_SUCCESS();

@@ -135,7 +135,7 @@ class FLARMNMEAReporter {
 
     /**
      * PFLAA targets from dictionary entries.
-     * @retval False if the entry has no valid position.
+     * @retval False if the entry has no valid position or is a test contact (AT+CONTACT_TEST).
      */
     static bool TargetFromAircraft(Target& target, const ModeSAircraft& aircraft);
     static bool TargetFromAircraft(Target& target, const UATAircraft& aircraft);

@@ -718,6 +718,8 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
     }
 
     // All UIDs in the snapshot have been processed — send the statistics footer.
+    const uint16_t num_aircraft = kSinksAreNetworkFeeds ? aircraft_dictionary.GetNumNetworkFeedAircraft()
+                                                        : aircraft_dictionary.GetNumAircraft();
     char stats_message[kCSBeeMessageStrMaxLen];
     int16_t stats_len_bytes = WriteCSBeeStatisticsMessageStr(
         stats_message,
@@ -729,7 +731,7 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
         aircraft_dictionary.metrics.raw_uat_adsb_frames + aircraft_dictionary.metrics.raw_uat_uplink_frames,  // RAW_UAT
         aircraft_dictionary.metrics.valid_uat_adsb_frames +
             aircraft_dictionary.metrics.valid_uat_uplink_frames,  // VALID_UAT
-        aircraft_dictionary.GetNumAircraft(),                     // NUM_AIRCRAFT
+        num_aircraft,                                             // NUM_AIRCRAFT
         0u,                                                       // TSCAL
         get_time_since_boot_ms() / 1000                           // UPTIME
     );
@@ -805,7 +807,7 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
         } else if (UATAircraft* uat_aircraft = get_if<UATAircraft>(&(itr->second)); uat_aircraft) {
             adsb_vehicle_msg = UATAircraftToMAVLINKADSBVehicleMessage(*uat_aircraft);
         } else if (const GeometricAircraft* aircraft = AircraftDictionary::AsGeometricAircraft(itr->second); aircraft) {
-            if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
+            if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms(), kSinksAreNetworkFeeds)) {
                 continue;  // The aircraft's own ADS-B is reported for this ICAO address.
             }
             adsb_vehicle_msg = GeometricAircraftToMAVLINKADSBVehicleMessage(*aircraft);
@@ -925,14 +927,14 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
         }
-        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
+        if (!AircraftDictionary::MayReport(itr->second, AircraftDictionary::kTestMarkNone, kSinksAreNetworkFeeds)) {
+            continue;
+        }
+        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms(), kSinksAreNetworkFeeds)) {
             continue;  // Another entry (e.g. the aircraft's own ADS-B) is reported for this ICAO address.
         }
         if (AircraftDictionary::IsOwnship(uid, gdl90_ownship_icao_)) {
             continue;  // Sent as the ownship report, like the ESP32's GDL90.
-        }
-        if (!AircraftDictionary::MayReport(itr->second, AircraftDictionary::kTestMarkNone, kSinksAreNetworkFeeds)) {
-            continue;
         }
 
         msg_len = 0;
@@ -989,12 +991,11 @@ bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
         }
-        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
-            continue;  // Another entry (e.g. the aircraft's own ADS-B) is reported for this ICAO address.
-        }
-
         if (!AircraftDictionary::MayReport(itr->second, AircraftDictionary::kTestMarkClear, kSinksAreNetworkFeeds)) {
             continue;
+        }
+        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms(), kSinksAreNetworkFeeds)) {
+            continue;  // Another entry (e.g. the aircraft's own ADS-B) is reported for this ICAO address.
         }
 
         char message[kAircraftJSONMessageStrMaxLen];
@@ -1131,13 +1132,12 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
         }
-        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
-            continue;  // Another entry (e.g. the aircraft's own ADS-B) is reported for this ICAO address.
-        }
-
         if (!AircraftDictionary::MayReport(itr->second, AircraftDictionary::kTestMarkSimulatedFlag,
                                            kSinksAreNetworkFeeds)) {
             continue;
+        }
+        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms(), kSinksAreNetworkFeeds)) {
+            continue;  // Another entry (e.g. the aircraft's own ADS-B) is reported for this ICAO address.
         }
 
         ASTERIXReporter::CAT021TargetReport report;

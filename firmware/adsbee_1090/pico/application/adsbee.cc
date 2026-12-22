@@ -258,8 +258,7 @@ bool ADSBee::Update() {
 
     if (contact_test.IsActive() && !raw_sub_ghz_packet_queue.IsFull()) {
         RawSubGHzPacket packet;
-        if (contact_test.Next(get_time_since_boot_ms(),
-                              ContactTest::OwnshipSpeedKts(rx_position, rx_position_available), packet)) {
+        if (contact_test.Next(get_time_since_boot_ms(), ContactTest::IsFixedPosition(rx_position), packet)) {
             raw_sub_ghz_packet_queue.Enqueue(packet);
         }
     }

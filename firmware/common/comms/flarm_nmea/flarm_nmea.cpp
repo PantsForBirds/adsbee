@@ -178,6 +178,7 @@ bool FLARMNMEAReporter::TargetFromAircraft(Target& target, const ADSLAircraft& a
 }
 
 bool FLARMNMEAReporter::TargetFromAircraft(Target& target, const ContactAircraft& aircraft) {
+    if (aircraft.HasBitFlag(ContactAircraft::kBitFlagTest)) return false;  // PFLAA can't mark it.
     return TargetFromGeometricAircraft(target, aircraft, aircraft.HasICAOAddress() ? kIDTypeICAO : kIDTypeRandom);
 }
 

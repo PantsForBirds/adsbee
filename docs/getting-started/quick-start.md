@@ -263,10 +263,11 @@ The [datasheet](https://github.com/PantsForBirds/adsbee/blob/main/word/exports/d
 | CSBEE, AIRCRAFT_JSON network feeds | No | Yes | Yes | `FLAGS` bit 10; `"test":true` |
 | MAVLINK1, MAVLINK2, ASTERIX | No | No | Yes | `ADSB_FLAGS_SIMULATED`; SIM bit of I021/040 |
 | GDL90 on USB, UART, WiFi and Bluetooth | No | No | Yes | Callsign only |
-| FLARM NMEA on Bluetooth | No | No | Yes | Nothing |
-| GDL90 network feeds, RAW, BEAST | No | No | No | |
+| GDL90 network feeds, FLARM NMEA, RAW, BEAST | No | No | No | |
 
-The aircraft have the callsigns `TEST01` to `TEST16` and the non-ICAO addresses `FFFF00` to `FFFF0F`. While the ADSBee's own aircraft flies faster than 30 kt, `ALL` works like `FEEDS`. `AT+CONTACT_TEST?` shows the test and its remaining seconds. Only send test aircraft to a server that you run or that expects them.
+`ALL` needs a fixed receiver position (`AT+RX_POSITION=FIXED,...`), so that no pilot or autopilot gets simulated traffic in flight. With any other position source the command returns an error, and if the source changes during a test, `ALL` works like `FEEDS`.
+
+The aircraft have the callsigns `TEST01` to `TEST16` and the non-ICAO addresses `FFFF00` to `FFFF0F`. When the aircraft list is full, they make room for real aircraft. `AT+CONTACT_TEST?` shows the test and its remaining seconds. Only send test aircraft to a server that you run or that expects them.
 
 ### Connect a Device via UART
 

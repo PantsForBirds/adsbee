@@ -19,13 +19,11 @@ class ContactTest {
     static constexpr uint16_t kDefaultDurationS = 60;
     static constexpr uint16_t kMaxDurationS = 600;
     static constexpr uint32_t kReportIntervalMs = 1000;
-    // Above this speed ownship counts as airborne, and the outputs a pilot or autopilot acts on get no test contacts.
-    static constexpr int32_t kAirborneSpeedKts = 30;
 
     enum Outputs : uint8_t {
         kOutputsLocal = 0,  // CSBee, aircraft JSON and web map, on the device itself.
         kOutputsFeeds,      // Those on network feeds, too.
-        kOutputsAll,        // Those, and GDL90, FLARM NMEA, MAVLink and ASTERIX (never GDL90 on network feeds).
+        kOutputsAll,        // Those, and MAVLink, ASTERIX and GDL90 (never GDL90 on network feeds).
         kNumOutputs
     };
     static constexpr const char* kOutputsStrs[kNumOutputs] = {"LOCAL", "FEEDS", "ALL"};
@@ -37,8 +35,9 @@ class ContactTest {
         "They have the non-ICAO addresses FFFF00 to FFFF0F and are marked as a test: CSBee #X FLAGS bit 10, Aircraft "
         "JSON \"test\":true, MAVLink SIMULATED flag, ASTERIX SIM bit, callsign TEST01 to TEST16.\r\n\t"
         "LOCAL: CSBee, Aircraft JSON and web map. FEEDS: also CSBee and Aircraft JSON network feeds. ALL: also MAVLink "
-        "and ASTERIX, and GDL90 and FLARM NMEA except on network feeds; none of these four while ownship is faster "
-        "than 30 kt.\r\n\t"
+        "and ASTERIX, and GDL90 except on network feeds. FLARM NMEA never carries them.\r\n\t"
+        "ALL needs a fixed receiver position (AT+RX_POSITION=FIXED). It works like FEEDS while the position has "
+        "another source.\r\n\t"
         "AT+CONTACT_TEST?\r\n\tCONTACT_TEST=<count>,<source>,<seconds left>,<outputs>";
 
     struct Config {
@@ -55,6 +54,21 @@ class ContactTest {
     static const char* ParseArgs(const std::string_view args[], uint16_t num_args, Config& config);
 
     /**
+     * Whether a test can start at the receiver position (either product's RxPosition).
+     * @retval nullptr if it can, otherwise the error message.
+     */
+    template <typename RxPositionT>
+    static const char* CheckPosition(const Config& config, const RxPositionT& rx_position, bool rx_position_available) {
+        if (config.outputs == kOutputsAll && !IsFixedPosition(rx_position)) {
+            return "ALL needs a fixed receiver position (AT+RX_POSITION=FIXED,<lat_deg>,<lon_deg>). Use LOCAL or FEEDS.";
+        }
+        if (!rx_position_available) {
+            return "No receiver position to circle. Set one, e.g. AT+RX_POSITION=FIXED,<lat_deg>,<lon_deg>.";
+        }
+        return nullptr;
+    }
+
+    /**
      * Starts a test, or replaces the running one.
      * @param[in] center Center of the circles.
      * @param[in] center_altitude_m Altitude of the center.
@@ -64,19 +78,18 @@ class ContactTest {
 
     /**
      * The next contact that is due. Call it on every main loop pass. After the test it removes the aircraft.
-     * @param[in] ownship_speed_kts Speed of the aircraft that carries the receiver, 0 if unknown.
+     * @param[in] position_is_fixed IsFixedPosition() of the receiver position. Without it a test of all outputs keeps to
+     * those that mark test contacts for every reader.
      * @param[out] packet The contact, to be ingested like a received packet.
      * @retval False if none is due.
      */
-    bool Next(uint32_t now_ms, int32_t ownship_speed_kts, RawSubGHzPacket& packet);
+    bool Next(uint32_t now_ms, bool position_is_fixed, RawSubGHzPacket& packet);
 
-    // Speed of ownship from the receiver position (either product's RxPosition); 0 if it isn't ownship's position.
+    // Whether the user entered the receiver position (either product's RxPosition). With any other source the receiver
+    // may be in an aircraft, whose pilot or autopilot must not get test contacts.
     template <typename RxPositionT>
-    static int32_t OwnshipSpeedKts(const RxPositionT& rx_position, bool rx_position_available) {
-        return rx_position_available && (rx_position.source == RxPositionT::kPositionSourceGNSS ||
-                                         rx_position.source == RxPositionT::kPositionSourceAircraftMatchingICAO)
-                   ? rx_position.speed_kts
-                   : 0;
+    static bool IsFixedPosition(const RxPositionT& rx_position) {
+        return rx_position.source == RxPositionT::kPositionSourceFixed;
     }
 
     // Altitude for Start() from RxPosition::gnss_altitude_ft, a sentinel if the aircraft it follows has none.

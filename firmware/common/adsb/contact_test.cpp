@@ -107,7 +107,7 @@ SubGHzContact ContactTest::MakeContact(uint8_t index, uint32_t now_ms) const {
     return contact;
 }
 
-bool ContactTest::Next(uint32_t now_ms, int32_t ownship_speed_kts, RawSubGHzPacket& packet) {
+bool ContactTest::Next(uint32_t now_ms, bool position_is_fixed, RawSubGHzPacket& packet) {
     static constexpr int16_t kSignalStrengthDbm = -60;
     if (IsRunning() && RemainingS(now_ms) == 0) Stop();
 
@@ -130,9 +130,7 @@ bool ContactTest::Next(uint32_t now_ms, int32_t ownship_speed_kts, RawSubGHzPack
     }
     SubGHzContact contact = MakeContact(next_index_, now_ms);
     if (config_.outputs == kOutputsLocal) contact.flags |= SubGHzContact::kLocalOnly;
-    if (config_.outputs == kOutputsAll && ownship_speed_kts <= kAirborneSpeedKts) {
-        contact.flags |= SubGHzContact::kTestAllOutputs;
-    }
+    if (config_.outputs == kOutputsAll && position_is_fixed) contact.flags |= SubGHzContact::kTestAllOutputs;
     packet = contact.ToPacket(kSignalStrengthDbm);
     next_index_++;
     if (num_shown_ < next_index_) num_shown_ = next_index_;

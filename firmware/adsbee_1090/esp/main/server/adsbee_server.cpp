@@ -763,7 +763,7 @@ void ADSBeeServer::ReportFLARMNMEA(const SettingsManager::RxPosition& rx_positio
         }
         if (!std::visit([&target](const auto& a) { return FLARMNMEAReporter::TargetFromAircraft(target, a); },
                         itr.second)) {
-            continue;  // No position.
+            continue;  // No position, or a test contact.
         }
         num_received++;
         FLARMNMEAReporter::RelativePosition relative;
