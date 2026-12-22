@@ -71,6 +71,12 @@ class HealthString(unittest.TestCase):
         self.assertIn("released", self.verdicts("released")[0])
         self.assertIn("isn't receiving", self.verdicts("fault")[0])
         self.assertIn("Only noise", self.verdicts("noise")[0])
+        garbled = " ".join(self.verdicts("garbled"))
+        for text in ("Only 2% of what", "Swamped", "last start was: watchdog"):
+            self.assertIn(text, garbled)
+        interference = self.verdicts("interference")
+        self.assertIn("Deaf", interference[0])
+        self.assertIn("noise level is -78 dBm", interference[1])
         trouble = " ".join(self.verdicts("trouble"))
         for text in ("console is too slow", "supply dip", "supply is low", "calibrated", "stalled"):
             self.assertIn(text, trouble)

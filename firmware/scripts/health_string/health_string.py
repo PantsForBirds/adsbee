@@ -12,8 +12,7 @@ DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
 FORMAT = 1
 LENGTH = 27
 RECEIVERS = ["off", "released", "fault", "MODE_S", "DF17"]
-RESET_CAUSES = ["power on", "reset pin", "supply dip", "restart 3", "supply dip", "clock loss", "software or watchdog",
-                "warm reset"]
+RESET_CAUSES = ["power on", "reset pin", "supply dip", "unknown", "supply dip", "clock loss", "reboot command", "watchdog"]
 SUBG_MODES = ["off", "UAT", "UAT without uplink", "ADS-L 868.2 MHz", "ADS-L 868.4 MHz"]
 GNSS = ["off", "on, no time or position yet", "on, no fix", "fix"]
 PACKET_US = 133  # The LR2021 receives nothing else for this long after each packet starts.
@@ -106,6 +105,10 @@ def explain(h):
         look.append("Deaf: almost nothing received. Check the antenna and the gain.")
     elif h["extended_squitters"] == 0 and h["valid_percent"] <= 10:
         look.append("Only noise received, no aircraft. Check the antenna and the gain.")
+    elif h["valid_percent"] <= 10:
+        look.append("Only %d%% of what the receiver picks up is valid." % h["valid_percent"])
+    if receiving and h["noise_dbm"] is not None and h["noise_dbm"] >= -85 and not 0 < h["gain"] < 10:
+        look.append("Interference: the noise level is %d dBm, normally about -100 dBm." % h["noise_dbm"])
     if receiving and busy >= 35:
         look.append("Swamped: the receiver is busy about %d%% of the time and misses messages." % busy)
     if h["frames_lost"] > 0:
@@ -121,8 +124,8 @@ def explain(h):
         look.append("The 1090 MHz radio restarted in the last minute.")
     if h["uptime_s"] < 600:
         look.append("The module started only %s ago (%s)." % (duration(h["uptime_s"]), RESET_CAUSES[h["reset"]]))
-    elif h["reset"] in (2, 4, 5):
-        look.append("The last start was after a %s." % RESET_CAUSES[h["reset"]])
+    elif h["reset"] in (2, 4, 5, 7):
+        look.append("The cause of the last start was: %s." % RESET_CAUSES[h["reset"]])
     if receiving and abs(h["temperature_c"] - h["receiver_start_temperature_c"]) >= 30:
         look.append("The radio last calibrated at %d C and it is now %d C: send AT+LR_ENABLE=0, then AT+LR_ENABLE=1."
                     % (h["receiver_start_temperature_c"], h["temperature_c"]))

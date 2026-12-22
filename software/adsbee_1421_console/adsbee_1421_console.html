@@ -4054,8 +4054,8 @@
     const FORMAT = 1;
     const LENGTH = 27;
     const RECEIVERS = ['off', 'released', 'fault', 'MODE_S', 'DF17'];
-    const RESET_CAUSES = ['power on', 'reset pin', 'supply dip', 'restart 3', 'supply dip', 'clock loss',
-        'software or watchdog', 'warm reset'];
+    const RESET_CAUSES = ['power on', 'reset pin', 'supply dip', 'unknown', 'supply dip', 'clock loss', 'reboot command',
+        'watchdog'];
     const SUBG_MODES = ['off', 'UAT', 'UAT without uplink', 'ADS-L 868.2 MHz', 'ADS-L 868.4 MHz'];
     const GNSS = ['off', 'on, no time or position yet', 'on, no fix', 'fix'];
     const PACKET_US = 133;  // The LR2021 receives nothing else for this long after each packet starts.
@@ -4133,6 +4133,11 @@
         else if (h.packets < 1) look.push('Deaf: almost nothing received. Check the antenna and the gain.');
         else if (h.extendedSquitters === 0 && h.validPercent <= 10) {
             look.push('Only noise received, no aircraft. Check the antenna and the gain.');
+        } else if (h.validPercent <= 10) {
+            look.push('Only ' + h.validPercent + '% of what the receiver picks up is valid.');
+        }
+        if (receiving && h.noiseDbm !== null && h.noiseDbm >= -85 && !(h.gain > 0 && h.gain < 10)) {
+            look.push('Interference: the noise level is ' + h.noiseDbm + ' dBm, normally about -100 dBm.');
         }
         if (receiving && busy >= 35) {
             look.push('Swamped: the receiver is busy about ' + busy + '% of the time and misses messages.');
@@ -4151,8 +4156,8 @@
         if (h.flags & 8) look.push('The 1090 MHz radio restarted in the last minute.');
         if (h.uptimeS < 600) {
             look.push('The module started only ' + duration(h.uptimeS) + ' ago (' + RESET_CAUSES[h.reset] + ').');
-        } else if ([2, 4, 5].includes(h.reset)) {
-            look.push('The last start was after a ' + RESET_CAUSES[h.reset] + '.');
+        } else if ([2, 4, 5, 7].includes(h.reset)) {
+            look.push('The cause of the last start was: ' + RESET_CAUSES[h.reset] + '.');
         }
         if (receiving && Math.abs(h.temperatureC - h.receiverStartTemperatureC) >= 30) {
             look.push('The radio last calibrated at ' + h.receiverStartTemperatureC + ' C and it is now ' +

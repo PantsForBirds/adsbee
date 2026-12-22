@@ -120,6 +120,15 @@ TEST(HealthString, WritesTheDecodersVectors) {
     trouble.temperature_c = -41;
     trouble.min_supply_mv = 1810;
     trouble.gnss = HealthReport::kGNSSNoData;
+    HealthReport garbled = Healthy();
+    garbled.receiver = HealthReport::kDF17;
+    garbled.packets = 31000;
+    garbled.valid_percent = 2;
+    garbled.extended_squitters = 580;
+    garbled.reset_cause = 7;
+    HealthReport interference = Deaf();
+    interference.noise_dbm = -78;
+    lines += Line("garbled", garbled) + Line("interference", interference);
     lines += Line("off", off) + Line("released", released) + Line("fault", fault) + Line("noise", noise) +
              Line("trouble", trouble);
     // Every field over its range, from a fixed sequence.
