@@ -273,8 +273,9 @@ bool ADSBee::ApplyReceiverConfig() {
     receiver_config_ok_ = success;
     if (!success) {
         lr2021_config_fail_count++;
+    } else {
+        receiver_start_temperature_c_ = static_cast<int16_t>(AONBatMonTemperatureGetDegC());
     }
-    receiver_start_temperature_c_ = static_cast<int16_t>(AONBatMonTemperatureGetDegC());
     // Restart the RX-health clocks on BOTH outcomes so retries are paced by the recovery backoff (a
     // failed bring-up self-heals via the health ladder in UpdateLR2021 instead of dying silently).
     uint32_t now_ms = get_time_since_boot_ms();
