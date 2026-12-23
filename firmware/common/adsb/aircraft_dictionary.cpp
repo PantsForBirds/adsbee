@@ -1462,6 +1462,9 @@ uint32_t AircraftDictionary::TakeOverflowEvictionsToLog(uint32_t timestamp_ms) {
 }
 
 void AircraftDictionary::Update(uint32_t timestamp_ms) {
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    evicted_addresses_.RemoveExpired(timestamp_ms);
+#endif
     uint32_t evictions = TakeOverflowEvictionsToLog(timestamp_ms);
     if (evictions > 0) {
         CONSOLE_ERROR("AircraftDictionary", "Aircraft dictionary full (%u aircraft): removed %u to make room.",
@@ -1470,9 +1473,6 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
 
 #ifdef SWARM_RECORDING
     uint16_t num_swarm_aircraft = 0;
-#endif
-#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
-    evicted_addresses_.RemoveExpired(timestamp_ms);
 #endif
     baro_altitude.Clear();
     // Iterate over each key-value pair in the unordered_map. Prune if stale, update metrics if still fresh.
