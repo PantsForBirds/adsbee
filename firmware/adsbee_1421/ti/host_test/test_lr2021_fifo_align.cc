@@ -6,11 +6,16 @@
 #include "gtest/gtest.h"
 #include "lr2021_fifo_align.hh"
 
-using LR2021FifoAlign::FindFrameOffset;
-using LR2021FifoAlign::kNoFrame;
-using LR2021FifoAlign::kPacketLenBytes;
+static constexpr int kNoFrame = LR2021FifoAlign::kNoFrame;
+static constexpr uint16_t kPacketLenBytes = LR2021FifoAlign::kPacketLenBytes;
 
 using Bytes = std::vector<uint8_t>;
+
+// One read on its own.
+static int FindFrameOffset(const uint8_t* buf, uint16_t len_bytes, bool df17_mode) {
+    LR2021FifoAlign align;
+    return align.FindFrameOffset(buf, len_bytes, df17_mode);
+}
 
 static std::mt19937 rng(1421);
 
@@ -93,23 +98,51 @@ TEST(LR2021FifoAlign, ZerosAndOtherFormatsAreNoFrame) {
     EXPECT_EQ(FindFrameOffset(Frame(20).data(), kPacketLenBytes, false), kNoFrame);
 }
 
+// A stream of packets, one in ten valid, with stray bytes put in before packet stray_at.
+static Bytes Stream(int num_packets, int stray, int stray_at, bool df17_mode) {
+    Bytes stream;
+    for (int i = 0; i < num_packets; i++) {
+        if (i == stray_at) Append(&stream, RandomBytes(stray));
+        Append(&stream, i % 10 == 0 ? Capture(Frame(17), df17_mode) : RandomBytes(kPacketLenBytes));
+    }
+    return stream;
+}
+
 TEST(LR2021FifoAlign, StrayBytesInAStream) {
-    // A stream of packets, one in ten valid, with 1 to 3 stray bytes put in once, read in chunks of whole packets.
+    // Reads of 1 to 18 packets. With one packet a read, a shifted frame is always split over two reads.
+    static constexpr int kStrayAt = 100;
     for (bool df17_mode : {false, true}) {
-        for (int stray = 1; stray <= 3; stray++) {
-            Bytes stream;
-            for (int i = 0; i < 400; i++) {
-                if (i == 100) Append(&stream, RandomBytes(stray));
-                Append(&stream, i % 10 == 0 ? Capture(Frame(17), df17_mode) : RandomBytes(kPacketLenBytes));
-            }
-            for (size_t at = 0; at + 154 <= stream.size(); at += 154) {
-                const int offset = FindFrameOffset(stream.data() + at, 154, df17_mode);
-                if (at + 154 <= 100 * kPacketLenBytes) {
-                    EXPECT_TRUE(offset == 0 || offset == kNoFrame);
-                } else if (at >= 101 * kPacketLenBytes) {
-                    EXPECT_TRUE(offset == stray || offset == kNoFrame);
+        for (int stray = 1; stray <= 13; stray++) {
+            for (int packets_per_read : {1, 2, 11, 18}) {
+                const Bytes stream = Stream(400, stray, kStrayAt, df17_mode);
+                const size_t len = packets_per_read * kPacketLenBytes;
+                LR2021FifoAlign align;
+                int num_in_place = 0, num_shifted = 0;
+                for (size_t at = 0; at + len <= stream.size(); at += len) {
+                    const int offset = align.FindFrameOffset(stream.data() + at, len, df17_mode);
+                    if (at + len <= kStrayAt * kPacketLenBytes) {
+                        EXPECT_TRUE(offset == 0 || offset == kNoFrame);
+                        num_in_place += offset == 0;
+                    } else if (at >= (kStrayAt + 1) * kPacketLenBytes) {
+                        EXPECT_TRUE(offset == stray || offset == kNoFrame);
+                        num_shifted += offset == stray;
+                    }
                 }
+                // Every read with a valid frame's end in it finds it: one frame in ten packets.
+                EXPECT_GE(num_in_place, packets_per_read < 10 ? 9 : 5) << packets_per_read;
+                EXPECT_GE(num_shifted, packets_per_read < 10 ? 28 : 15) << packets_per_read << " " << stray;
             }
         }
     }
+}
+
+TEST(LR2021FifoAlign, ResetForgetsTheBytesBefore) {
+    const Bytes stream = Stream(2, 5, 0, false);  // Five stray bytes, then a valid frame over two reads.
+    LR2021FifoAlign align;
+    EXPECT_EQ(align.FindFrameOffset(stream.data(), kPacketLenBytes, false), kNoFrame);
+    EXPECT_EQ(align.FindFrameOffset(stream.data() + kPacketLenBytes, kPacketLenBytes, false), 5);
+    align.Reset();
+    EXPECT_EQ(align.FindFrameOffset(stream.data(), kPacketLenBytes, false), kNoFrame);
+    align.Reset();
+    EXPECT_EQ(align.FindFrameOffset(stream.data() + kPacketLenBytes, kPacketLenBytes, false), kNoFrame);
 }

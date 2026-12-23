@@ -3,6 +3,7 @@
 #include "aircraft_dictionary.hh"
 #include "bsp.hh"
 #include "lr2021.hh"
+#include "lr2021_fifo_align.hh"
 #include "lr2021_rssi_levels.hh"
 #include "mlat/mlat_clear_dma.hh"
 #include "mlat/mlat_pairing.hh"
@@ -283,6 +284,7 @@ class ADSBee {
     // of a loop drain returns that count with the levels of the last packets. This is the count of packets read
     // from the FIFO, which places each packet of a read in that list.
     LR2021RssiLevels lr2021_rssi_levels_;  // Per-packet signal levels of the LR2021 patch.
+    LR2021FifoAlign lr2021_fifo_align_;    // Looks for shifted packets while no frame is valid.
 
     // Timestamp of the last async RX drain's StartRxDrain() call, for lr2021_drain_max_us and the sweep interval.
     uint32_t lr2021_drain_start_us_ = 0;

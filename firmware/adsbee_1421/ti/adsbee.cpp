@@ -18,7 +18,6 @@
 #include "gnss/gnss_rx_position.hh"
 #include "gnss_receiver.hh"
 #include "led.hh"
-#include "lr2021/lr2021_fifo_align.hh"
 #include "sync_policy.hh"
 #include "mlat/mlat_capture.hh"
 #include "mlat/mlat_clear_dma.hh"
@@ -326,6 +325,7 @@ bool ADSBee::ApplyReceiverConfigInner() {
             return false;
         }
         lr2021_rssi_levels_.Reanchor();  // The reset zeroed the chip's packet count.
+        lr2021_fifo_align_.Reset();
         if (lr2021.SetOokADSB(r1090_preamble_mode_, r1090_gain_, r1090_rx_boost_)) {
             break;
         }
@@ -906,6 +906,7 @@ bool ADSBee::UpdateLR2021() {
             lr2021_fifo_resync_count++;
             lr2021_rssi_levels_.Reanchor();  // Packets were dropped unread.
             lr2021_frames_since_valid_ = 0;
+            lr2021_fifo_align_.Reset();
         }  // On failure the flag stays set and the resync is retried next pass.
         BreakMlat(0);
         GPIO_clearInt(bsp.kLR2021IrqPin);
@@ -1048,8 +1049,9 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
     packet_decoder.receiver_busy = busy_reads_left_ > 0;
     // Frames that all fail their CRC: have extra bytes in the FIFO shifted the packets? The flush realigns it. Without
     // this the validity watchdog (UpdateLR2021) would only act after kMaxFramesWithoutValid frames.
-    if (lr2021_frames_since_valid_ >= LR2021FifoAlign::kMinFramesWithoutValid && !lr2021.fifo_overflow_pending &&
-        LR2021FifoAlign::FindFrameOffset(rx_buf, rx_len_bytes, df17_mode) > 0) {
+    if (lr2021_frames_since_valid_ < LR2021FifoAlign::kMinFramesWithoutValid || lr2021.fifo_overflow_pending) {
+        lr2021_fifo_align_.Reset();
+    } else if (lr2021_fifo_align_.FindFrameOffset(rx_buf, num_packets * packet_len_bytes, df17_mode) > 0) {
         lr2021_fifo_shift_count++;
         lr2021.fifo_overflow_pending = true;
     }
