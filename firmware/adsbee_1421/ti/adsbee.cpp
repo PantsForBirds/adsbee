@@ -325,6 +325,7 @@ bool ADSBee::ApplyReceiverConfigInner() {
             return false;
         }
         lr2021_rssi_levels_.Reanchor();  // The reset zeroed the chip's packet count.
+        lr2021_fifo_align_.Reset();
         if (lr2021.SetOokADSB(r1090_preamble_mode_, r1090_gain_, r1090_rx_boost_)) {
             break;
         }
@@ -881,15 +882,15 @@ bool ADSBee::UpdateLR2021() {
         chain_read_parsed = true;
     }
 
-    // FIFO tear hazard observed (level read back full, or a Full/Overflow/Underflow sub-flag seen by
-    // either drain tail): the FIFO byte stream may be torn mid-packet, and
-    // because every read pops whole 14-byte packets, the misalignment would persist forever (every
-    // slice failing CRC -- reception looks dead while the chip-side counters keep climbing). Flush the
-    // FIFO to realign, then clear the (possibly re-latched) FIFO sub-flags and the global IRQ latch so
-    // edge generation recovers. LR_IRQ is disarmed around the sequence so a fresh edge can't start a
-    // chain between the commands; each command's bus lock waits for any in-flight drain/chain to
-    // finish first. Already-staged data is still parsed: slices from before the tear are good, the
-    // rest fail CRC harmlessly.
+    // FIFO tear hazard observed (level read back full, a Full/Overflow/Underflow sub-flag seen by
+    // either drain tail, or packets found shifted by ParseLR2021RxFifo()): the FIFO byte stream may
+    // be torn mid-packet, and because every read pops whole 14-byte packets, the misalignment would
+    // persist forever (every slice failing CRC -- reception looks dead while the chip-side counters
+    // keep climbing). Flush the FIFO to realign, then clear the (possibly re-latched) FIFO sub-flags
+    // and the global IRQ latch so edge generation recovers. LR_IRQ is disarmed around the sequence so
+    // a fresh edge can't start a chain between the commands; each command's bus lock waits for any
+    // in-flight drain/chain to finish first. Already-staged data is still parsed: slices from before
+    // the tear are good, the rest fail CRC harmlessly.
     if (lr2021.fifo_overflow_pending) {
         GPIO_disableInt(bsp.kLR2021IrqPin);
         LR2021::GetAndClearIrqRsp irq_rsp;
@@ -904,6 +905,8 @@ bool ADSBee::UpdateLR2021() {
             lr2021.fifo_overflow_pending = false;
             lr2021_fifo_resync_count++;
             lr2021_rssi_levels_.Reanchor();  // Packets were dropped unread.
+            lr2021_frames_since_valid_ = 0;
+            lr2021_fifo_align_.Reset();
         }  // On failure the flag stays set and the resync is retried next pass.
         BreakMlat(0);
         GPIO_clearInt(bsp.kLR2021IrqPin);
@@ -1044,6 +1047,14 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         busy_reads_left_--;
     }
     packet_decoder.receiver_busy = busy_reads_left_ > 0;
+    // Frames that all fail their CRC: have extra bytes in the FIFO shifted the packets? The flush realigns it. Without
+    // this the validity watchdog (UpdateLR2021) would only act after kMaxFramesWithoutValid frames.
+    if (lr2021_frames_since_valid_ < LR2021FifoAlign::kMinFramesWithoutValid || lr2021.fifo_overflow_pending) {
+        lr2021_fifo_align_.Reset();
+    } else if (lr2021_fifo_align_.FindFrameOffset(rx_buf, num_packets * packet_len_bytes, df17_mode) > 0) {
+        lr2021_fifo_shift_count++;
+        lr2021.fifo_overflow_pending = true;
+    }
     if (rssi_levels == nullptr && lr2021.rssi_patch_loaded()) {
         lr2021_rssi_missing_count += num_packets;  // The read's levels did not come (chain aborted, check failed).
     }
