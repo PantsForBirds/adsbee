@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aircraft_dictionary.hh"
+#include "contact_test.hh"
 #include "bsp.hh"
 #include "lr2021.hh"
 #include "lr2021_rssi_levels.hh"
@@ -111,6 +112,7 @@ class ADSBee {
 
     LR2021 lr2021;
     AircraftDictionary aircraft_dictionary;
+    ContactTest contact_test;  // AT+CONTACT_TEST.
     // Packets waiting (decoded and raw) at which address parity searches are skipped, as on the ADSBee 1090.
     static constexpr uint16_t kMaxBacklogForAddressParityCorrection = 64;
     // A search checks every tracked aircraft, so one main loop pass makes at most this many and the LR2021 FIFO keeps

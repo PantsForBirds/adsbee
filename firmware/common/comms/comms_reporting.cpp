@@ -34,6 +34,12 @@ static_assert(!std::is_reference_v<decltype(ADSBee::aircraft_dictionary)>);
 AircraftDictionary& aircraft_dictionary = adsbee.aircraft_dictionary;  // static-init-ok: only takes its address.
 #endif
 
+#ifdef ON_ESP32
+static constexpr bool kSinksAreNetworkFeeds = true;
+#else
+static constexpr bool kSinksAreNetworkFeeds = false;
+#endif
+
 GDL90Reporter gdl90(aircraft_dictionary.baro_altitude);
 static ASTERIXReporter::TrackNumbers asterix_track_numbers;
 
@@ -443,6 +449,7 @@ bool CommsManager::ReportRaw(ReportSink* sinks, uint16_t num_sinks, const Compos
                         kRawModeSFrameMaxNumChars);
     }
     for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+        if (!SubGHzPacketHasRawFrame(packets.sub_ghz_packets[i])) continue;
         BUILD_RAW_FRAME(BuildRawSubGHzFrame(packets.sub_ghz_packets[i], raw_batch_buf + batch_len),
                         kRawUATADSBFrameMaxNumChars);
     }
@@ -475,6 +482,7 @@ bool CommsManager::ReportRaw(ReportSink* sinks, uint16_t num_sinks, const Compos
         SEND_RAW_FRAME(BuildRawModeSFrame(packets.mode_s_packets[i], raw_frame_buf), kRawModeSFrameMaxNumChars);
     }
     for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
+        if (!SubGHzPacketHasRawFrame(packets.sub_ghz_packets[i])) continue;
         char raw_frame_buf[kRawUATADSBFrameMaxNumChars];
         SEND_RAW_FRAME(BuildRawSubGHzFrame(packets.sub_ghz_packets[i], raw_frame_buf), kRawUATADSBFrameMaxNumChars);
     }
@@ -526,7 +534,7 @@ static uint16_t BuildBeastBatch(uint8_t* buf, size_t buf_size, const CompositeAr
     if (protocol != SettingsManager::kBeastNoUAT) {
         for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
             if (packets.sub_ghz_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB)
-                continue;  // No ADS-L in Beast.
+                continue;  // No ADS-L or contacts in Beast.
             BUILD_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(buf + batch_len, packets.sub_ghz_packets[i]),
                               BeastReporter::kUATADSBBeastFrameMaxLenBytes);
         }
@@ -606,7 +614,7 @@ bool CommsManager::ReportBeast(const ReportSinkInfo* sinks, uint16_t num_sinks,
         }
         if (protocol != SettingsManager::kBeastNoUAT) {
             for (uint16_t i = 0; i < packets.header->num_sub_ghz_packets; i++) {
-                // No ADS-L in Beast.
+                // No ADS-L or contacts in Beast.
                 if (packets.sub_ghz_packets[i].protocol != RawSubGHzPacket::kProtocolUATADSB) continue;
                 SEND_BEAST_FRAME(BeastReporter::BuildUATADSBBeastFrame(beast_frame_buf, packets.sub_ghz_packets[i]),
                                  BeastReporter::kUATADSBBeastFrameMaxLenBytes);
@@ -670,6 +678,10 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
         }
 
+        if (!AircraftDictionary::MayReport(itr->second, AircraftDictionary::kTestMarkClear, kSinksAreNetworkFeeds)) {
+            continue;
+        }
+
         char message[kCSBeeMessageStrMaxLen];
         int message_len_bytes = -1;
 
@@ -679,6 +691,8 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
             message_len_bytes = WriteCSBeeUATAircraftMessageStr(message, *uat_aircraft);
         } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
             message_len_bytes = WriteCSBeeADSLAircraftMessageStr(message, *adsl_aircraft);
+        } else if (ContactAircraft* contact = get_if<ContactAircraft>(&(itr->second)); contact) {
+            message_len_bytes = WriteCSBeeContactAircraftMessageStr(message, *contact);
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             message_len_bytes = WriteCSBeeRemoteIDAircraftMessageStr(message, *remote_id_aircraft);
         } else {
@@ -704,6 +718,8 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
     }
 
     // All UIDs in the snapshot have been processed — send the statistics footer.
+    const uint16_t num_aircraft = kSinksAreNetworkFeeds ? aircraft_dictionary.GetNumNetworkFeedAircraft()
+                                                        : aircraft_dictionary.GetNumAircraft();
     char stats_message[kCSBeeMessageStrMaxLen];
     int16_t stats_len_bytes = WriteCSBeeStatisticsMessageStr(
         stats_message,
@@ -715,7 +731,7 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
         aircraft_dictionary.metrics.raw_uat_adsb_frames + aircraft_dictionary.metrics.raw_uat_uplink_frames,  // RAW_UAT
         aircraft_dictionary.metrics.valid_uat_adsb_frames +
             aircraft_dictionary.metrics.valid_uat_uplink_frames,  // VALID_UAT
-        aircraft_dictionary.GetNumAircraft(),                     // NUM_AIRCRAFT
+        num_aircraft,                                             // NUM_AIRCRAFT
         0u,                                                       // TSCAL
         get_time_since_boot_ms() / 1000                           // UPTIME
     );
@@ -780,16 +796,21 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
         }
 
+        if (!AircraftDictionary::MayReport(itr->second, AircraftDictionary::kTestMarkSimulatedFlag,
+                                           kSinksAreNetworkFeeds)) {
+            continue;
+        }
+
         mavlink_adsb_vehicle_t adsb_vehicle_msg;
         if (ModeSAircraft* mode_s_aircraft = get_if<ModeSAircraft>(&(itr->second)); mode_s_aircraft) {
             adsb_vehicle_msg = ModeSAircraftToMAVLINKADSBVehicleMessage(*mode_s_aircraft);
         } else if (UATAircraft* uat_aircraft = get_if<UATAircraft>(&(itr->second)); uat_aircraft) {
             adsb_vehicle_msg = UATAircraftToMAVLINKADSBVehicleMessage(*uat_aircraft);
-        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
-            if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
+        } else if (const GeometricAircraft* aircraft = AircraftDictionary::AsGeometricAircraft(itr->second); aircraft) {
+            if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms(), kSinksAreNetworkFeeds)) {
                 continue;  // The aircraft's own ADS-B is reported for this ICAO address.
             }
-            adsb_vehicle_msg = ADSLAircraftToMAVLINKADSBVehicleMessage(*adsl_aircraft);
+            adsb_vehicle_msg = GeometricAircraftToMAVLINKADSBVehicleMessage(*aircraft);
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             adsb_vehicle_msg = RemoteIDAircraftToMAVLINKADSBVehicleMessage(*remote_id_aircraft);
         } else {
@@ -906,7 +927,10 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
         }
-        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
+        if (!AircraftDictionary::MayReport(itr->second, AircraftDictionary::kTestMarkNone, kSinksAreNetworkFeeds)) {
+            continue;
+        }
+        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms(), kSinksAreNetworkFeeds)) {
             continue;  // Another entry (e.g. the aircraft's own ADS-B) is reported for this ICAO address.
         }
         if (AircraftDictionary::IsOwnship(uid, gdl90_ownship_icao_)) {
@@ -926,11 +950,11 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
                 continue;
             }
             msg_len = gdl90.WriteGDL90TargetReportMessage(buf, sizeof(buf), *remote_id_aircraft, false);
-        } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
-            if (!adsl_aircraft->HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) {
+        } else if (const GeometricAircraft* aircraft = AircraftDictionary::AsGeometricAircraft(itr->second); aircraft) {
+            if (!aircraft->HasBitFlag(GeometricAircraft::kBitFlagPositionValid)) {
                 continue;  // No position: a target at 0,0 that NIC wouldn't flag.
             }
-            msg_len = gdl90.WriteGDL90TargetReportMessage(buf, sizeof(buf), *adsl_aircraft, false);
+            msg_len = gdl90.WriteGDL90TargetReportMessage(buf, sizeof(buf), *aircraft, false);
         } else {
             CONSOLE_WARNING("CommsManager::ReportGDL90", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
@@ -967,7 +991,10 @@ bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
         }
-        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
+        if (!AircraftDictionary::MayReport(itr->second, AircraftDictionary::kTestMarkClear, kSinksAreNetworkFeeds)) {
+            continue;
+        }
+        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms(), kSinksAreNetworkFeeds)) {
             continue;  // Another entry (e.g. the aircraft's own ADS-B) is reported for this ICAO address.
         }
 
@@ -982,6 +1009,8 @@ bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
             message_len_bytes = WriteAircraftJSONRemoteIDAircraftStr(message, *remote_id_aircraft);
         } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
             message_len_bytes = WriteAircraftJSONADSLAircraftStr(message, *adsl_aircraft, get_time_since_boot_ms());
+        } else if (ContactAircraft* contact = get_if<ContactAircraft>(&(itr->second)); contact) {
+            message_len_bytes = WriteAircraftJSONContactAircraftStr(message, *contact, get_time_since_boot_ms());
         } else {
             CONSOLE_WARNING("CommsManager::ReportAircraftJSON", "Unknown aircraft type in dictionary for UID 0x%lx.",
                             uid);
@@ -1103,7 +1132,11 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
         }
-        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms())) {
+        if (!AircraftDictionary::MayReport(itr->second, AircraftDictionary::kTestMarkSimulatedFlag,
+                                           kSinksAreNetworkFeeds)) {
+            continue;
+        }
+        if (!aircraft_dictionary.IsPreferredReportForAddress(uid, get_time_since_boot_ms(), kSinksAreNetworkFeeds)) {
             continue;  // Another entry (e.g. the aircraft's own ADS-B) is reported for this ICAO address.
         }
 
@@ -1115,6 +1148,8 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
             reportable = ASTERIXReporter::BuildCAT021Report(report, *uat_aircraft, ctx);
         } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
             reportable = ASTERIXReporter::BuildCAT021Report(report, *adsl_aircraft, ctx);
+        } else if (ContactAircraft* contact = get_if<ContactAircraft>(&(itr->second)); contact) {
+            reportable = ASTERIXReporter::BuildCAT021Report(report, *contact, ctx);
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             reportable = ASTERIXReporter::BuildCAT021Report(report, *remote_id_aircraft, ctx);
         }

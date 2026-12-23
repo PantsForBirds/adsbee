@@ -17,5 +17,9 @@ static const uint16_t kRawADSLFrameMaxNumChars = RawADSLPacket::kMaxPacketLenByt
 // 48 MHz MLAT counts like #MDS* and #UAT* lines.
 uint16_t BuildRawADSLFrame(const RawADSLPacket& packet, char* raw_frame_buf);
 static_assert(kRawADSLFrameMaxNumChars <= kRawUATADSBFrameMaxNumChars, "ADS-L lines share the UAT ADS-B line budget.");
-// A packet from the shared short sub-GHz queues and section: a UAT ADS-B or an ADS-L line, by packet.protocol.
+// Whether a packet from the shared short sub-GHz queues and section was received as is: contacts have no raw line.
+inline bool SubGHzPacketHasRawFrame(const RawSubGHzPacket& packet) {
+    return packet.protocol == RawSubGHzPacket::kProtocolUATADSB || packet.protocol == RawSubGHzPacket::kProtocolADSL;
+}
+// A UAT ADS-B or an ADS-L line, by packet.protocol. 0 for any other packet.
 uint16_t BuildRawSubGHzFrame(const RawSubGHzPacket& packet, char* raw_frame_buf);

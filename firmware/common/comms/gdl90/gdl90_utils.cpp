@@ -495,35 +495,38 @@ uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t 
     return WriteGDL90TargetReportMessage(to_buf, to_buf_num_bytes, data, ownship);
 }
 uint16_t GDL90Reporter::WriteGDL90TargetReportMessage(uint8_t* to_buf, uint16_t to_buf_num_bytes,
-                                                      const ADSLAircraft& aircraft, bool ownship) {
+                                                      const GeometricAircraft& aircraft, bool ownship) {
     GDL90TargetReportData data;
 
     data.participant_address = aircraft.address & 0xFFFFFF;
-    data.address_type = aircraft.address_mapping == DecodedADSLPacket::kAddressMappingICAO
-                            ? GDL90TargetReportData::kAddressTypeADSBWithICAOAddress
-                            : GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
+    data.address_type = aircraft.HasICAOAddress() ? GDL90TargetReportData::kAddressTypeADSBWithICAOAddress
+                                                  : GDL90TargetReportData::kAddressTypeADSBWithSelfAssignedAddress;
     data.latitude_awb = aircraft.latitude_awb;
     data.longitude_awb = aircraft.longitude_awb;
-    // ADS-L only carries altitude above the WGS-84 ellipsoid; GDL90 wants baro altitude: converted when available.
-    data.altitude_ft = aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid)
+    // The altitude is above the WGS-84 ellipsoid; GDL90 wants baro altitude: converted when available.
+    data.altitude_ft = aircraft.HasBitFlag(GeometricAircraft::kBitFlagGNSSAltitudeValid)
                            ? BaroFt(aircraft.gnss_altitude_ft)
                            : INT32_MIN;
     data.direction_deg = aircraft.direction_deg;
-    data.SetMiscIndicator(aircraft.HasBitFlag(ADSLAircraft::kBitFlagDirectionValid)
+    data.SetMiscIndicator(aircraft.HasBitFlag(GeometricAircraft::kBitFlagDirectionValid)
                               ? GDL90TargetReportData::kMiscIndicatorTTIsTrueTrackAngle
                               : GDL90TargetReportData::kMiscIndicatorTTNotValid,
                           !aircraft.IsOnGround());
-    data.navigation_integrity_category = aircraft.GetNIC();
-    data.navigation_accuracy_category_position = aircraft.GetNACp();
+    const GeometricAircraft::Quality quality = aircraft.GetQuality();
+    data.navigation_integrity_category = quality.nic;
+    data.navigation_accuracy_category_position = quality.nac_p;
     data.speed_kts =
-        aircraft.HasBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid) ? (float)aircraft.speed_kts : -1.0f;
-    data.vertical_rate_fpm = aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSVerticalRateValid)
+        aircraft.HasBitFlag(GeometricAircraft::kBitFlagHorizontalSpeedValid) ? (float)aircraft.speed_kts : -1.0f;
+    data.vertical_rate_fpm = aircraft.HasBitFlag(GeometricAircraft::kBitFlagGNSSVerticalRateValid)
                                  ? aircraft.gnss_vertical_rate_fpm
                                  : GDL90TargetReportData::kVerticalRateUnavailableFpm;
     data.emitter_category = aircraft.GetEmitterCategory();
-    // ADS-L carries no callsign: use the address, padded with spaces.
-    snprintf(data.callsign, sizeof(data.callsign), "%06lX  ", (unsigned long)(aircraft.address & 0xFFFFFF));
-    data.callsign[8] = '\0';
+    // No callsign: use the address, padded with spaces. GDL90 has no test flag, so the callsign names a test contact.
+    char callsign[GeometricAircraft::kCallsignBufLen];
+    if (!aircraft.GetCallsign(callsign)) {
+        snprintf(callsign, sizeof(callsign), "%06lX", (unsigned long)(aircraft.address & 0xFFFFFF));
+    }
+    snprintf(data.callsign, sizeof(data.callsign), "%-8s", callsign);
 
     return WriteGDL90TargetReportMessage(to_buf, to_buf_num_bytes, data, ownship);
 }

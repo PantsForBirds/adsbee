@@ -5744,11 +5744,13 @@ function makeRxEnableEntry() {
             // normal — keep the last known state rather than blinking them out.
             static kSweepAirborneMs = 60000;
             static kSweepGroundMs = 600000;
+            static kSweepTestMs = 5000;  // Simulated aircraft go when the test ends.
 
             sweep() {
                 const now = Date.now();
                 for (const [hex, ac] of this.aircraft) {
-                    const ttl = ac.on_ground ? AircraftStore.kSweepGroundMs : AircraftStore.kSweepAirborneMs;
+                    const ttl = ac.test ? AircraftStore.kSweepTestMs
+                        : ac.on_ground ? AircraftStore.kSweepGroundMs : AircraftStore.kSweepAirborneMs;
                     if ((this.lastSeen.get(hex) ?? 0) < now - ttl) {
                         this.aircraft.delete(hex);
                         this.trails.delete(hex);
@@ -5766,6 +5768,26 @@ function makeRxEnableEntry() {
             }
 
             all() { return [...this.aircraft.values()]; }
+        }
+
+        // Outline label under a simulated aircraft (AT+CONTACT_TEST), and the notice on top of the map while there are any.
+        const kTestTagSVG = '<text x="96" y="123" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="700" ' +
+            'fill="#b91c1c" stroke="#fff" stroke-width="3" paint-order="stroke">TEST</text>';
+
+        function showTestAircraftNotice(mapId, numTest) {
+            const mapEl = document.getElementById(mapId);
+            let notice = document.getElementById('test-aircraft-notice');
+            if (!notice) {
+                if (numTest === 0) return;
+                notice = document.createElement('div');
+                notice.id = 'test-aircraft-notice';
+                notice.style.cssText = 'position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1000;' +
+                    'pointer-events:none;background:#b91c1c;color:#fff;padding:5px 12px;border-radius:4px;' +
+                    'font:600 13px sans-serif;text-align:center';
+                mapEl.parentElement.appendChild(notice);
+            }
+            notice.hidden = numTest === 0;
+            notice.textContent = `${numTest} test aircraft (AT+CONTACT_TEST), not real traffic`;
         }
 
         // ─── LiveMap ────────────────────────────────────────────────────────────
@@ -5842,7 +5864,7 @@ function makeRxEnableEntry() {
             // with the icon, and needs no separate map layer. The 192x192 SVG
             // overflows the 32x32 icon box (centers aligned); pointer events stay
             // limited to the icon box + aircraft shape so hitboxes don't balloon.
-            _makeIcon(color, track, isGround, isSelected, gs) {
+            _makeIcon(color, track, isGround, isSelected, gs, isTest = false) {
                 const ring = isSelected ? '<circle cx="96" cy="96" r="15" fill="none" stroke="white" stroke-width="2" opacity="0.7"/>' : '';
                 const fill = isGround ? '#888888' : color;
                 const rot = (track != null) ? track : 0;
@@ -5856,7 +5878,7 @@ function makeRxEnableEntry() {
                     `<g transform="rotate(${rot},96,96)">` +
                     vec +
                     `<polygon points="96,82 103,107 96,102 89,107" style="pointer-events:auto" fill="${fill}" stroke="rgba(0,0,0,0.5)" stroke-width="1.2"/>` +
-                    `</g></svg>`;
+                    `</g>${isTest ? kTestTagSVG : ''}</svg>`;
                 return L.divIcon({ html: svg, className: '', iconSize: [32, 32], iconAnchor: [16, 16] });
             }
 
@@ -5897,13 +5919,16 @@ function makeRxEnableEntry() {
                 if (!this._ready) return;
                 const live = new Set();
 
-                for (const ac of this.store.all()) {
+                const aircraft = this.store.all();
+                showTestAircraftNotice(this.containerId, aircraft.filter(ac => ac.test).length);
+
+                for (const ac of aircraft) {
                     if (ac.lat == null || ac.lon == null) continue;
                     live.add(ac.hex);
                     const color = acAltColor(ac.alt_baro);
                     const isGround = !!ac.on_ground;
                     const isSel = ac.hex === this.selectedHex;
-                    const icon = this._makeIcon(color, acDirection(ac), isGround, isSel, ac.gs);
+                    const icon = this._makeIcon(color, acDirection(ac), isGround, isSel, ac.gs, ac.test);
                     const pos = [ac.lat, ac.lon];
 
                     if (this.markers.has(ac.hex)) {
@@ -6008,6 +6033,7 @@ function makeRxEnableEntry() {
                     ['flight', 'Callsign', v => v.trim() || null],
                     ['squawk', 'Squawk', v => v],
                     ['type', 'Type', v => v],
+                    ['test', 'Test aircraft', v => v ? 'Yes' : null],
                     ['category', 'Category', v => v],
                     ['alt_baro', 'Alt baro', v => v.toLocaleString() + ' ft'],
                     ['alt_geom', 'Alt geom', v => v.toLocaleString() + ' ft'],

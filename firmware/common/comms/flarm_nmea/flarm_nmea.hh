@@ -135,12 +135,13 @@ class FLARMNMEAReporter {
 
     /**
      * PFLAA targets from dictionary entries.
-     * @retval False if the entry has no valid position.
+     * @retval False if the entry has no valid position or is a test contact (AT+CONTACT_TEST).
      */
     static bool TargetFromAircraft(Target& target, const ModeSAircraft& aircraft);
     static bool TargetFromAircraft(Target& target, const UATAircraft& aircraft);
     static bool TargetFromAircraft(Target& target, const RemoteIDAircraft& aircraft);
     static bool TargetFromAircraft(Target& target, const ADSLAircraft& aircraft);
+    static bool TargetFromAircraft(Target& target, const ContactAircraft& aircraft);
 
     /**
      * Ownship-relative position: north and east split from the target's distance and bearing (SplitNorthEastMeters(),
@@ -177,6 +178,7 @@ class FLARMNMEAReporter {
     static uint16_t WritePGRMZ(char* buf, uint16_t buf_len, const Ownship& own);
 
    private:
+    static bool TargetFromGeometricAircraft(Target& target, const GeometricAircraft& aircraft, IDType id_type);
     // Position, altitudes, track, speed, vertical rate, type and signal, shared by Mode S and UAT aircraft.
     template <typename T>
     static void FillMotion(Target& target, const T& aircraft);

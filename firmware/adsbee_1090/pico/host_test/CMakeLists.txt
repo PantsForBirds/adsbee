@@ -52,6 +52,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         # test_ads_b_decoder.cc
         test_adsl_packet.cc
         test_adsl_aircraft.cc
+        test_sub_ghz_contact.cc
         test_aircraft_dictionary_contact_modes.cc
         test_aircraft_dictionary_corrections.cc
         test_aircraft_dictionary_mode_s.cc

@@ -174,8 +174,7 @@ bool ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks);
 
 /**
  * Reports the aircraft dictionary as EUROCONTROL ASTERIX data blocks: one CAT023 block with the ground station and
- * service status at the start of each round, then CAT021 target reports for the ADS-B, ADS-L and Remote ID contacts
- * with a position.
+ * service status at the start of each round, then CAT021 target reports for the aircraft with a position.
  * @param[in] sinks Array of ReportSinks to send the data blocks on.
  * @param[in] num_sinks Number of ReportSinks in the sinks array.
  * @retval True if successful, false if something broke.

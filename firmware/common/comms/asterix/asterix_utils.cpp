@@ -471,9 +471,9 @@ bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const UATAir
     return true;
 }
 
-bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const ADSLAircraft& aircraft,
-                                        const ReportContext& ctx) {
-    if (!aircraft.HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) {
+bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const GeometricAircraft& aircraft,
+                                        uint8_t service_id, const ReportContext& ctx) {
+    if (!aircraft.HasBitFlag(GeometricAircraft::kBitFlagPositionValid)) {
         return false;
     }
     report = CAT021TargetReport();
@@ -481,31 +481,31 @@ bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const ADSLAi
     report.sic = ctx.sic;
     report.no_go = !ctx.clock.utc_valid;
     report.address = aircraft.address & 0xFFFFFF;
-    report.address_type = aircraft.address_mapping == DecodedADSLPacket::kAddressMappingICAO ? kAddressTypeICAO
-                                                                                              : kAddressTypeAnonymous;
+    report.address_type = aircraft.HasICAOAddress() ? kAddressTypeICAO : kAddressTypeAnonymous;
+    report.simulated = aircraft.HasBitFlag(GeometricAircraft::kBitFlagTest);
     report.on_ground = aircraft.IsOnGround();
     report.has_service_id = true;
-    report.service_id = kServiceIDADSL;
+    report.service_id = service_id;
 
     report.has_position = true;
     report.latitude_awb = aircraft.latitude_awb;
     report.longitude_awb = aircraft.longitude_awb;
     report.position_time_of_day = ctx.clock.TimeOfDay(aircraft.last_position_update_ms);
-    if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid)) {
+    if (aircraft.HasBitFlag(GeometricAircraft::kBitFlagGNSSAltitudeValid)) {
         report.has_geometric_height = true;
         report.geometric_height_ft = aircraft.gnss_altitude_ft;
     }
-    FillQualityIndicators(report, aircraft.velocity_accuracy, aircraft.GetNIC(), 0, aircraft.source_integrity_level,
-                          aircraft.GetNACp(), aircraft.design_assurance, aircraft.vertical_accuracy);
+    const GeometricAircraft::Quality quality = aircraft.GetQuality();
+    FillQualityIndicators(report, quality.nac_v, quality.nic, 0, quality.sil, quality.nac_p, quality.sda, quality.gva);
 
     if (!report.on_ground && aircraft.last_velocity_update_ms != 0) {
-        if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid) &&
-            aircraft.HasBitFlag(ADSLAircraft::kBitFlagDirectionValid)) {
+        if (aircraft.HasBitFlag(GeometricAircraft::kBitFlagHorizontalSpeedValid) &&
+            aircraft.HasBitFlag(GeometricAircraft::kBitFlagDirectionValid)) {
             report.has_ground_vector = true;
             report.ground_speed_kts = aircraft.speed_kts;
             report.track_angle_deg = aircraft.direction_deg;
         }
-        if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSVerticalRateValid)) {
+        if (aircraft.HasBitFlag(GeometricAircraft::kBitFlagGNSSVerticalRateValid)) {
             report.has_geometric_vertical_rate = true;
             report.geometric_vertical_rate_fpm = aircraft.gnss_vertical_rate_fpm;
         }
@@ -520,6 +520,7 @@ bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const ADSLAi
         report.has_target_status = true;
         report.priority_status = kPriorityStatus[aircraft.emergency];
     }
+    report.has_callsign = aircraft.GetCallsign(report.callsign);
     report.has_emitter_category = true;
     report.emitter_category = EmitterCategoryToECAT(aircraft.GetEmitterCategory());
     report.has_amplitude = true;
@@ -527,6 +528,16 @@ bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const ADSLAi
     report.has_report_time = true;
     report.report_time_of_day = ctx.clock.TimeOfDay(ctx.timestamp_ms);
     return true;
+}
+
+bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const ADSLAircraft& aircraft,
+                                        const ReportContext& ctx) {
+    return BuildCAT021Report(report, aircraft, kServiceIDADSL, ctx);
+}
+
+bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const ContactAircraft& aircraft,
+                                        const ReportContext& ctx) {
+    return BuildCAT021Report(report, aircraft, aircraft.SourceInfo().asterix_service_id, ctx);
 }
 
 bool ASTERIXReporter::BuildCAT021Report(CAT021TargetReport& report, const RemoteIDAircraft& aircraft,
@@ -681,7 +692,7 @@ uint16_t ASTERIXReporter::WriteCAT021Record(uint8_t* buf, uint16_t buf_len, cons
     uint8_t descriptor[3] = {
         static_cast<uint8_t>(((r.address_type & 0x7) << 5) | ((r.altitude_reporting_capability & 0x3) << 3) |
                              (r.from_field_monitor ? 0x02 : 0)),
-        static_cast<uint8_t>(r.on_ground ? 0x40 : 0),
+        static_cast<uint8_t>((r.on_ground ? 0x40 : 0) | (r.simulated ? 0x20 : 0)),
         static_cast<uint8_t>(r.no_go ? 0x10 : 0),
     };
     w.Extended(descriptor, sizeof(descriptor));

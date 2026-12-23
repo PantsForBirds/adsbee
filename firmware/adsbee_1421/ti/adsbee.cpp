@@ -564,6 +564,12 @@ bool ADSBee::Update() {
     PruneAircraftDictionary();
     UpdateRxPosition();
     IngestAndForwardPackets();
+    if (contact_test.IsActive()) {
+        RawSubGHzPacket packet;
+        if (contact_test.Next(get_time_since_boot_ms(), ContactTest::IsFixedPosition(rx_position), packet)) {
+            aircraft_dictionary.IngestSubGHzPacket(packet);  // Contacts have no raw report, so no reporting queue.
+        }
+    }
     return true;
 }
 

@@ -11,6 +11,7 @@ if (TARGET application)
         uat_packet.cpp
         adsl_packet.cpp
         aircraft_dictionary.cpp
+        contact_test.cpp
         decode_utils.cpp
         mode_s_packet_decoder.cc
         ${OPENDRONEID_DIR}/opendroneid.c
@@ -41,6 +42,7 @@ elseif (TARGET host_test OR TARGET host_test_fpu)
                 uat_packet.cpp
                 adsl_packet.cpp
                 aircraft_dictionary.cpp
+                contact_test.cpp
                 decode_utils.cpp
                 mode_s_packet_decoder.cc
                 ${OPENDRONEID_DIR}/opendroneid.c

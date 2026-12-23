@@ -2,6 +2,7 @@
 #define _ADS_BEE_HH_
 
 #include "aircraft_dictionary.hh"
+#include "contact_test.hh"
 #include "bsp.hh"
 #include "cc1312.hh"
 #include "cpp_at.hh"
@@ -496,6 +497,7 @@ class ADSBee {
         {.buf_len_num_elements = kRawRemoteIDPacketQueueDepth, .buffer = raw_remote_id_packet_queue_buffer_});
 
     AircraftDictionary aircraft_dictionary;
+    ContactTest contact_test;  // AT+CONTACT_TEST.
     CC1312 subg_radio_ll = CC1312({});
     SyncPulseService sync_pulse_service;  // Gated by subg_radio_ll (SYNC is the CC1312 bootloader backdoor).
     SPICoprocessor subg_radio = SPICoprocessor({.interface = subg_radio_ll, .tag_str = "CC1312"});

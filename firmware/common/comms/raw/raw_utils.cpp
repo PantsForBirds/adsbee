@@ -39,8 +39,12 @@ uint16_t BuildRawADSLFrame(const RawADSLPacket& packet, char* raw_frame_buf) {
 }
 
 uint16_t BuildRawSubGHzFrame(const RawSubGHzPacket& packet, char* raw_frame_buf) {
-    if (packet.protocol == RawSubGHzPacket::kProtocolADSL) {
-        return BuildRawADSLFrame(RawADSLPacket(packet), raw_frame_buf);
+    switch (packet.protocol) {
+        case RawSubGHzPacket::kProtocolUATADSB:
+            return BuildRawUATADSBFrame(packet, raw_frame_buf);
+        case RawSubGHzPacket::kProtocolADSL:
+            return BuildRawADSLFrame(RawADSLPacket(packet), raw_frame_buf);
+        default:
+            return 0;
     }
-    return BuildRawUATADSBFrame(packet, raw_frame_buf);
 }
