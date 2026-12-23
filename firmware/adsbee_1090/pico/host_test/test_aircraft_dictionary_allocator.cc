@@ -6,7 +6,10 @@
  * would exhaust its pool after the first full fill and fail on the second cycle.
  */
 
+#include <random>
+
 #include "aircraft_dictionary.hh"
+#include "crc.hh"
 #include "gtest/gtest.h"
 #include "hal_god_powers.hh"
 
@@ -317,4 +320,136 @@ TEST(FullDictionary, LostPositionCountsAsNone) {
     InsertHeardAt<ModeSAircraft>(dict, 0xB00001, 9000, true);
     EXPECT_FALSE(dict.ContainsAircraft(uid));
     EXPECT_TRUE(dict.ContainsAircraft(SlotToICAO(0)));
+}
+
+// Replies of aircraft that a full dictionary removed.
+
+// DF=4 altitude reply at 1,000 ft: its address is only in the parity field.
+static DecodedModeSPacket AltitudeReply(uint32_t address, uint32_t extra_parity = 0) {
+    uint8_t bytes[7] = {0x20, 0x00, 0x05, 0x10};
+    const uint32_t parity = crc24(bytes, 4) ^ address ^ extra_parity;
+    bytes[4] = parity >> 16;
+    bytes[5] = parity >> 8;
+    bytes[6] = parity;
+    char hex[15];
+    for (uint16_t i = 0; i < 7; i++) snprintf(hex + 2 * i, 3, "%02X", bytes[i]);
+    return DecodedModeSPacket(hex);
+}
+
+enum ReplyResult { kReplyInvalid, kReplyForwardedOnly, kReplyIngested };
+static ReplyResult ReceiveReply(AircraftDictionary& dict, uint32_t address, uint32_t time_ms) {
+    set_time_since_boot_ms(time_ms);
+    DecodedModeSPacket packet = AltitudeReply(address);
+    dict.IngestDecodedModeSPacket(packet);
+    if (!packet.is_valid) return kReplyInvalid;
+    return packet.raw.flags & RawModeSPacket::kFlagSkipAircraftDictionary ? kReplyForwardedOnly : kReplyIngested;
+}
+
+static constexpr uint32_t kRemovedAddress = 0xA00001;
+
+// Fills the dictionary with aircraft with a position, heard at time_ms, after removing kRemovedAddress from it.
+static void FillAndRemoveOne(AircraftDictionary& dict, uint32_t time_ms) {
+    set_time_since_boot_ms(time_ms);
+    InsertHeardAt<ModeSAircraft>(dict, kRemovedAddress, time_ms, false);
+    FillWithPositions(dict, time_ms);
+    InsertHeardAt<ModeSAircraft>(dict, 0xB00001, time_ms, true);
+    ASSERT_FALSE(dict.ContainsAircraft(kRemovedAddress));
+    ASSERT_EQ(dict.GetNumAircraft(), AircraftDictionary::kMaxNumAircraft);
+}
+
+TEST(FullDictionary, RepliesOfRemovedAircraftAreForwarded) {
+    AircraftDictionary dict;
+    FillAndRemoveOne(dict, 100000);
+    dict.TakeOverflowEvictionsToLog(100000);
+    EXPECT_EQ(ReceiveReply(dict, kRemovedAddress, 101000), kReplyForwardedOnly);
+    EXPECT_EQ(ReceiveReply(dict, kRemovedAddress + 1, 101000), kReplyInvalid);  // Never heard.
+    EXPECT_EQ(ReceiveReply(dict, SlotToICAO(5), 101000), kReplyIngested);
+    // The reply brings the aircraft back only into a dictionary with room, or each would remove another aircraft.
+    EXPECT_FALSE(dict.ContainsAircraft(kRemovedAddress));
+    ASSERT_TRUE(dict.RemoveAircraft(SlotToICAO(5)));
+    EXPECT_EQ(ReceiveReply(dict, kRemovedAddress, 102000), kReplyIngested);
+    EXPECT_TRUE(dict.ContainsAircraft(kRemovedAddress));
+}
+
+// Valid for as long after the last reply as the dictionary keeps an aircraft.
+TEST(FullDictionary, RemovedAircraftExpire) {
+    AircraftDictionary dict;
+    uint32_t time_ms = 100000;
+    FillAndRemoveOne(dict, time_ms);
+    for (uint16_t i = 0; i < 10; i++) {
+        time_ms += 58000;
+        EXPECT_EQ(ReceiveReply(dict, kRemovedAddress, time_ms), kReplyForwardedOnly);
+    }
+    EXPECT_EQ(ReceiveReply(dict, kRemovedAddress, time_ms + 62000), kReplyInvalid);
+    dict.Init();
+    FillAndRemoveOne(dict, time_ms);
+    dict.Init();
+    EXPECT_EQ(ReceiveReply(dict, kRemovedAddress, time_ms), kReplyInvalid);
+}
+
+// A reply of a removed aircraft isn't taken for one of a tracked aircraft with an address one bit away.
+TEST(FullDictionary, RepliesOfRemovedAircraftAreNotCorrected) {
+    AircraftDictionary dict;
+    dict.SetAddressParityCorrection(true);
+    FillAndRemoveOne(dict, 100000);
+    ASSERT_TRUE(dict.RemoveAircraft(SlotToICAO(7)));
+    InsertHeardAt<ModeSAircraft>(dict, kRemovedAddress ^ 0x10, 100000, true);
+    ASSERT_EQ(ReceiveReply(dict, kRemovedAddress ^ 0x10, 100500), kReplyIngested);  // Gives it the same altitude.
+    set_time_since_boot_ms(101000);
+    DecodedModeSPacket packet = AltitudeReply(kRemovedAddress);
+    dict.IngestDecodedModeSPacket(packet);
+    EXPECT_TRUE(packet.is_valid);
+    EXPECT_EQ(packet.icao_address, kRemovedAddress);
+    EXPECT_EQ(packet.num_corrected_bits, 0);
+}
+
+// Random replies match a known address by chance: 1 in 2^24 for each one known.
+TEST(FullDictionary, RandomRepliesAreRarelyValid) {
+    AircraftDictionary dict;
+    std::mt19937 rng(17);
+    set_time_since_boot_ms(100000);
+    static constexpr uint32_t kNumHeard = 1000;
+    for (uint32_t i = 0; i < kNumHeard; i++) InsertHeardAt<ModeSAircraft>(dict, rng() & 0xFFFFFF, 100000, false);
+    uint32_t num_valid = 0;
+    static constexpr uint32_t kNumReplies = 2000000;  // 119 expected.
+    for (uint32_t i = 0; i < kNumReplies; i++) {
+        RawModeSPacket raw;
+        raw.buffer[0] = (4u << 27) | (rng() >> 5);
+        raw.buffer[1] = rng() & 0xFFFFFF00;
+        raw.buffer_len_bytes = RawModeSPacket::kSquitterPacketLenBytes;
+        DecodedModeSPacket packet(raw);
+        dict.IngestDecodedModeSPacket(packet);
+        num_valid += packet.is_valid;
+    }
+    EXPECT_GT(num_valid, 0u);
+    EXPECT_LT(num_valid, 170u);
+}
+
+// Regular blocks of addresses, as airlines have, spread over the slots like any others.
+TEST(EvictedAddresses, KeepsRegularAddresses) {
+    static EvictedAddresses addresses;
+    for (uint32_t step = 1; step <= 256; step++) {
+        addresses.Clear();
+        for (uint32_t i = 0; i < 400; i++) addresses.Add(0xA00000 + i * step, 1000, 2000);
+        uint32_t num_kept = 0;
+        for (uint32_t i = 0; i < 400; i++) num_kept += addresses.Refresh(0xA00000 + i * step, 3000);
+        EXPECT_GE(num_kept, 372u) << "step " << step;
+        EXPECT_FALSE(addresses.Refresh(0x500000 + step, 3000));
+    }
+}
+
+// A full set gives up its longest silent address, and the slots' time wraps without bringing old addresses back.
+TEST(EvictedAddresses, ReplacesOldestAndExpires) {
+    static EvictedAddresses addresses;
+    for (uint32_t i = 0; i < 4 * EvictedAddresses::kNumSlots; i++) addresses.Add(i + 1, 1000, 1000);
+    for (uint32_t i = 0; i < 8; i++) {
+        addresses.Add(0xABC000 + i, 30000, 31000);
+        EXPECT_TRUE(addresses.Refresh(0xABC000 + i, 31000));
+    }
+    uint32_t num_old = 0;
+    for (uint32_t time_ms = 31000; time_ms < 700000; time_ms += 1000) {
+        addresses.RemoveExpired(time_ms);
+        if (time_ms > 95000) num_old += addresses.Refresh(7, time_ms) + addresses.Refresh(0xABC000, time_ms);
+    }
+    EXPECT_EQ(num_old, 0u);
 }

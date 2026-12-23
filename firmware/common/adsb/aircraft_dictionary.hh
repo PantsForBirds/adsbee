@@ -17,6 +17,7 @@
 #include "macros.hh"
 #include "mode_s_packet.hh"
 #include "baro_altitude.hh"
+#include "evicted_addresses.hh"
 #include "range_map.hh"
 #include "remote_id_packet.hh"
 #ifdef SWARM_RECORDING
@@ -1541,6 +1542,7 @@ class AircraftDictionary {
      * Remove the aircraft that a full dictionary can best do without: the one silent longest among those without a
      * valid position, else the one silent longest. A Mode S aircraft that has just sent a position message counts as
      * having a position (ModeSAircraft::AwaitsPosition()), or new aircraft would never get one while the others have.
+     * Replies of a removed Mode S aircraft stay valid (EvictedAddresses).
      * @retval True if an aircraft was removed, false if the dictionary was empty.
      */
     bool RemoveOldestAircraft();
@@ -1827,6 +1829,9 @@ class AircraftDictionary {
    private:
     uint32_t overflow_evictions_ = 0;
     uint32_t last_extended_squitter_timestamp_ms_ = 0;  // MLAT time.
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    EvictedAddresses evicted_addresses_;
+#endif
     uint32_t last_overflow_log_timestamp_ms_ = 0;
     bool overflow_logged_ = false;
 

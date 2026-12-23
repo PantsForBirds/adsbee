@@ -1444,6 +1444,9 @@ bool UATAircraft::ApplyUATADSBAuxiliaryStateVector(
 
 void AircraftDictionary::Init() {
     dict.clear();  // Remove all aircraft from the unordered map.
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    evicted_addresses_.Clear();
+#endif
 }
 
 uint32_t AircraftDictionary::TakeOverflowEvictionsToLog(uint32_t timestamp_ms) {
@@ -1467,6 +1470,9 @@ void AircraftDictionary::Update(uint32_t timestamp_ms) {
 
 #ifdef SWARM_RECORDING
     uint16_t num_swarm_aircraft = 0;
+#endif
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    evicted_addresses_.RemoveExpired(timestamp_ms);
 #endif
     baro_altitude.Clear();
     // Iterate over each key-value pair in the unordered_map. Prune if stale, update metrics if still fresh.
@@ -2028,6 +2034,17 @@ bool AircraftDictionary::RepeatsAsUncorrectedAddress(uint32_t address, uint32_t 
 bool AircraftDictionary::IngestDecodedModeSPacket(DecodedModeSPacket& packet) {
     // Check validity and record stats.
     int16_t source = packet.raw.source;
+
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    if (packet.is_address_parity && !packet.is_valid && !ContainsAircraft(packet.icao_address) &&
+        evicted_addresses_.Refresh(packet.icao_address, get_time_since_boot_ms())) {
+        packet.is_valid = true;
+        if (dict.size() >= kMaxNumAircraft) {
+            // Forwarded, but the aircraft doesn't push another one out again.
+            packet.raw.flags |= RawModeSPacket::kFlagSkipAircraftDictionary;
+        }
+    }
+#endif
 
     if (packet.is_valid && packet.num_corrected_bits > 0) {
         if (!AcceptCorrectedExtendedSquitter(packet)) {
@@ -2735,6 +2752,11 @@ bool AircraftDictionary::RemoveOldestAircraft() {
     if (lowest_aircraft_entry == &oldest_it->second) {
         lowest_aircraft_entry = nullptr;
     }
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    if (oldest_it->first <= 0xFFFFFF) {  // Mode S with an ICAO address: the UID is the address.
+        evicted_addresses_.Add(oldest_it->first, static_cast<uint32_t>(lowest_rank), get_time_since_boot_ms());
+    }
+#endif
     dict.erase(oldest_it);
     return true;
 }
