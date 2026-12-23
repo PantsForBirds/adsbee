@@ -102,6 +102,22 @@ TEST(MAVLinkUtils, HeartbeatFrameMAVLink1) {
     EXPECT_EQ(memcmp(buf, expected, sizeof(expected)), 0);
 }
 
+// Each feed slot is a MAVLink channel with a version and sequence number of its own.
+TEST(MAVLinkUtils, EveryFeedSlotHasItsOwnChannel) {
+    static constexpr uint16_t kNumSlots = SettingsManager::Settings::kMaxNumFeeds;
+    static_assert(MAVLINK_COMM_NUM_BUFFERS == kNumSlots);
+    for (uint16_t slot = 0; slot < kNumSlots; slot++) {
+        ASSERT_EQ(mavlink_get_channel_status(slot), mavlink_get_channel_status(0) + slot);
+        mavlink_set_proto_version(slot, slot % 2 + 1);
+        mavlink_get_channel_status(slot)->current_tx_seq = slot;
+    }
+    for (uint16_t slot = 0; slot < kNumSlots; slot++) {
+        EXPECT_EQ(mavlink_get_proto_version(slot), slot % 2 + 1u);
+        EXPECT_EQ(mavlink_get_channel_status(slot)->current_tx_seq, slot);
+        EXPECT_EQ(mavlink_get_channel_status(slot)->signing, nullptr);
+    }
+}
+
 // Values marked invalid are flagged as such (issue #470).
 TEST(MAVLinkUtils, ModeSValidityFlags) {
     ModeSAircraft aircraft;

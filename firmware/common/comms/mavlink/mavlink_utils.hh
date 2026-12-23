@@ -1,8 +1,18 @@
 #pragma once
 
 #include "aircraft_dictionary.hh"
-#include "mavlink.h"
+#include "settings.hh"
 #include "stdint.h"
+
+// mavlink.h keeps the version, sequence number and signing state of each channel in an array, of 4 by default, and
+// doesn't check the index. CommsManager::ReportMAVLINK() uses the report sink as the channel: a feed slot on the ESP32,
+// a serial interface elsewhere.
+#if defined(ON_PICO) || defined(ON_TI)
+#define MAVLINK_COMM_NUM_BUFFERS SettingsManager::kNumSerialInterfaces
+#else
+#define MAVLINK_COMM_NUM_BUFFERS SettingsManager::Settings::kMaxNumFeeds
+#endif
+#include "mavlink.h"
 
 // HEARTBEAT.mavlink_version: always 3 for both MAVLink 1 and 2 (the start byte carries the framing version).
 static constexpr uint8_t kMAVLINKHeartbeatMavlinkVersion = 3;
