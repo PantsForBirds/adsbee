@@ -753,6 +753,12 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
     uint16_t& uid_index = (mavlink_version == 1) ? mavlink1_report_uid_index_ : mavlink2_report_uid_index_;
     bool& round_active = (mavlink_version == 1) ? mavlink1_round_active_ : mavlink2_round_active_;
 
+    // The sink is the MAVLink channel, so every sink needs its channel state.
+#ifdef ON_ESP32
+    static_assert(MAVLINK_COMM_NUM_BUFFERS >= SettingsManager::Settings::kMaxNumFeeds);
+#else
+    static_assert(MAVLINK_COMM_NUM_BUFFERS >= SettingsManager::kNumSerialInterfaces);
+#endif
     // Always refresh the protocol version before any send (idempotent).
     for (uint16_t i = 0; i < num_sinks; i++) {
         mavlink_set_proto_version(sinks[i], mavlink_version);
