@@ -45,3 +45,22 @@ Datasheets are available on GitHub:
 
 - [ADSBee 1090 Web Console](https://adsbee.aero/console/1090): terminal, settings, firmware updates and a live map in the browser, over USB (Chrome or Edge) or the network ([source](https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1090_console/README.md))
 - [Building the firmware](https://github.com/PantsForBirds/adsbee/blob/main/firmware/README.md)
+
+## Health string { #health-string }
+
+`AT+HS?` answers with one short line that says how your ADSBee is doing. Paste it into a message when you ask for help: it holds no receiver ID, serial number, position, network name or address.
+
+Send `AT+HS?` over USB, a serial port or the **Console** tab of the ADSBee's web page. To read the answer, paste it into **Health String** in the [ADSBee 1090 Web Console](https://adsbee.aero/console/1090), or run [`health_string.py`](https://github.com/PantsForBirds/adsbee/blob/main/firmware/scripts/health_string/health_string.py):
+
+```
+$ python3 health_string.py HS=A2W691CMwiiZhRIIJ0B7f0_NnH08X3H0e0E7LJ8ZG
+LOOK HERE: The Wi-Fi signal is weak (-86 dBm).
+LOOK HERE: Feeds not connected: 1, 5.
+LOOK HERE: Feeds connected, but nothing sent: 6.
+...
+```
+
+- It covers reception over the last 30 to 60 seconds, aircraft, trigger level, processor load, the ESP32 and the sub-GHz radio, the network, every feed, Remote ID, GNSS, and the cause of the last start.
+- `LOOK HERE` lines name what needs attention. Without any, it says `OK`.
+- It works while the ESP32 doesn't answer (over USB or a serial port), and reading it changes nothing.
+- The last character is a check, so a damaged string is refused.

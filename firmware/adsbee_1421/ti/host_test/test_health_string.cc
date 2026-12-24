@@ -164,19 +164,19 @@ TEST(HealthString, WritesTheDecodersVectors) {
 }
 
 TEST(HealthString, StepsAreExactWhenSmallAndNeverMoreThanAQuarterApart) {
-    for (uint32_t v = 0; v < 8; v++) EXPECT_EQ(HealthReport::Steps(v), v);
+    for (uint32_t v = 0; v < 8; v++) EXPECT_EQ(HealthString::Steps(v), v);
     uint32_t start = 8;
     for (uint32_t v = 9; v < 200000; v++) {
-        const uint32_t code = HealthReport::Steps(v), before = HealthReport::Steps(v - 1);
+        const uint32_t code = HealthString::Steps(v), before = HealthString::Steps(v - 1);
         ASSERT_TRUE(code == before || code == before + 1) << v;
         if (code != before) {
             EXPECT_LE(v - start, start / 4);
             start = v;
         }
     }
-    EXPECT_EQ(HealthReport::Steps(114687), 62u);
-    EXPECT_EQ(HealthReport::Steps(114688), 63u);
-    EXPECT_EQ(HealthReport::Steps(UINT32_MAX), 63u);
+    EXPECT_EQ(HealthString::Steps(114687), 62u);
+    EXPECT_EQ(HealthString::Steps(114688), 63u);
+    EXPECT_EQ(HealthString::Steps(UINT32_MAX), 63u);
 }
 
 class HealthMonitorTest : public ::testing::Test {

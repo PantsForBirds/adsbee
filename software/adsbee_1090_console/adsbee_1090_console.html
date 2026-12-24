@@ -1041,6 +1041,37 @@ body {
     transition: border-color 0.25s ease;
 }
 
+#health-string-container {
+    border-top: 1px solid var(--border-subtle);
+    margin-top: 4px;
+    padding: 4px 1rem 0.5rem;
+}
+
+#health-string-container .metrics-header {
+    padding: 0;
+}
+
+#health-string-input {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 4px 0;
+    padding: 4px 8px;
+    font-family: monospace;
+    background: transparent;
+    color: inherit;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+}
+
+#health-string-report {
+    font: 0.78rem Arial, sans-serif;
+    line-height: 1.4;
+}
+
+#health-string-report .health-look {
+    font-weight: bold;
+}
+
 .device-status {
     text-align: left;
     display: block;
@@ -2286,6 +2317,12 @@ body.dark-mode #map .leaflet-tile-pane {
                         <button id="add-feed-btn" class="add-feed-btn" onclick="FeedEditor.openFirstEmpty()">+ Add</button>
                     </div>
                     <!-- Cards will be dynamically inserted here -->
+                </div>
+                <div id="health-string-container">
+                    <label class="metrics-header" for="health-string-input">Health String</label>
+                    <input type="text" id="health-string-input" placeholder="Paste an AT+HS? answer" spellcheck="false"
+                        autocomplete="off">
+                    <div id="health-string-report" aria-live="polite"></div>
                 </div>
                 <div id="device-status-container" class="device-status">
                     <div class="metrics-header">Device Status</div>
@@ -4374,6 +4411,347 @@ body.dark-mode #map .leaflet-tile-pane {
 })(typeof window !== 'undefined' ? window : globalThis);
     </script>
     <!-- ══ END VENDORED fisb_stations.js ══ -->
+    <!-- ══ BEGIN health string (a copy in JavaScript of firmware/scripts/health_string/health_string.py) ══ -->
+    <script>
+(function (root) {
+    'use strict';
+    // AT+HS?. The same block is in both Web Consoles; test_health_string.mjs beside the Python script checks that all three
+    // say the same.
+    const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+    const RECEIVERS = ['off', 'released', 'fault', 'MODE_S', 'DF17'];
+    const RESET_CAUSES = ['power on', 'reset pin', 'supply dip', 'unknown', 'supply dip', 'clock loss', 'reboot command',
+        'watchdog'];
+    const SUBG_MODES = ['off', 'UAT', 'UAT without uplink', 'ADS-L 868.2 MHz', 'ADS-L 868.4 MHz'];
+    const GNSS = ['off', 'on, no time or position yet', 'on, no fix', 'fix'];
+    const BOARDS = ['unknown board', 'ADSBee 1090', 'ADSBee 1090U', 'ADSBee 1090U Indoor PoE Feeder', 'ADSBee m1090',
+        'ADSBee m1090 Eval Board', 'GS3M PoE', 'ADSBee Winglet'];
+    const START_CAUSES = ['unknown', 'power on', 'reset pin', 'reboot command or update', 'watchdog', 'crash',
+        'crash of core 1'];
+    const ESP32_RESETS = ['unknown', 'power on or cut by the ADSBee', 'by itself, as after new settings', 'crash',
+        'watchdog', 'supply dip', 'other'];
+    const LINKS = ['off', 'not connected', 'connected, no IP address', 'connected'];
+    const SERVICES = ['off', 'running', 'paused, not enough memory', 'on but not running'];
+    const FEEDS = ['off', 'not connected', 'connected, nothing sent', 'sending', 'sending, some messages dropped'];
+    const SUBG_MODES_1090 = ['UAT', 'ADS-L 868.2 MHz', 'ADS-L 868.4 MHz'];
+    const PACKET_US = 133;  // The LR2021 receives nothing else for this long after each packet starts.
+
+    // Middle of the range that a step code stands for.
+    function stepValue(code, bits = 3) {
+        if (code < 2 ** bits) return code;
+        const shift = Math.floor(code / 2 ** (bits - 1)) - 1;
+        return (code - shift * 2 ** (bits - 1)) * 2 ** shift + (2 ** shift - 1) / 2;
+    }
+
+    function crc6(digits) {
+        let crc = 0x3F;
+        for (const digit of digits) {
+            crc ^= digit;
+            for (let i = 0; i < 6; i++) crc = crc & 0x20 ? (crc << 1 ^ 0x03) & 0x3F : crc << 1;
+        }
+        return crc;
+    }
+
+    const level = (code) => code === 63 ? null : code * 2 - 120;
+    const share = (code) => code === 63 ? null : Math.floor(code * 100 / 62 + 0.5);
+
+    function version(d) {
+        const code = d[1] << 12 | d[2] << 6 | d[3];
+        return { major: code >> 15, minor: code >> 10 & 31, patch: code >> 5 & 31, rc: code & 31 };
+    }
+
+    function decode1421(d) {
+        return {
+            ...version(d),
+            receiver: d[4] >> 3, boost: d[4] & 7, gain: d[5] >> 2, gnss: d[5] & 3, reset: d[6] >> 3, subgMode: d[6] & 7,
+            uptimeS: stepValue(d[7] << 6 | d[8], 8), packets: stepValue(d[9]) / 10, validPercent: share(d[10]),
+            extendedSquitters: stepValue(d[11]) / 10,
+            strongestDbm: level(d[12]), averageDbm: level(d[13]), noiseDbm: level(d[14]),
+            framesLost: stepValue(d[15]) / 10, radioRestarts: stepValue(d[16]), flags: d[17],
+            aircraft: d[18] === 63 ? 400 : stepValue(d[18]), listFull: d[18] === 63, withPosition: stepValue(d[19]),
+            outputDropped: stepValue(d[20]) / 10, subgPackets: stepValue(d[21]) / 10, maxLoopMs: stepValue(d[22]) / 10,
+            temperatureC: d[23] * 3 - 63, receiverStartTemperatureC: d[24] * 3 - 63, minSupplyMv: d[25] * 40 + 1600,
+        };
+    }
+
+    function decode1090(d) {
+        const revision = (d[4] & 3) << 3 | d[5] >> 3;
+        const feeds = d[26] << 18 | d[27] << 12 | d[28] << 6 | d[29];
+        return {
+            ...version(d),
+            board: d[4] >> 2, revision: revision ? String.fromCharCode(64 + revision) : '', boardFlags: d[5] & 7,
+            start: d[6] >> 3, receiverOn: d[6] >> 2 & 1, learning: d[6] >> 1 & 1,
+            uptimeS: stepValue(d[7] << 6 | d[8], 8), validPackets: stepValue(d[9]) / 10, validPercent: share(d[10]),
+            extendedSquitters: stepValue(d[11]) / 10,
+            strongestDbm: level(d[12]), averageDbm: level(d[13]), noiseDbm: level(d[14]),
+            triggerOffsetMv: d[15] * 25, comparatorPercent: stepValue(d[16]) / 10,
+            packetLosses: stepValue(d[17]) / 10, core0Percent: d[18] * 2, core1Percent: d[19] * 2,
+            esp32: d[20] >> 3, esp32Reset: d[20] & 7, esp32Restarts: stepValue(d[21]), esp32S: stepValue(d[22]),
+            esp32HeapKb: stepValue(d[23]),
+            wifi: d[24] >> 4, ethernet: d[24] >> 2 & 3, wifiAp: d[24] >> 1 & 1, networkTime: d[24] & 1, wifiDbm: level(d[25]),
+            feeds: Array.from({ length: 10 }, (_, i) => Math.floor(feeds / 5 ** i) % 5),
+            feedMessagesDropped: stepValue(d[30]) / 10,
+            remoteIdRx: d[31] >> 4, remoteIdTx: d[31] >> 2 & 3, bluetooth: d[31] & 3,
+            subg: d[32] >> 3, subgMode: d[32] & 7, subgRestarts: stepValue(d[33]), subgPackets: stepValue(d[34]) / 10,
+            gnss: d[35] >> 4, timeFlags: d[35] & 15,
+            aircraft: d[36] === 63 ? 400 : stepValue(d[36]), listFull: d[36] === 63, withPosition: stepValue(d[37]),
+            flags: d[38], temperatureC: d[39] * 3 - 63,
+        };
+    }
+
+    // {kind: format character, fields} of one string, with or without its "HS=". Throws if it can't be read.
+    function decode(text) {
+        const match = text.match(/(?:^|HS=|\s)([0-9A-Za-z_-]{20,})\s*$/);
+        if (!match) throw new Error('Not a health string.');
+        const string = match[1], kind = string[0];
+        if (!Object.hasOwn(FORMATS, kind)) {
+            const newest = /[0-9]/.test(kind) ? '1' : 'A';
+            if (/[0-9A-Z]/.test(kind) && kind > newest) {
+                throw new Error('Newer format (' + kind + '): get the current decoder.');
+            }
+            throw new Error('Unknown format (' + kind + ').');
+        }
+        const format = FORMATS[kind];
+        const d = [...string].map((c) => DIGITS.indexOf(c));
+        if (string.length !== format.length) {
+            throw new Error('Damaged: expected ' + format.length + ' characters, got ' + string.length + '.');
+        }
+        if (crc6(d.slice(0, -1)) !== d[d.length - 1] || !format.valid(d)) {
+            throw new Error('Damaged: the check character doesn\'t match.');
+        }
+        return { kind, fields: format.fields(d) };
+    }
+
+    // Two digits are as good as the steps are.
+    function number(value) {
+        if (value < 10) return String(Math.floor(value * 10 + 0.5) / 10);
+        const unit = 10 ** (String(Math.floor(value)).length - 2);
+        return (Math.floor(value / unit + 0.5) * unit).toLocaleString('en-US');
+    }
+
+    function duration(seconds) {
+        const minutes = Math.floor(seconds / 60);
+        if (minutes < 1) return Math.floor(seconds) + ' s';
+        if (minutes < 60) return minutes + ' min';
+        if (minutes < 48 * 60) return Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min';
+        return Math.floor(minutes / 1440) + ' days ' + Math.floor(minutes % 1440 / 60) + ' h';
+    }
+
+    const dbm = (value) => value === null ? 'none' : value + ' dBm';
+    const firmware = (h) => 'Firmware ' + h.major + '.' + h.minor + '.' + h.patch + (h.rc ? '-rc' + h.rc : '');
+
+    // {look: things to look at, lines: sentences}
+    function explain1421(h) {
+        const look = [];
+        const receiving = h.receiver >= 3;
+        const busy = Math.min(99, Math.floor(h.packets * PACKET_US / 10000 + 0.5));
+        if (h.receiver === 0) look.push('The 1090 MHz receiver is off (AT+RX_ENABLE).');
+        else if (h.receiver === 1) look.push('The 1090 MHz radio is released to another host (AT+LR_ENABLE or SYNC).');
+        else if (h.receiver === 2) look.push('The 1090 MHz radio isn\'t receiving. The module keeps restarting it.');
+        else if (h.packets < 1) look.push('Deaf: almost nothing received. Check the antenna and the gain.');
+        else if (h.extendedSquitters === 0 && h.validPercent <= 10) {
+            look.push('Only noise received, no aircraft. Check the antenna and the gain.');
+        } else if (h.validPercent <= 10) {
+            look.push('Only ' + h.validPercent + '% of what the receiver picks up is valid.');
+        }
+        if (receiving && h.noiseDbm !== null && h.noiseDbm >= -85 && !(h.gain > 0 && h.gain < 10)) {
+            look.push('Interference: the noise level is ' + h.noiseDbm + ' dBm, normally about -100 dBm.');
+        }
+        if (receiving && busy >= 35) {
+            look.push('Swamped: the receiver is busy about ' + busy + '% of the time and misses messages.');
+        }
+        if (h.framesLost > 0) look.push('Packets are being lost inside the module.');
+        if (receiving && h.gain > 0 && h.gain < 10) {
+            look.push('The gain is set low (' + h.gain + '). AUTO or 13 receives more.');
+        }
+        if (h.listFull) {
+            look.push('The aircraft list is full, so aircraft are dropped.' +
+                (h.receiver === 3 ? ' AT+R1090_PREAMBLE=DF17 keeps it to aircraft with ADS-B.' : ''));
+        }
+        if (h.outputDropped > 0) {
+            look.push('The console is too slow for the output: raise AT+BAUD_RATE or choose a smaller protocol.');
+        }
+        if (h.flags & 8) look.push('The 1090 MHz radio restarted in the last minute.');
+        if (h.uptimeS < 600) {
+            look.push('The module started only ' + duration(h.uptimeS) + ' ago (' + RESET_CAUSES[h.reset] + ').');
+        } else if ([2, 4, 5, 7].includes(h.reset)) {
+            look.push('The cause of the last start was: ' + RESET_CAUSES[h.reset] + '.');
+        }
+        if (receiving && Math.abs(h.temperatureC - h.receiverStartTemperatureC) >= 30) {
+            look.push('The radio last calibrated at ' + h.receiverStartTemperatureC + ' C and it is now ' +
+                h.temperatureC + ' C: send AT+LR_ENABLE=0, then AT+LR_ENABLE=1.');
+        }
+        if (h.minSupplyMv < 1900) look.push('The supply is low.');
+        if (h.maxLoopMs >= 50) look.push('The module stalled for ' + number(h.maxLoopMs) + ' ms.');
+
+        const lines = [firmware(h) + ', running for ' + duration(h.uptimeS) + ', last start: ' + RESET_CAUSES[h.reset] + '.'];
+        if (receiving) {
+            lines.push('1090 MHz: ' + RECEIVERS[h.receiver] + ', gain ' + (h.gain || 'AUTO') + ', boost ' + h.boost + '.');
+            lines.push('Received per second: ' + number(h.packets) + ' packets' +
+                (h.validPercent === null ? '' : ' (' + h.validPercent + '% valid)') + ', ' +
+                number(h.extendedSquitters) + ' ADS-B messages. Busy ' + busy + '% of the time.');
+            lines.push('Levels: strongest ' + dbm(h.strongestDbm) + ', average ' + dbm(h.averageDbm) + ', noise ' +
+                dbm(h.noiseDbm) + '.');
+        } else {
+            lines.push('1090 MHz: ' + RECEIVERS[h.receiver] + '.');
+        }
+        lines.push('Aircraft: ' + (h.listFull ? 'list full (400)' : number(h.aircraft)) + ', ' + number(h.withPosition) +
+            ' with a position.' + (h.flags & 2 && !h.listFull ? ' The list was full before.' : ''));
+        lines.push('Sub-GHz: ' + (SUBG_MODES[h.subgMode] || 'mode ' + h.subgMode) +
+            (h.subgMode ? ', ' + number(h.subgPackets) + ' packets per second' : '') + '.' +
+            (h.flags & 16 ? ' It has restarted.' : ''));
+        lines.push('Since the start: ' + number(h.radioRestarts) + ' radio restarts, packets lost: ' +
+            (h.flags & 1 ? 'yes' : 'no') + ', output dropped: ' + (h.flags & 4 ? 'yes' : 'no') + '.');
+        lines.push('Chip ' + h.temperatureC + ' C (' + h.receiverStartTemperatureC +
+            ' C when the radio last calibrated), lowest supply ' + (h.minSupplyMv / 1000).toFixed(2) + ' V, longest pause ' +
+            number(h.maxLoopMs) + ' ms, GNSS ' + GNSS[h.gnss] + '.');
+        return { look, lines };
+    }
+
+    // What is wrong with it, or null.
+    function coprocessor(name, state, seconds) {
+        if (state === 2) return 'The ' + name + ' didn\'t start, so it is turned off until the next restart.';
+        if (state === 3) return 'The ' + name + ' has not answered since the ADSBee started.';
+        if (state === 4) {
+            return 'The ' + name + ' isn\'t answering' + (seconds ? ' (last answer ' + duration(seconds) + ' ago)' : '') + '.';
+        }
+        return null;
+    }
+
+    // The feeds in this state, numbered as in AT+FEED.
+    function feedNumbers(h, state) {
+        return h.feeds.flatMap((feed, i) => feed === state ? [i] : []).join(', ');
+    }
+
+    function explain1090(h) {
+        const look = [];
+        const esp32Up = h.esp32 === 5;
+        const receiving = h.validPackets > 0;
+        if (!h.receiverOn) look.push('The 1090 MHz receiver is off (AT+RX_ENABLE).');
+        else if (!receiving) look.push('Deaf: no valid packets on 1090 MHz. Check the antenna.');
+        else if (h.extendedSquitters === 0) look.push('No ADS-B messages, only other packets. Check the antenna.');
+        if (h.receiverOn && h.triggerOffsetMv > 900) {
+            look.push('The trigger level is set high (' + h.triggerOffsetMv +
+                ' mV): weak aircraft are missed. See AT+TL_OFFSET.');
+        }
+        if (h.packetLosses > 0) look.push('Packets are being lost inside the receiver: its queues run full.');
+        if (h.core0Percent >= 90 || h.core1Percent >= 90) {
+            look.push('The processor is at its limit (' + h.core0Percent + '% and ' + h.core1Percent + '%).');
+        }
+        if (h.listFull) look.push('The aircraft list is full, so aircraft are dropped.');
+        const esp32Problem = coprocessor('ESP32 (network and web page)', h.esp32, h.esp32S);
+        if (esp32Problem) look.push(esp32Problem);
+        if ((h.esp32 > 1 && h.esp32Restarts >= 3) || (h.esp32Restarts > 0 && esp32Up && h.esp32S < 600)) {
+            look.push('ESP32 restarts since the ADSBee started: ' + number(Math.floor(h.esp32Restarts)) +
+                (esp32Up ? ', last ' + duration(h.esp32S) + ' ago (' + ESP32_RESETS[h.esp32Reset] + ')' : '') + '.');
+        }
+        if (h.boardFlags & 2) look.push('The ESP32 doesn\'t find its PSRAM (extra memory), which this board has.');
+        if (esp32Up) {
+            if (h.esp32HeapKb > 0 && h.esp32HeapKb < 30) {
+                look.push('The ESP32 is short of memory: down to ' + number(h.esp32HeapKb) + ' kB.');
+            }
+            const online = h.wifi === 3 || h.ethernet === 3;
+            if ((h.wifi || h.ethernet) && !online) {
+                look.push('No network: Wi-Fi ' + LINKS[h.wifi] + ', Ethernet ' + LINKS[h.ethernet] + '.');
+            }
+            if (h.wifi === 3 && h.wifiDbm !== null && h.wifiDbm <= -80) {
+                look.push('The Wi-Fi signal is weak (' + h.wifiDbm + ' dBm).');
+            }
+            if (h.feeds.includes(1)) look.push('Feeds not connected: ' + feedNumbers(h, 1) + '.');
+            if (receiving && h.feeds.includes(2)) {
+                look.push('Feeds connected, but nothing sent: ' + feedNumbers(h, 2) + '.');
+            }
+            if (h.feeds.includes(4)) {
+                look.push('Feeds that drop messages: ' + feedNumbers(h, 4) +
+                    '. The network is too slow, or the ESP32 is short of memory.');
+            }
+            for (const [name, service] of [['Remote ID receive', h.remoteIdRx], ['Remote ID transmit', h.remoteIdTx],
+                ['Bluetooth output', h.bluetooth]]) {
+                if (service >= 2) look.push(name + ' is ' + SERVICES[service] + '.');
+            }
+        }
+        const subgProblem = coprocessor('sub-GHz radio (CC1312)', h.subg, 0);
+        if (subgProblem) look.push(subgProblem);
+        if (h.flags & 16) look.push('The sub-GHz radio restarted in the last minute.');
+        if (h.uptimeS < 600) {
+            look.push('The ADSBee started only ' + duration(h.uptimeS) + ' ago (' + START_CAUSES[h.start] + ').');
+        } else if (h.start >= 4) {
+            look.push('The cause of the last start was: ' + START_CAUSES[h.start] + '.');
+        }
+        if (h.temperatureC >= 75) look.push('The chip is hot (' + h.temperatureC + ' C).');
+
+        const lines = [BOARDS[h.board] + (h.revision ? ' rev ' + h.revision : '') + (h.boardFlags & 1 ? ' with PSRAM' : '') +
+            '. ' + firmware(h) + ', running for ' + duration(h.uptimeS) + ', last start: ' + START_CAUSES[h.start] + '.' +
+            (h.flags & 32 ? ' It crashed since power-on.' : '')];
+        if (h.receiverOn) {
+            lines.push('Received on 1090 MHz per second: ' + number(h.validPackets) + ' valid packets' +
+                (h.validPercent === null ? '' : ' (' + h.validPercent + '% of those that looked like one)') + ', ' +
+                number(h.extendedSquitters) + ' ADS-B messages.');
+            lines.push('Levels: strongest ' + dbm(h.strongestDbm) + ', average ' + dbm(h.averageDbm) + ', noise ' +
+                dbm(h.noiseDbm) + '. Trigger ' + h.triggerOffsetMv + ' mV above the noise' +
+                (h.learning ? ' (learning)' : '') + ', which passes it ' + number(h.comparatorPercent) + '% of the time.' +
+                (h.boardFlags & 4 ? ' Bias tee on.' : ''));
+        } else {
+            lines.push('1090 MHz: off.');
+        }
+        lines.push('Aircraft: ' + (h.listFull ? 'list full (400)' : number(h.aircraft)) + ', ' + number(h.withPosition) +
+            ' with a position.' + (h.flags & 2 && !h.listFull ? ' The list was full before.' : ''));
+        if (h.esp32 < 2) {
+            lines.push('ESP32: ' + (h.esp32 === 0 ? 'not fitted' : 'off') + '.');
+        } else {
+            lines.push('ESP32: ' +
+                (esp32Up ? 'running for ' + (h.esp32S > 114688 ? 'more than 31 h' : duration(h.esp32S)) + ', ' : '') +
+                'restarts: ' + number(Math.floor(h.esp32Restarts)) + ', last start: ' + ESP32_RESETS[h.esp32Reset] +
+                ', about ' + number(h.esp32HeapKb) + ' kB of memory free at the lowest.');
+            lines.push((esp32Up ? '' : 'Last known: ') + 'Wi-Fi ' + LINKS[h.wifi] +
+                (h.wifiDbm === null ? '' : ' (' + h.wifiDbm + ' dBm)') + ', access point ' + (h.wifiAp ? 'on' : 'off') +
+                ', Ethernet ' + LINKS[h.ethernet] + '. Feeds: ' +
+                ([1, 2, 3, 4].filter((state) => h.feeds.includes(state))
+                    .map((state) => feedNumbers(h, state) + ' ' + FEEDS[state]).join('; ') || 'none on') + '.');
+            lines.push('Remote ID receive ' + SERVICES[h.remoteIdRx] + ', transmit ' + SERVICES[h.remoteIdTx] +
+                '. Bluetooth output ' + SERVICES[h.bluetooth] + '.');
+        }
+        if (h.subg < 2) {
+            lines.push('Sub-GHz: ' + (h.subg === 0 ? 'not fitted' : 'off') + '.');
+        } else {
+            lines.push('Sub-GHz: ' + (SUBG_MODES_1090[h.subgMode] || 'mode ' + h.subgMode) + ', ' + number(h.subgPackets) +
+                ' packets per second, restarts: ' + number(Math.floor(h.subgRestarts)) + '.');
+        }
+        const inStep = [[8, 'GNSS'], [4, 'sub-GHz'], [2, 'Remote ID']].filter(([bit]) => h.timeFlags & bit);
+        lines.push('GNSS ' + GNSS[h.gnss] + '. Receiver position ' + (h.timeFlags & 1 ? 'known' : 'unknown') +
+            '. Clocks in step with 1090 MHz: ' + (inStep.map(([, name]) => name).join(', ') || 'none') +
+            '. Network time: ' + (h.networkTime ? 'yes' : 'no') + '.');
+        const yes = (bit) => h.flags & bit ? 'yes' : 'no';
+        lines.push('Processor load ' + h.core0Percent + '% and ' + h.core1Percent + '%, chip ' + h.temperatureC +
+            ' C. Since the start: packets lost: ' + yes(1) + ', serial output dropped: ' + yes(4) +
+            ', feed messages dropped: ' + yes(8) + '.');
+        return { look, lines };
+    }
+
+    // By format character: the 1421 counts in digits, the 1090 in capital letters.
+    const FORMATS = {
+        1: { length: 27, fields: decode1421, valid: (d) => d[4] >> 3 < RECEIVERS.length, explain: explain1421 },
+        A: {
+            length: 41, fields: decode1090, explain: explain1090,
+            valid: (d) => d[4] >> 2 < BOARDS.length && d[6] >> 3 < START_CAUSES.length && d[20] >> 3 < 6 && d[32] >> 3 < 6,
+        },
+    };
+
+    function report(text) {
+        try {
+            const { kind, fields } = decode(text);
+            const { look, lines } = FORMATS[kind].explain(fields);
+            return [...(look.length ? look.map((item) => 'LOOK HERE: ' + item) : ['OK']), ...lines].join('\n');
+        } catch (error) {
+            return 'CAN\'T READ: ' + error.message;
+        }
+    }
+
+    const api = { decode, report };
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+    else root.HealthString = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+    </script>
+    <!-- ══ END health string ══ -->
     <!-- ══ BEGIN VENDORED Leaflet 1.9.4 JS ══
          Source: https://unpkg.com/leaflet@1.9.4/dist/leaflet.js (BSD-2-Clause,
          (c) 2010-2023 Vladimir Agafonkin, (c) 2010-2011 CloudMade).
@@ -5856,8 +6234,33 @@ function makeRxEnableEntry() {
                 const um = t.match(/^UPTIME=(\d+)$/);
                 if (um) serialStatus.setUptime(Number(um[1]));
                 if (/^GNSS_FIX=/.test(t)) serialStatus.updateGnssFromLine(t);
+                if (/^HS=\S+$/.test(t)) healthPanel.show(t);
                 appendToTerminal(line + '\n');
             }
+        };
+
+        // Decodes a health string pasted into the box, or read with AT+HS? in the terminal.
+        const healthPanel = {
+            init() {
+                this.input = document.getElementById('health-string-input');
+                this.input.addEventListener('input', () => this._render());
+            },
+
+            show(text) {
+                this.input.value = text;
+                this._render();
+            },
+
+            _render() {
+                const text = this.input.value.trim();
+                document.getElementById('health-string-report').replaceChildren(
+                    ...(text ? HealthString.report(text).split('\n') : []).map((line) => {
+                        const div = document.createElement('div');
+                        div.className = /^(OK$|LOOK HERE|CAN'T READ)/.test(line) ? 'health-look' : '';
+                        div.textContent = line;
+                        return div;
+                    }));
+            },
         };
 
         // ─── Serial status cards ─────────────────────────────────────────────────
@@ -10188,6 +10591,7 @@ class Settings1090Transport {
         let firmwareCheck = null;
         document.addEventListener('DOMContentLoaded', () => {
             connectionManager.init();
+            healthPanel.init();
             labelScanner.init();
             const uploader = new FirmwareUploader();
             new SettingsManager();

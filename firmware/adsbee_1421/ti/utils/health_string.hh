@@ -1,16 +1,15 @@
 #pragma once
 // AT+HS?: receiver health in 27 characters, for downlinks that cost per byte. Decoders:
 // firmware/scripts/health_string/health_string.py and the ADSBee 1421 Web Console.
-//
-// Rules for changes: a field never moves or changes its meaning. New fields go before the check character and the
-// format character goes up by one, so an older decoder says "newer format". Another product takes its own format
-// character. Update both decoders and vectors.txt (host_test/test_health_string.cc) in the same change.
+// Rules for changes: common/utils/health_string_writer.hh. host_test/test_health_string.cc writes vectors.txt.
 #include <cstdint>
+
+#include "utils/health_string_writer.hh"
 
 struct HealthReport {
     static constexpr char kFormat = '1';
     static constexpr uint16_t kNumChars = 27;
-    static constexpr int16_t kNoLevel = INT16_MIN;
+    static constexpr int16_t kNoLevel = HealthString::kNoLevel;
     static constexpr uint8_t kNoShare = 255;
 
     enum Receiver : uint8_t { kOff = 0, kReleased, kFault, kModeS, kDF17 };  // kReleased: AT+LR_ENABLE=0 or SYNC.
@@ -52,18 +51,13 @@ struct HealthReport {
 
     // Writes kNumChars characters and a null terminator.
     void Encode(char* out) const {
-        Writer w{out};
-        *w.out++ = kFormat;
-        w.crc = CRC6(kCRCInit, Digit(kFormat));
-        w.Put(Clamp(version_major, 7) << 3 | Clamp(version_minor, 31) >> 2);
-        w.Put((Clamp(version_minor, 31) & 3) << 4 | Clamp(version_patch, 31) >> 1);
-        w.Put((Clamp(version_patch, 31) & 1) << 5 | Clamp(version_rc, 31));
+        using namespace HealthString;
+        Writer w(out, kFormat);
+        w.PutVersion(version_major, version_minor, version_patch, version_rc);
         w.Put(receiver << 3 | Clamp(rx_boost, 7));
         w.Put(Clamp(gain, 15) << 2 | gnss);
         w.Put(Clamp(reset_cause, 7) << 3 | Clamp(subg_mode, 7));
-        const uint32_t uptime = StepCode<8>(uptime_s, 4095);
-        w.Put(uptime >> 6);
-        w.Put(uptime & 63);
+        w.PutUptime(uptime_s);
         w.Put(Steps(packets));
         w.Put(valid_percent == kNoShare ? 63 : (Clamp(valid_percent, 100) * 62u + 50) / 100);
         w.Put(Steps(extended_squitters));
@@ -81,49 +75,8 @@ struct HealthReport {
         w.Put(Temperature(temperature_c));
         w.Put(Temperature(receiver_start_temperature_c));
         w.Put(min_supply_mv <= 1600 ? 0 : Clamp((min_supply_mv - 1600u) / 40, 63));
-        *w.out++ = kDigits[w.crc];
-        *w.out = '\0';
+        w.Finish();
     }
-
-    // Number to step code: exact up to 2^kBits - 1, then 2^(kBits - 1) steps per doubling. Saturates at max_code.
-    template <uint8_t kBits>
-    static constexpr uint32_t StepCode(uint32_t value, uint32_t max_code) {
-        uint32_t shift = 0;
-        while (value >> shift >= 1u << kBits) shift++;
-        const uint32_t code = (shift << (kBits - 1)) + (value >> shift);
-        return code < max_code ? code : max_code;
-    }
-    static constexpr uint32_t Steps(uint32_t value) { return StepCode<3>(value, 63); }  // Up to 25% per step.
-
-   private:
-    static constexpr const char* kDigits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
-    static constexpr uint8_t kCRCInit = 0x3F;
-
-    static constexpr uint32_t Clamp(uint32_t value, uint32_t max) { return value < max ? value : max; }
-    static constexpr uint8_t Digit(char c) { return static_cast<uint8_t>(c - '0'); }  // Formats 0 to 9.
-    // 2 dB steps from -120 dBm; 63: no level.
-    static constexpr uint32_t Level(int16_t dbm) {
-        if (dbm == kNoLevel) return 63;
-        return dbm <= -120 ? 0 : Clamp(static_cast<uint32_t>(dbm + 121) / 2, 62);
-    }
-    // 3 degree steps from -63 C.
-    static constexpr uint32_t Temperature(int16_t celsius) {
-        return celsius <= -63 ? 0 : Clamp(static_cast<uint32_t>(celsius + 64) / 3, 63);
-    }
-    // CRC-6 (x^6 + x + 1) over the 6-bit digits.
-    static constexpr uint8_t CRC6(uint8_t crc, uint8_t digit) {
-        crc ^= digit;
-        for (uint8_t i = 0; i < 6; i++) crc = static_cast<uint8_t>((crc & 0x20) ? ((crc << 1) ^ 0x03) & 0x3F : crc << 1);
-        return crc;
-    }
-    struct Writer {
-        char* out;
-        uint8_t crc = kCRCInit;
-        void Put(uint32_t digit) {
-            *out++ = kDigits[digit];
-            crc = CRC6(crc, static_cast<uint8_t>(digit));
-        }
-    };
 };
 
 // Rates over the last 30 to 60 s: a finished 30 s block and the one being filled. Reading changes nothing, and neither
@@ -182,20 +135,20 @@ class HealthMonitor {
         const Block &a = previous_, &b = current_;
         const uint32_t duration_ms = a.duration_ms + b.duration_ms;
         const uint32_t packets = a.packets + b.packets;
-        report.packets = Per10s(packets, duration_ms);
+        report.packets = HealthString::Per10s(packets, duration_ms);
         const uint32_t valid = a.valid_packets + b.valid_packets;
         report.valid_percent =
             packets == 0 ? HealthReport::kNoShare : static_cast<uint8_t>(valid >= packets ? 100 : valid * 100 / packets);
-        report.extended_squitters = Per10s(a.extended_squitters + b.extended_squitters, duration_ms);
+        report.extended_squitters = HealthString::Per10s(a.extended_squitters + b.extended_squitters, duration_ms);
         const uint32_t num_levels = a.num_levels + b.num_levels;
         report.strongest_dbm = a.strongest_dbm > b.strongest_dbm ? a.strongest_dbm : b.strongest_dbm;
         report.average_dbm = num_levels == 0 ? HealthReport::kNoLevel
                                              : static_cast<int16_t>((a.level_sum + b.level_sum) /
                                                                     static_cast<int32_t>(num_levels));
-        report.frames_lost = Per10s(a.added[kFramesLost] + b.added[kFramesLost], duration_ms);
+        report.frames_lost = HealthString::Per10s(a.added[kFramesLost] + b.added[kFramesLost], duration_ms);
         report.radio_restarts = since_start_[kRadioRestarts];
-        report.output_dropped = Per10s(a.added[kOutputDropped] + b.added[kOutputDropped], duration_ms);
-        report.subg_packets = Per10s(a.subg_packets + b.subg_packets, duration_ms);
+        report.output_dropped = HealthString::Per10s(a.added[kOutputDropped] + b.added[kOutputDropped], duration_ms);
+        report.subg_packets = HealthString::Per10s(a.subg_packets + b.subg_packets, duration_ms);
         report.max_loop_us = a.max_loop_us > b.max_loop_us ? a.max_loop_us : b.max_loop_us;
         report.min_supply_mv = a.min_supply_mv < b.min_supply_mv ? a.min_supply_mv : b.min_supply_mv;
         report.list_full = a.list_full || b.list_full;
@@ -219,12 +172,6 @@ class HealthMonitor {
         uint16_t min_supply_mv = UINT16_MAX;
         bool list_full = false;
     };
-
-    // Rounded up, so that a single event isn't lost.
-    static uint32_t Per10s(uint32_t count, uint32_t duration_ms) {
-        if (duration_ms == 0) return count;
-        return static_cast<uint32_t>((static_cast<uint64_t>(count) * 10000 + duration_ms - 1) / duration_ms);
-    }
 
     Block previous_, current_;
     uint32_t block_start_ms_ = 0, last_update_ms_ = 0;

@@ -73,6 +73,7 @@ identically in both modes.
 | Feed throughput (msg/s per feed) | ✔ | ✘ — config-only cards, note shown |
 | CPU load / temperatures / ESP32 & Sub-GHz status | ✔ | ✘ — note shown |
 | GNSS fix, uptime, device info/versions | ✔ | ✔ (polled via AT) |
+| Health String: reads an `AT+HS?` answer in plain sentences | ✔ | ✔ |
 
 The receiver metrics, feed rates, and CPU/temperature blocks exist only on the
 `/metrics` WebSocket — the 1090 firmware has no AT command that reports them —
@@ -82,6 +83,10 @@ AT interface *does* provide: `AT+GNSS_FIX?` (5 s — this also keeps the map's
 receiver marker live), `AT+UPTIME?` (10 s), `AT+FEED?` (15 s, configuration
 only), and `AT+DEVICE_INFO?` once per connect. The polls run through a hidden
 AT queue, so the terminal stays clean.
+
+**Health String** (Console tab) works without a receiver: paste an `AT+HS?` answer from anywhere. Typing `AT+HS?` in
+the terminal fills it in. The same block is in the 1421 console and must match
+`firmware/scripts/health_string/health_string.py` (`test_health_string.mjs`).
 
 ## Live Map tab over serial
 
