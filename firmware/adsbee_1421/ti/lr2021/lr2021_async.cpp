@@ -554,6 +554,11 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 if (!async_done_) {
                     return AsyncStillInFlight();
                 }
+                if (drain_state_ != s) {
+                    // An interrupt took the drain on since the snapshot: async_rx_buf_ can hold the packets of the
+                    // FIFO read it posted (FifoReadFromLevelAnswer) instead of the level.
+                    break;
+                }
                 if (!async_ok_) {
                     return EnterDrainError(s, "GetRxFifoLevel response frame failed");
                 }
@@ -662,15 +667,15 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                     last_stat_.command_status != CommandStatus::kOk) {
                     return EnterDrainError(s, "GetAndClearFifoIrqFlags bad command status");
                 }
-                if (tail_rx_buf_[2] & kFifoIrqFlagsResyncMask) {
-                    // Full/Overflow/Underflow may have torn the stream, leaving every subsequent
-                    // 14-byte slice misaligned: flag for the thread-level FIFO flush/realign in
-                    // ADSBee::UpdateLR2021.
-                    fifo_overflow_count = fifo_overflow_count + 1;
-                    fifo_overflow_pending = true;
-                }
                 uintptr_t key = HwiP_disable();
-                if (drain_state_ == s) {
+                if (drain_state_ == s) {  // A chain that stole the drain has checked the flags (HandleIrqLine).
+                    if (tail_rx_buf_[2] & kFifoIrqFlagsResyncMask) {
+                        // Full/Overflow/Underflow may have torn the stream, leaving every subsequent
+                        // 14-byte slice misaligned: flag for the thread-level FIFO flush/realign in
+                        // ADSBee::UpdateLR2021.
+                        fifo_overflow_count = fifo_overflow_count + 1;
+                        fifo_overflow_pending = true;
+                    }
                     EnterBusyWait(DrainState::kIrqCmdWait);
                 }
                 HwiP_restore(key);
