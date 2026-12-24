@@ -431,10 +431,11 @@ void ADSBee::EnterSyncSleep() {
 
     // Re-arm SYNC (DIO_5) as the STANDBY wake source on a FALLING edge (SYNC going low). CC26XX/CC13x4
     // hardware does not support level-triggered GPIO interrupts, so an edge is the only option. The
-    // lost-edge race (host drops SYNC between the GPIO_read below and entering STANDBY) is closed by the
-    // re-check loop: with the interrupt enabled, the edge latches as a pending NVIC interrupt, the
-    // policy's WFI returns immediately, and the loop re-reads LOW and exits. Clear any stale edge first
-    // (setConfig/enableInt don't clear EVFLAGS). SyncPinConfig() picks the pull for the board revision.
+    // lost-edge race (host drops SYNC between the GPIO_read below and entering STANDBY) is closed by
+    // reading SYNC with interrupts masked right before the policy: the edge then stays a pending NVIC
+    // interrupt, the policy's WFI returns immediately, and the loop re-reads LOW and exits. Clear any stale
+    // edge first (setConfig/enableInt don't clear EVFLAGS). SyncPinConfig() picks the pull for the board
+    // revision.
     GPIO_setConfig(bsp.kSyncPin, SyncPinConfig(true));
     GPIO_setCallback(bsp.kSyncPin, SyncLineCallback);
     GPIO_clearInt(bsp.kSyncPin);
@@ -511,7 +512,12 @@ void ADSBee::EnterSyncSleep() {
             // it so the next pass measures the real holder instead of confirming its own echo.
             comms_manager.DrainConsoleTx();
         }
-        PowerCC26XX_standbyPolicy();
+        // Unmasked, the interrupt of an edge after this read would run at once and leave nothing to end STANDBY.
+        const uintptr_t key = HwiP_disable();
+        if (GPIO_read(bsp.kSyncPin) == 1) {
+            PowerCC26XX_standbyPolicy();
+        }
+        HwiP_restore(key);
         policy_returns++;
         FeedWatchdog();
     }
