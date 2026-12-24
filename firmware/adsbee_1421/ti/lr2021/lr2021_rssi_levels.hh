@@ -6,18 +6,16 @@
 
 class LR2021RssiLevels {
    public:
-    // Signal level calibration (Bee Waggler into the m1421 RF input). MODE_S mode (fixed gain) reads 2 dB low and
-    // stops rising near -53 dBm; DF17 mode (AGC) reads 1 dB low and is linear to 0 dBm.
-    static constexpr int16_t kOffsetModeSDb = 2;
-    static constexpr int16_t kOffsetDF17Db = 1;
-    static constexpr int16_t kCeilingModeSDbm = -53;  // A packet at or above it reads this, flagged saturated.
+    // Signal level calibration (Bee Waggler into the m1421 RF input). The receiver runs at a fixed gain: its level
+    // reads 2 dB low and stops rising near -53 dBm.
+    static constexpr int16_t kOffsetDb = 2;
+    static constexpr int16_t kCeilingDbm = -53;  // A packet at or above it reads this, flagged saturated.
 
     // Sets sigs_dbm (and kFlagSigsSaturated) from the patch's level byte (-dBm, uncalibrated).
-    static void SetSignalLevel(RawModeSPacket& raw_packet, uint8_t level_byte, bool df17_mode) {
-        const int16_t dbm =
-            static_cast<int16_t>(-static_cast<int16_t>(level_byte) + (df17_mode ? kOffsetDF17Db : kOffsetModeSDb));
-        if (!df17_mode && dbm >= kCeilingModeSDbm) {
-            raw_packet.sigs_dbm = kCeilingModeSDbm;
+    static void SetSignalLevel(RawModeSPacket& raw_packet, uint8_t level_byte) {
+        const int16_t dbm = static_cast<int16_t>(-static_cast<int16_t>(level_byte) + kOffsetDb);
+        if (dbm >= kCeilingDbm) {
+            raw_packet.sigs_dbm = kCeilingDbm;
             raw_packet.flags |= RawModeSPacket::kFlagSigsSaturated;
         } else {
             raw_packet.sigs_dbm = dbm;

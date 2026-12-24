@@ -85,7 +85,7 @@ class SettingsManager : public GNSSSettingsOptions {
     // How the LR2021 detects 1090 MHz Mode S packets. Stored in flash: renumbering needs a kSettingsVersion bump.
     enum R1090PreambleMode : uint8_t {
         kR1090PreambleModeModeS = 0,  // Whole preamble, fixed gain: every downlink format. Factory default.
-        kR1090PreambleModeDF17 = 1,   // Preamble chips 8-15 + DF17 header bits: DF17 frames only.
+        kR1090PreambleModeDF17 = 1,   // Extended squitters (DF17, DF18): the LR2021 drops other replies early.
         kNumR1090PreambleModes
     };
     static constexpr uint16_t kR1090PreambleModeStrMaxLen = 30;
@@ -178,7 +178,7 @@ class SettingsManager : public GNSSSettingsOptions {
         bool r1090_rx_enabled = true;
         uint32_t watchdog_timeout_sec = kDefaultWatchdogTimeoutSec;
         R1090PreambleMode r1090_preamble_mode = R1090PreambleMode::kR1090PreambleModeModeS;
-        uint8_t r1090_gain = 0;      // 0 = auto AGC, 1..15 manual (13 = max). Default: auto.
+        uint8_t r1090_gain = 0;      // 0 = AUTO (step 13), 1..15 manual (13 = max). Default: AUTO.
         uint8_t r1090_rx_boost = 0;  // LF RX path boost, 0 (off) .. 7 (max).
         // AT+LR_ENABLE: false = LR2021 held in reset with the CC1314-side bus pins parked hi-Z
         // (NSS pull-up; RESET/SCLK/PICO pull-down) so an external host can drive the shared bus.

@@ -143,9 +143,6 @@ bool ADSBee::SetLR2021Enabled(bool enabled) {
 }
 
 void ADSBee::StartMlat() {
-    if (LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_)) {
-        return;
-    }
     if (!lr2021.ConfigMlatSources(true)) {
         CONSOLE_ERROR("ADSBee::StartMlat", "LR2021 refused the MLAT sync event setup; packets stay unstamped.");
         return;
@@ -325,6 +322,7 @@ bool ADSBee::ApplyReceiverConfigInner() {
             return false;
         }
         lr2021_rssi_levels_.Reanchor();  // The reset zeroed the chip's packet count.
+        lr2021_fifo_align_.Reset();
         if (lr2021.SetOokADSB(r1090_preamble_mode_, r1090_gain_, r1090_rx_boost_)) {
             break;
         }
@@ -881,15 +879,15 @@ bool ADSBee::UpdateLR2021() {
         chain_read_parsed = true;
     }
 
-    // FIFO tear hazard observed (level read back full, or a Full/Overflow/Underflow sub-flag seen by
-    // either drain tail): the FIFO byte stream may be torn mid-packet, and
-    // because every read pops whole 14-byte packets, the misalignment would persist forever (every
-    // slice failing CRC -- reception looks dead while the chip-side counters keep climbing). Flush the
-    // FIFO to realign, then clear the (possibly re-latched) FIFO sub-flags and the global IRQ latch so
-    // edge generation recovers. LR_IRQ is disarmed around the sequence so a fresh edge can't start a
-    // chain between the commands; each command's bus lock waits for any in-flight drain/chain to
-    // finish first. Already-staged data is still parsed: slices from before the tear are good, the
-    // rest fail CRC harmlessly.
+    // FIFO tear hazard observed (level read back full, a Full/Overflow/Underflow sub-flag seen by
+    // either drain tail, or packets found shifted by ParseLR2021RxFifo()): the FIFO byte stream may
+    // be torn mid-packet, and because every read pops whole 14-byte packets, the misalignment would
+    // persist forever (every slice failing CRC -- reception looks dead while the chip-side counters
+    // keep climbing). Flush the FIFO to realign, then clear the (possibly re-latched) FIFO sub-flags
+    // and the global IRQ latch so edge generation recovers. LR_IRQ is disarmed around the sequence so
+    // a fresh edge can't start a chain between the commands; each command's bus lock waits for any
+    // in-flight drain/chain to finish first. Already-staged data is still parsed: slices from before
+    // the tear are good, the rest fail CRC harmlessly.
     if (lr2021.fifo_overflow_pending) {
         GPIO_disableInt(bsp.kLR2021IrqPin);
         LR2021::GetAndClearIrqRsp irq_rsp;
@@ -904,6 +902,8 @@ bool ADSBee::UpdateLR2021() {
             lr2021.fifo_overflow_pending = false;
             lr2021_fifo_resync_count++;
             lr2021_rssi_levels_.Reanchor();  // Packets were dropped unread.
+            lr2021_frames_since_valid_ = 0;
+            lr2021_fifo_align_.Reset();
         }  // On failure the flag stays set and the resync is retried next pass.
         BreakMlat(0);
         GPIO_clearInt(bsp.kLR2021IrqPin);
@@ -1032,8 +1032,6 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
                                bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped,
                                const uint8_t* rssi_levels, uint8_t rssi_num_levels, uint8_t rssi_count,
                                bool rssi_count_after_read) {
-    // The FIFO packet length depends on the preamble mode: DF17 mode captures a shorter
-    // remainder because the detector consumed the preamble + DF17 header bits.
     const bool df17_mode = LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_);
     const uint16_t packet_len_bytes = LR2021::GetOokRxPacketLenBytes(r1090_preamble_mode_);
     uint16_t num_packets = packet_len_bytes ? (rx_len_bytes / packet_len_bytes) : 0;
@@ -1044,6 +1042,14 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         busy_reads_left_--;
     }
     packet_decoder.receiver_busy = busy_reads_left_ > 0;
+    // Frames that all fail their CRC: have extra bytes in the FIFO shifted the packets? The flush realigns it. Without
+    // this the validity watchdog (UpdateLR2021) would only act after kMaxFramesWithoutValid frames.
+    if (lr2021_frames_since_valid_ < LR2021FifoAlign::kMinFramesWithoutValid || lr2021.fifo_overflow_pending) {
+        lr2021_fifo_align_.Reset();
+    } else if (lr2021_fifo_align_.FindFrameOffset(rx_buf, num_packets * packet_len_bytes, df17_mode) > 0) {
+        lr2021_fifo_shift_count++;
+        lr2021.fifo_overflow_pending = true;
+    }
     if (rssi_levels == nullptr && lr2021.rssi_patch_loaded()) {
         lr2021_rssi_missing_count += num_packets;  // The read's levels did not come (chain aborted, check failed).
     }
@@ -1054,9 +1060,7 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
 
         uint32_t rx_word_buf[RawModeSPacket::kMaxPacketLenWords32] = {0};
         if (df17_mode) {
-            // Reconstruct the full 112-bit frame by prepending the known DF=17 header bits
-            // (which the detector consumed) in front of the captured remainder, so the decoder +
-            // software CRC validate the whole frame.
+            // Put the header bits that the sync word used up back in front of the capture.
             LR2021OokAdsb::ReconstructDF17Frame(packet_start, packet_len_bytes, rx_word_buf,
                                                 RawModeSPacket::kMaxPacketLenWords32);
         } else {
@@ -1066,13 +1070,13 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         raw_packet.mlat_48mhz_64bit_counts = mlat_48mhz_64bit_counts;
         raw_packet.flags = no_mlat_timestamp ? RawModeSPacket::kFlagNoMlatTimestamp : 0;
         if (stamps != nullptr && i < MlatPairer::kMaxReadPackets && stamped[i]) {
-            raw_packet.mlat_48mhz_64bit_counts = stamps[i];
+            raw_packet.mlat_48mhz_64bit_counts = LR2021OokAdsb::MessageStartTicks(stamps[i], df17_mode);
             raw_packet.flags &= ~RawModeSPacket::kFlagNoMlatTimestamp;
         }
         if (rssi_levels != nullptr) {
             uint8_t level_byte;
             if (lr2021_rssi_levels_.Level(i, &level_byte)) {
-                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte, df17_mode);
+                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte);
                 if (rssi_count_after_read) lr2021_rssi_chain_count++;
             } else {
                 lr2021_rssi_missing_count++;

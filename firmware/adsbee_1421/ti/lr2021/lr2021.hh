@@ -52,31 +52,12 @@ class LR2021 {
     static constexpr uint16_t kOokADSBPacketRxLenBytes = 11;  // 88-bit payload (DF .. end of data).
     static constexpr uint16_t kOokADSBPacketCrcLenBytes = 3;  // 24-bit CRC (parity).
 
-    // DF17 sync mode: instead of correlating on the full preamble, the detector keys on the tail of
-    // the preamble plus the leading DF=17 data bits (LR2021OokAdsb::kDF17Pattern). The capture then starts mid-byte,
-    // which the byte-aligned hardware CRC can't handle, so DF17 mode turns it off and checks the CRC in software.
-    //
-    // SetOokDetector preamble_pattern is LSB-first (LSB = first chip received) and its 2 LSBs MUST
-    // be 01 or 10 (datasheet §16.3.8, p.197). ADS-B chips are inverse-Manchester (1->10, 0->01).
-    //
-    // The header fields describe the DF bits the detector consumes, which the RX path prepends back
-    // onto the captured remainder during frame reconstruction.
-    struct OokDetectorConfig {
-        uint16_t pattern;          // Detection pattern, LSB-first chips.
-        uint8_t len_chips;         // Pattern length in chips (SetOokDetector length field is N-1).
-        uint16_t header_bits;      // DF bits consumed by the detector (MSB-first bit values).
-        uint16_t header_len_bits;  // Number of DF bits consumed.
-    };
-    // Preamble chips 8-15, then the first 4 DF bits "1000". The capture starts at message bit 4.
-    static constexpr OokDetectorConfig kOokDF17Detector = {
-        LR2021OokAdsb::kDF17Pattern, LR2021OokAdsb::kDF17PatternLenChips, LR2021OokAdsb::kDF17HeaderBits,
-        LR2021OokAdsb::kDF17HeaderLenBits};
-    // Payload bytes captured after the detector pattern in DF17 mode (CRC off, so no CRC bytes
-    // appended). 14 bytes = 112 bits covers the message remainder; the last few captured bits
-    // (header_len_bits worth) are slop the reconstruction ignores.
+    // DF17 mode: the detector's sync word uses up the first message bits (LR2021OokAdsb::kDF17HeaderLenBits), so the
+    // 14 captured bytes start there and end that many bits after the packet. The byte-aligned hardware CRC can't check
+    // such a capture; the CRC is checked in software in every mode.
     static constexpr uint16_t kOokDF17PacketRxLenBytes = 14;
 
-    // True for the preamble mode that detects on DF17 header bits (hardware CRC off, mid-byte capture).
+    // True for the mode that receives extended squitters only (the capture starts inside the DF bits).
     static constexpr bool IsOokDF17PreambleMode(SettingsManager::R1090PreambleMode preamble_mode) {
         return preamble_mode == SettingsManager::kR1090PreambleModeDF17;
     }
@@ -1238,8 +1219,8 @@ class LR2021 {
 
     /**
      * Sets the LR2021 to ADS-B (Mode S) reception mode.
-     * @param[in] preamble_mode  How reception is triggered (standard preamble vs. DF17 header).
-     * @param[in] agc_gain       Manual LF-frontend AGC gain step (1..15; 13 = max). 0 = AGC in DF17, step 13 in MODE_S.
+     * @param[in] preamble_mode  Every downlink format (MODE_S), or extended squitters only (DF17).
+     * @param[in] agc_gain       Manual LF-frontend gain step (1..15; 13 = max). 0 = step 13.
      * @param[in] rx_boost       LF RX path boost level (0 = off .. 7 = max), clamped to kBoostMax.
      */
     bool SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_t agc_gain, uint8_t rx_boost = 0);

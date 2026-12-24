@@ -25,7 +25,7 @@ const char SettingsManager::kSubGHzModeStrs[SettingsManager::kNumSubGHzRadioMode
 const char SettingsManager::kR1090PreambleModeStrs[SettingsManager::kNumR1090PreambleModes]
                                                   [SettingsManager::kR1090PreambleModeStrMaxLen] = {
                                                       "MODE_S",  // Whole preamble, fixed gain.
-                                                      "DF17",    // Preamble chips 8-15 + DF17 header bits.
+                                                      "DF17",    // Extended squitters: DF17 and DF18.
 };
 
 const char SettingsManager::RxPosition::kPositionSourceStrs[SettingsManager::RxPosition::kNumPositionSources]

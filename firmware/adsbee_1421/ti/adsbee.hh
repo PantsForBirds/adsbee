@@ -3,6 +3,7 @@
 #include "aircraft_dictionary.hh"
 #include "bsp.hh"
 #include "lr2021.hh"
+#include "lr2021_fifo_align.hh"
 #include "lr2021_rssi_levels.hh"
 #include "mlat/mlat_clear_dma.hh"
 #include "mlat/mlat_pairing.hh"
@@ -82,7 +83,7 @@ class ADSBee {
     // Mode S receiver sync mode (how the LR2021 triggers reception). Re-applies the receiver config.
     void SetR1090PreambleMode(SettingsManager::R1090PreambleMode mode);
     SettingsManager::R1090PreambleMode GetR1090PreambleMode() const { return r1090_preamble_mode_; }
-    // LF-frontend AGC gain (0 = auto, 1..15 manual; 13 = max). Re-applies the receiver config.
+    // LF-frontend gain step (0 = default, step 13; 1..15 manual; 13 = max). Re-applies the receiver config.
     void SetR1090Gain(uint8_t gain_step);
     uint8_t GetR1090Gain() const { return r1090_gain_; }
     // LF RX path boost (0 = off .. 7 = max). Re-applies the receiver config.
@@ -143,7 +144,8 @@ class ADSBee {
     LR2021RssiLevels& lr2021_rssi_levels() { return lr2021_rssi_levels_; }
     uint32_t lr2021_rssi_missing_count = 0;  // Packets read without a signal level while the patch is loaded.
     uint32_t lr2021_rssi_chain_count = 0;    // Packets of IRQ-paced chain reads that got a signal level.
-    uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an observed overflow.
+    uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an overflow or a shift.
+    uint32_t lr2021_fifo_shift_count = 0;    // Packets found shifted in the FIFO (lr2021_fifo_align.hh).
     uint32_t lr2021_rx_rearm_count = 0;      // Health ladder: minimal SetRxAdv re-arm (chip left RX).
     uint32_t lr2021_rx_reconfig_count = 0;   // Health ladder: full ApplyReceiverConfig escalation.
     uint32_t lr2021_config_fail_count = 0;   // ApplyReceiverConfig attempts that failed (retried on backoff).
@@ -227,8 +229,7 @@ class ADSBee {
     bool receiver_released_for_sync_ = false;
 
     // MLAT timestamps. mlat_active_: the capture timer and the uDMA clear run, and the loop drain sweep is paired.
-    // Not active: receiver down, or DF17 preamble mode (its sync event is not at a fixed place in the frame); every
-    // packet is then marked kFlagNoMlatTimestamp.
+    // Not active: receiver down; every packet is then marked kFlagNoMlatTimestamp.
     bool mlat_active_ = false;
     // Shortest time between sweep starts while MLAT is active. Edges that arrive while a sweep holds the bus wait
     // for their clear, and a sync event in that wait makes a packet without an edge, which leaves its read
@@ -282,6 +283,7 @@ class ADSBee {
     // of a loop drain returns that count with the levels of the last packets. This is the count of packets read
     // from the FIFO, which places each packet of a read in that list.
     LR2021RssiLevels lr2021_rssi_levels_;  // Per-packet signal levels of the LR2021 patch.
+    LR2021FifoAlign lr2021_fifo_align_;    // Looks for shifted packets while no frame is valid.
 
     // Timestamp of the last async RX drain's StartRxDrain() call, for lr2021_drain_max_us and the sweep interval.
     uint32_t lr2021_drain_start_us_ = 0;
@@ -330,7 +332,8 @@ class ADSBee {
                rejected_rx_boost_ == r1090_rx_boost_;
     }
     uint32_t last_drain_error_log_ms_ = 0;  // Rate-limits the drain-failure CONSOLE_ERROR (1/s).
-    uint32_t lr2021_frames_since_valid_ = 0;  // Parsed frames since the last CRC-valid decode (watchdog input).
+    // Parsed frames since the last CRC-valid decode: input of the validity watchdog and of the FIFO shift check.
+    uint32_t lr2021_frames_since_valid_ = 0;
     uint16_t busy_reads_left_ = 0;  // FIFO reads with frames until bit error searches resume.
 };
 
