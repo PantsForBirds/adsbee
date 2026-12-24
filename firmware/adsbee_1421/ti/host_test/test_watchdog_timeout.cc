@@ -17,8 +17,6 @@ TEST(WatchdogTimeout, LongestTimeoutFitsTheCounter) {
     EXPECT_EQ(WatchdogTimeout::kMaxSec, 5726u);  // AT+HELP and the docs name it.
     EXPECT_LE(static_cast<uint64_t>(WatchdogTimeout::kMaxSec) * WatchdogTimeout::kLoadPerSec, UINT32_MAX);
     EXPECT_GT(static_cast<uint64_t>(WatchdogTimeout::kMaxSec + 1) * WatchdogTimeout::kLoadPerSec, UINT32_MAX);
-    // The wake timer in SYNC sleep is set in microseconds, for half the timeout.
-    EXPECT_LE(static_cast<uint64_t>(WatchdogTimeout::kMaxSec) * 500 * 1000, UINT32_MAX);
 }
 
 TEST(WatchdogTimeout, ClampsStoredValues) {

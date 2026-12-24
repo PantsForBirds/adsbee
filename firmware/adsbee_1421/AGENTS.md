@@ -161,8 +161,9 @@ LR2021 before the `Resume()` calls.
 
 > **SYNC is also the bootloader backdoor pin:** SYNC high at any reset, including a watchdog reset, starts
 > the ROM bootloader instead of this firmware (unless disabled with `AT+BOOTLOADER_PIN=0,DEADBEE`). The
-> watchdog stops in STANDBY but counts in IDLE, so `EnterSyncSleep()` wakes at half its timeout to feed it. Drive
-> SYNC low before resetting the module; see [SYNC and sleep](README.md#sync-and-sleep).
+> watchdog stops in STANDBY but counts in IDLE, so `EnterSyncSleep()` wakes at half its timeout to feed it (every
+> 500 ms with the watchdog off, in case a SYNC edge was missed). Drive SYNC low before resetting the module; see
+> [SYNC and sleep](README.md#sync-and-sleep).
 
 > **LR2021 bus handoff:** during sleep the CC1314 releases every LR2021 interface pin it normally
 > drives (`LR_CS`, `LR_RESET`, `COPRO_SPI_SCLK`, `COPRO_SPI_PICO`) to high-impedance inputs (with

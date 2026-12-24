@@ -57,7 +57,8 @@ static void SyncLineCallback(uint_least8_t /*index*/) {
     }
 }
 
-// Periodic wake so EnterSyncSleep() can feed the watchdog. The wake alone is enough, so the callback is empty.
+// Periodic wake so EnterSyncSleep() can feed the watchdog and look at SYNC. The wake alone is enough, so the callback
+// is empty.
 static ClockP_Struct sync_sleep_wake_clock_struct;
 static void SyncSleepWakeCallback(uintptr_t /*arg*/) {}
 
@@ -461,16 +462,13 @@ void ADSBee::EnterSyncSleep() {
 
     // The watchdog stops in STANDBY, but runs in IDLE, where the policy can stay while something holds a power
     // constraint. A watchdog reset with SYNC high starts the ROM bootloader, so wake at half the timeout to feed it.
-    ClockP_Handle wake_clock_handle = nullptr;
-    if (watchdog_timeout_sec_ > 0) {
-        const uint32_t wake_period_ms = watchdog_timeout_sec_ * 500;
-        ClockP_Params wake_clock_params;
-        ClockP_Params_init(&wake_clock_params);
-        wake_clock_params.period = wake_period_ms * 1000 / ClockP_getSystemTickPeriod();
-        wake_clock_params.startFlag = true;
-        wake_clock_handle = ClockP_construct(&sync_sleep_wake_clock_struct, SyncSleepWakeCallback,
-                                             wake_clock_params.period, &wake_clock_params);
-    }
+    // With the watchdog off it still wakes every 500 ms, in case a SYNC edge was missed.
+    ClockP_Params wake_clock_params;
+    ClockP_Params_init(&wake_clock_params);
+    wake_clock_params.period = SyncSleepWakePeriodMs(watchdog_timeout_sec_) * 1000 / ClockP_getSystemTickPeriod();
+    wake_clock_params.startFlag = true;
+    ClockP_Handle wake_clock_handle = ClockP_construct(&sync_sleep_wake_clock_struct, SyncSleepWakeCallback,
+                                                       wake_clock_params.period, &wake_clock_params);
 
     // Re-check SYNC in a loop because the policy can return from a plain WFI/IDLE (e.g. a pending ClockP
     // tick) without having reached STANDBY, or while a power constraint is still momentarily held (e.g. a
@@ -518,10 +516,8 @@ void ADSBee::EnterSyncSleep() {
         FeedWatchdog();
     }
 
-    if (wake_clock_handle != nullptr) {
-        ClockP_stop(wake_clock_handle);
-        ClockP_destruct(&sync_sleep_wake_clock_struct);
-    }
+    ClockP_stop(wake_clock_handle);
+    ClockP_destruct(&sync_sleep_wake_clock_struct);
     if (!policy_was_enabled) {
         Power_disablePolicy();
     }
