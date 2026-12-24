@@ -20,4 +20,5 @@ class FlashUtils {
 
    private:
     static uint32_t stored_interrupts_;
+    static bool watchdog_was_running_;
 };

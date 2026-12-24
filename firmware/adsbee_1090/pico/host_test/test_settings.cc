@@ -1036,7 +1036,7 @@ TEST(SettingsMigration, V14ShippedRc2BlobMigrates) {
     blob[244] = 0;        // r1090_rx_enabled (default true)
     put32(248, 0xFFFFFF85);  // tl_offset_mv = -123
     blob[252] = 1;        // r1090_bias_tee_enabled
-    put32(256, 77);       // watchdog_timeout_sec
+    put32(256, 7);        // watchdog_timeout_sec
     blob[260] = 0;        // led_enabled (default true)
     blob[261] = 1;        // gnss_enabled
     blob[262] = 2;        // gnss_receiver_type = kGNSSReceiverUBXMIA
@@ -1101,7 +1101,7 @@ TEST(SettingsMigration, V14ShippedRc2BlobMigrates) {
     EXPECT_FALSE(out.r1090_rx_enabled);
     EXPECT_EQ(out.tl_offset_mv, -123);
     EXPECT_TRUE(out.r1090_bias_tee_enabled);
-    EXPECT_EQ(out.watchdog_timeout_sec, 77u);
+    EXPECT_EQ(out.watchdog_timeout_sec, 7u);
     EXPECT_FALSE(out.led_enabled);
     EXPECT_TRUE(out.feeds_enabled);  // New in v15: defaults to enabled.
     EXPECT_TRUE(out.gnss_enabled);
@@ -1422,6 +1422,62 @@ TEST(SettingsManager, SanitizeResetsZeroUARTBaudRates) {
     EXPECT_EQ(s.baud_rates[SettingsManager::kGNSSUART], 38400u);
 }
 
+TEST(Settings, WatchdogTimeoutRange) {
+    using S = SettingsManager::Settings;
+    EXPECT_EQ(S::kDefaultWatchdogTimeoutSec, 8u);
+    EXPECT_EQ(S{}.watchdog_timeout_sec, 8u);
+    for (uint32_t ok : {0u, 7u, 8u}) {
+        EXPECT_TRUE(S::WatchdogTimeoutIsValid(ok)) << ok;
+        EXPECT_EQ(S::ClampWatchdogTimeoutSec(ok), ok);
+    }
+    // 2148 s and 4295 s wrap the 32-bit counter value to 0.5 s and 0.03 s, 4294968 s the 32-bit milliseconds.
+    for (uint32_t high : {9u, 10u, 2147u, 2148u, 4295u, 65535u, 4294967u, 4294968u, UINT32_MAX}) {
+        EXPECT_FALSE(S::WatchdogTimeoutIsValid(high)) << high;
+        EXPECT_EQ(S::ClampWatchdogTimeoutSec(high), 8u) << high;
+    }
+    for (uint32_t low = 1; low < 7; low++) {
+        EXPECT_FALSE(S::WatchdogTimeoutIsValid(low)) << low;
+        EXPECT_EQ(S::ClampWatchdogTimeoutSec(low), 7u) << low;
+    }
+}
+
+// watchdog_enable() of the Pico SDK: milliseconds to the RP2040's 24-bit counter, which counts down twice per us.
+static uint32_t WatchdogFiresAfterMs(uint32_t delay_ms) {
+    uint32_t load = delay_ms * 1000 * 2;
+    if (load > 0xFFFFFF) load = 0xFFFFFF;
+    return load / 2000;
+}
+
+TEST(Settings, ClampedWatchdogTimeoutFiresAtItsSetTime) {
+    EXPECT_EQ(WatchdogFiresAfterMs(10 * 1000), 8388u);   // Why 10 s isn't accepted.
+    EXPECT_EQ(WatchdogFiresAfterMs(4295u * 1000), 32u);  // A restart loop.
+    for (uint64_t stored = 1; stored <= UINT32_MAX; stored = stored < 100000 ? stored + 1 : stored * 3 / 2) {
+        uint32_t timeout_sec = SettingsManager::Settings::ClampWatchdogTimeoutSec(static_cast<uint32_t>(stored));
+        ASSERT_EQ(WatchdogFiresAfterMs(timeout_sec * 1000), timeout_sec * 1000) << stored;
+    }
+}
+
+TEST(SettingsManager, SanitizeClampsWatchdogTimeout) {
+    SettingsManager::Settings& s = settings_manager.settings;
+    struct {
+        uint32_t stored, used;
+    } cases[] = {{10, 8}, {4295, 8}, {2148, 8}, {UINT32_MAX, 8}, {1, 7}, {6, 7}};
+    for (auto& c : cases) {
+        s = SettingsManager::Settings{};
+        s.watchdog_timeout_sec = c.stored;
+        EXPECT_TRUE(settings_manager.Sanitize()) << c.stored;
+        EXPECT_EQ(s.watchdog_timeout_sec, c.used) << c.stored;
+        EXPECT_FALSE(settings_manager.Sanitize()) << c.stored;  // Saved once.
+    }
+    for (uint32_t kept : {0u, 7u, 8u}) {
+        s = SettingsManager::Settings{};
+        s.watchdog_timeout_sec = kept;
+        EXPECT_FALSE(settings_manager.Sanitize()) << kept;
+        EXPECT_EQ(s.watchdog_timeout_sec, kept);
+    }
+    s = SettingsManager::Settings{};
+}
+
 TEST(SettingsManager, SanitizeDisablesGNSSWithoutReceiverType) {
     SettingsManager::Settings& s = settings_manager.settings;
     s = SettingsManager::Settings{};
@@ -1483,6 +1539,7 @@ TEST(SettingsMigration, V19ToCurrentKeepsEverythingAndUsesDHCP) {
     memset(&v19, 0, sizeof(v19));
     memcpy(&v19, &v15, sizeof(v15));
     v19.settings_version = 19;
+    v19.watchdog_timeout_sec = 7;
     v19.ip_mode = SettingsManager::kIPModeIPv4;
     strcpy(v19.wifi_sta_extra_networks[1].ssid, "Hangar");
     v19.auto_update_enabled = true;

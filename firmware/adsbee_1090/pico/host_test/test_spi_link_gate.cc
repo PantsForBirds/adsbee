@@ -1,5 +1,6 @@
 #include "gtest/gtest.h"
 #include "hal_god_powers.hh"
+#include "settings.hh"
 #include "spi_link_gate.hh"
 
 TEST(SPILinkGate, FailsFastWhileDownAndProbesPeriodically) {
@@ -32,12 +33,12 @@ TEST(SPILinkGate, ResetClearsDown) {
     EXPECT_EQ(gate.AttemptsAllowed(3), 3);
 }
 
-// With the link dead, main loop passes stay short so the 5 s comms-lost check runs before the ~8.4 s watchdog.
+// With the link dead, main loop passes stay short so the 5 s comms-lost check runs before the shortest watchdog timeout.
 TEST(SPILinkGate, DeadLinkLoopReachesCommsLostTimeoutBeforeWatchdog) {
     constexpr uint32_t kAttemptCostMs = 103;  // Handshake timeout plus lockout per failed attempt.
     constexpr uint32_t kTransactionsPerPass = 12;
     constexpr uint32_t kCommsLostTimeoutMs = 5000;
-    constexpr uint32_t kWatchdogMs = 8388;
+    constexpr uint32_t kWatchdogMs = SettingsManager::Settings::kMinWatchdogTimeoutSec * 1000;
     set_time_since_boot_ms(10000);
     SPILinkGate gate;
     uint32_t last_success_ms = get_time_since_boot_ms();
