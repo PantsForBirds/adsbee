@@ -15,7 +15,8 @@ static constexpr uint32_t kClockHz = 48'000'000 / 32;
 static constexpr uint32_t kNumCountdownsToReset = 2;
 static constexpr uint32_t kLoadPerSec = kClockHz / kNumCountdownsToReset;
 
-// Erasing one worn flash sector takes up to 4 s (CC1314R10 datasheet) and can't be interrupted to feed the watchdog.
+// Erasing a flash sector can't be interrupted to feed the watchdog. It takes 10 ms when new and up to 4 s after 30,000
+// erases, more beyond that (CC1314R10 datasheet 7.7; a single sector lasts 60,000). Saving settings costs one erase.
 static constexpr uint32_t kMinSec = 5;
 static constexpr uint32_t kMaxSec = UINT32_MAX / kLoadPerSec;
 

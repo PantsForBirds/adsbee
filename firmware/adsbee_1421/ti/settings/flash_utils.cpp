@@ -59,7 +59,7 @@ bool FlashUtils::EraseRegion(uint32_t addr) {
 }
 
 bool FlashUtils::EraseSector(uint32_t addr) {
-    adsbee.FeedWatchdog();  // A worn sector takes up to 4 s.
+    adsbee.FeedWatchdog();  // A worn sector can take seconds (watchdog_timeout.hh).
     return FlashSectorErase(addr) == FAPI_STATUS_SUCCESS;
 }
 
