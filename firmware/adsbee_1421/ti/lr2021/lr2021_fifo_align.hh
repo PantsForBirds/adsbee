@@ -29,8 +29,11 @@ class LR2021FifoAlign {
             zeros[0] = static_cast<uint8_t>(n << 4);
             leaving_[1][n] = crc24(zeros, sizeof(zeros));
         }
-        for (uint8_t n = 0; n < 16; n++) {
+        for (uint8_t n = 0; n < kNumTails; n++) {
             valid_capture_[n] = leaving_[0][LR2021OokAdsb::kDF17HeaderBits] ^ crc24(&n, 1);
+        }
+        for (uint8_t n = 0; n < kNumEarlyTails; n++) {
+            valid_early_capture_[n] = leaving_[0][LR2021OokAdsb::kDF17EarlyHeaderBits] ^ crc24(&n, 1);
         }
     }
 
@@ -44,7 +47,7 @@ class LR2021FifoAlign {
     // Goes through the next FIFO read: whole packets, in FIFO order. A frame may start in one read and end in the next,
     // as a shifted one does when every read holds a single packet. Returns the offset of an extended squitter from the
     // packet grid: 0 if one is in place, 1 to 13 if the only ones are shifted, or kNoFrame. df17_mode: the captures
-    // lack the four header bits that the detector used up.
+    // lack the header bits that the detector used up.
     int FindFrameOffset(const uint8_t* buf, uint16_t len_bytes, bool df17_mode) {
         int found = kNoFrame;
         uint32_t crc = crc_;  // The CRC-24 of the last 14 bytes, updated byte by byte.
@@ -59,7 +62,8 @@ class LR2021FifoAlign {
             if (num_bytes_ < kPacketLenBytes && ++num_bytes_ < kPacketLenBytes) {
                 continue;
             }
-            if (df17_mode ? crc != valid_capture_[byte & 0xF]
+            if (df17_mode ? crc != valid_capture_[byte & (kNumTails - 1)] &&
+                                crc != valid_early_capture_[byte & (kNumEarlyTails - 1)]
                           : crc != 0 || (window_[place] >> 3 != 17 && window_[place] >> 3 != 18)) {
                 continue;
             }
@@ -77,9 +81,13 @@ class LR2021FifoAlign {
     // A byte that leaves the window has gone through 14 more CRC steps, so its share is the CRC of that byte and 14
     // zeros. Shares add up (XOR), so 16 entries for each half of a byte do.
     uint32_t leaving_[2][16];
-    // DF17 mode: the CRC of a valid frame's capture, by its last four bits. The frame is the header bits and the first
-    // 108 bits of the capture; the last 4 are not part of it.
-    uint32_t valid_capture_[16];
+    // DF17 mode: the CRC of a valid frame's capture, by its last bits. The frame is the header bits and the capture
+    // without as many bits at its end, which came after the frame.
+    static constexpr uint8_t kNumTails = 1u << LR2021OokAdsb::kDF17HeaderLenBits;
+    uint32_t valid_capture_[kNumTails];
+    // The same for a capture that started one bit early.
+    static constexpr uint8_t kNumEarlyTails = 1u << LR2021OokAdsb::kDF17EarlyHeaderLenBits;
+    uint32_t valid_early_capture_[kNumEarlyTails];
     uint8_t window_[kPacketLenBytes] = {};  // The last 14 bytes, each at its place on the packet grid.
     uint8_t num_bytes_ = 0;
     uint32_t crc_ = 0;

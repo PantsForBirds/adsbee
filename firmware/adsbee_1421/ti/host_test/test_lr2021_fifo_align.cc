@@ -36,13 +36,15 @@ static Bytes Frame(uint8_t df) {
     return f;
 }
 
-// What the FIFO holds for a frame: all of it, or without the first four bits and four random bits after it (DF17 mode).
-static Bytes Capture(const Bytes& frame, bool df17_mode) {
+// What the FIFO holds for a frame: all of it, or without its header bits and as many random bits after it (DF17 mode; one
+// bit less when the capture started early).
+static Bytes Capture(const Bytes& frame, bool df17_mode, bool early = false) {
     if (!df17_mode) return frame;
+    const int skip = early ? LR2021OokAdsb::kDF17EarlyHeaderLenBits : LR2021OokAdsb::kDF17HeaderLenBits;
     Bytes c(kPacketLenBytes);
     for (int i = 0; i < kPacketLenBytes; i++) {
-        const uint8_t next = i + 1 < kPacketLenBytes ? frame[i + 1] >> 4 : static_cast<uint8_t>(rng() & 0xF);
-        c[i] = static_cast<uint8_t>(frame[i] << 4 | next);
+        const uint8_t next = i + 1 < kPacketLenBytes ? frame[i + 1] : static_cast<uint8_t>(rng());
+        c[i] = static_cast<uint8_t>(frame[i] << skip | next >> (8 - skip));
     }
     return c;
 }
@@ -54,7 +56,7 @@ TEST(LR2021FifoAlign, FindsAFrameAtEveryOffset) {
         for (int offset = 0; offset < kPacketLenBytes; offset++) {
             for (int packets_before : {0, 1, 5, 9}) {
                 Bytes read = RandomBytes(packets_before * kPacketLenBytes + offset);
-                Append(&read, Capture(Frame(17), df17_mode));
+                Append(&read, Capture(Frame(17 + packets_before % 2), df17_mode, offset % 3 == 0));
                 Append(&read, RandomBytes(11 * kPacketLenBytes - read.size()));
                 EXPECT_EQ(FindFrameOffset(read.data(), read.size(), df17_mode), offset)
                     << df17_mode << " " << packets_before;

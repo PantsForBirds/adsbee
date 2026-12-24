@@ -390,9 +390,10 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
         return SequenceStepFailed("LR2021::SetOokADSB", "WriteRegMemMask32");
     }
 
-    // No sync word in either mode: preamble mode uses the preamble detector; DF17 mode puts the
-    // DF=17 data bits directly in the detector pattern.
-    if (!SetOokSyncWord(0, kOokBitOrderLsbFirst, 0)) {
+    // MODE_S: no sync word, every packet after a preamble is captured. DF17 mode: the sync word lets DF17 and DF18 through.
+    if (!(df17_mode ? SetOokSyncWord(LR2021OokAdsb::DF17SyncWord(), kOokBitOrderMsbFirst,
+                                     LR2021OokAdsb::kDF17SyncWordLenChips)
+                    : SetOokSyncWord(0, kOokBitOrderLsbFirst, 0))) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetOokSyncWord");
     }
 #ifdef HARDWARE_UNIT_TESTS
@@ -405,30 +406,21 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
 #else
     const uint8_t test_len_chips = 0;
 #endif
-    if (df17_mode) {
-        // Detect on the preamble tail + leading DF=17 data bits (see lr2021_ook_adsb.hh).
-        if (!SetOokDetector(kOokDF17Detector.pattern,  // Preamble tail + DF17 header chips
-                            (test_len_chips ? test_len_chips : kOokDF17Detector.len_chips) - 1,  // Field is N-1
-                            0,                                   // No pattern repetition
-                            false,                               // (no sync word used)
-                            OokSfdKind::kOokSfdKindFallingEdge,  // SFD on falling edge
-                            0                                    // SFD length
-                            )) {
-            return SequenceStepFailed("LR2021::SetOokADSB", "SetOokDetector");
-        }
-    } else {
-        // MODE_S detects on the whole preamble, so the capture starts at message bit 0.
-        const uint16_t pattern = LR2021OokAdsb::kModeSPattern;
-        const uint8_t pattern_len_chips = LR2021OokAdsb::kModeSPatternLenChips;
-        if (!SetOokDetector(pattern,  // Preamble pattern (LSB-first chips)
-                            (test_len_chips ? test_len_chips : pattern_len_chips) - 1,  // Field is N-1
-                            0,                                   // No pattern repetition
-                            false,                               // Sync word is not raw
-                            OokSfdKind::kOokSfdKindFallingEdge,  // Start frame delimiter on falling edge
-                            0                                    // Start frame delimiter length
-                            )) {
-            return SequenceStepFailed("LR2021::SetOokADSB", "SetOokDetector");
-        }
+    // Detect on the preamble: all of it in MODE_S, so the capture starts at message bit 0; without the chips that the sync
+    // word starts with in DF17 mode.
+    const uint8_t detector_len_chips =
+        df17_mode ? LR2021OokAdsb::kDF17DetectorLenChips : LR2021OokAdsb::kModeSPatternLenChips;
+    if (!SetOokDetector(LR2021OokAdsb::PreambleChipsPattern(0, detector_len_chips - 1),  // LSB-first chips
+                        (test_len_chips ? test_len_chips : detector_len_chips) - 1,      // Field is N-1
+                        0,          // No pattern repetition: shortest wait for the sync word
+                        df17_mode,  // Sync word as raw chips
+                        OokSfdKind::kOokSfdKindFallingEdge,  // Start frame delimiter on falling edge
+                        0                                    // Start frame delimiter length
+                        )) {
+        return SequenceStepFailed("LR2021::SetOokADSB", "SetOokDetector");
+    }
+    if (df17_mode && !WriteRegMemMask32(LR2021OokAdsb::kDemodTimingRegAddr, LR2021OokAdsb::kDemodTimingTrackingMask, 0)) {
+        return SequenceStepFailed("LR2021::SetOokADSB", "turning off bit timing tracking");
     }
     // Set up the FIFO. The high threshold doubles as the IRQ-paced drain valve: kIrqRxFifo latches
     // (and the DIO6 IRQ line rises) only once 11 whole packets have accumulated, i.e. only when the
@@ -455,12 +447,11 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
         return SequenceStepFailed("LR2021::SetOokADSB", "SetDioIrqConfig for the IRQ line");
     }
 
-    // DF17: 0 = AGC, 1..15 manual (13 = max). MODE_S: fixed gain, with the saturation blanking off.
-    if (!SetAgcGainManual(df17_mode ? agc_gain : LR2021OokAdsb::ModeSGainStep(agc_gain))) {
+    // Fixed gain, with the saturation blanking off.
+    if (!SetAgcGainManual(LR2021OokAdsb::GainStep(agc_gain))) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetAgcGainManual");
     }
-    if (!df17_mode &&
-        !WriteRegMemMask32(LR2021OokAdsb::kFrontEndRegAddr, LR2021OokAdsb::kFrontEndModeMask,
+    if (!WriteRegMemMask32(LR2021OokAdsb::kFrontEndRegAddr, LR2021OokAdsb::kFrontEndModeMask,
                            LR2021OokAdsb::kFrontEndModeNoSaturationBlanking)) {
         return SequenceStepFailed("LR2021::SetOokADSB", "turning off saturation blanking");
     }

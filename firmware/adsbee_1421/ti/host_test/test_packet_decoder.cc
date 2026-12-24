@@ -60,7 +60,6 @@ TEST_F(PacketDecoderTest, CorrectsDF17AndDF18OutsideTheDFField) {
     std::mt19937 rng(1421);
     for (uint16_t df : {17, 18}) {
         for (bool df17_mode : {false, true}) {
-            if (df == 18 && df17_mode) continue;  // DF17 modes only receive DF=17.
             const RawModeSPacket frame = MakeCapture(df, rng);
             for (uint16_t i = 0; i < RawModeSPacket::kExtendedSquitterPacketLenBits; i++) {
                 const uint32_t fixed_before = decoder->bitflips_fixed_count;

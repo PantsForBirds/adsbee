@@ -67,7 +67,7 @@ void PutBit(uint8_t* buf, uint16_t i, bool v) {
     buf[i / 8] = static_cast<uint8_t>(v ? (buf[i / 8] | (0x80u >> (i % 8))) : (buf[i / 8] & ~(0x80u >> (i % 8))));
 }
 
-// What the DF17 detector captures from a valid DF17 frame with random ICAO and ME: message bits 4-111, then
+// What the DF17 detector captures from a valid DF17 frame with random ICAO and ME: the message bits after the header, then
 // the capture slop (random bits).
 void ValidCapture(uint8_t* cap) {
     uint8_t f[14];

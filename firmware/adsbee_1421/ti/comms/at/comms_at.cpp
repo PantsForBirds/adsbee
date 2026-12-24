@@ -1743,14 +1743,15 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "R1090_GAIN",
      .min_args = 0,
      .max_args = 1,
-     .help_string = "AT+R1090_GAIN=<gain_step [0=auto, 1-15, 13=max; default AUTO]>\r\n\tSet the 1090MHz LF-frontend AGC "
-                    "gain. AUTO is the AGC in DF17 and step 13 in MODE_S.\r\n\tAT+R1090_GAIN?\r\n\tQuery the current gain.",
+     .help_string = "AT+R1090_GAIN=<gain_step [0=auto, 1-15, 13=max; default AUTO]>\r\n\tSet the 1090MHz LF-frontend "
+                    "gain. AUTO is step 13.\r\n\tAT+R1090_GAIN?\r\n\tQuery the current gain.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATR1090GainCallback, comms_manager)},
     {.command = "R1090_PREAMBLE",
      .min_args = 0,
      .max_args = 1,
      .help_string = "AT+R1090_PREAMBLE=<mode [MODE_S DF17]>\r\n\tSet the 1090MHz Mode S receiver mode. MODE_S "
-                    "(default): every downlink format, -90 to 0 dBm. DF17: DF17 frames only.\r\n\t"
+                    "(default): every downlink format, -90 to 0 dBm. DF17: DF17 and DF18 (ADS-B, TIS-B, ADS-R) "
+                    "only; receives more of them in dense traffic.\r\n\t"
                     "AT+R1090_PREAMBLE?\r\n\tQuery the current preamble mode.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATR1090PreambleCallback, comms_manager)},
     {.command = "R1090_RX_BOOST",

@@ -143,9 +143,6 @@ bool ADSBee::SetLR2021Enabled(bool enabled) {
 }
 
 void ADSBee::StartMlat() {
-    if (LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_)) {
-        return;
-    }
     if (!lr2021.ConfigMlatSources(true)) {
         CONSOLE_ERROR("ADSBee::StartMlat", "LR2021 refused the MLAT sync event setup; packets stay unstamped.");
         return;
@@ -1035,8 +1032,6 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
                                bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped,
                                const uint8_t* rssi_levels, uint8_t rssi_num_levels, uint8_t rssi_count,
                                bool rssi_count_after_read) {
-    // The FIFO packet length depends on the preamble mode: DF17 mode captures a shorter
-    // remainder because the detector consumed the preamble + DF17 header bits.
     const bool df17_mode = LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_);
     const uint16_t packet_len_bytes = LR2021::GetOokRxPacketLenBytes(r1090_preamble_mode_);
     uint16_t num_packets = packet_len_bytes ? (rx_len_bytes / packet_len_bytes) : 0;
@@ -1077,13 +1072,14 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         raw_packet.mlat_48mhz_64bit_counts = mlat_48mhz_64bit_counts;
         raw_packet.flags = no_mlat_timestamp ? RawModeSPacket::kFlagNoMlatTimestamp : 0;
         if (stamps != nullptr && i < MlatPairer::kMaxReadPackets && stamped[i]) {
-            raw_packet.mlat_48mhz_64bit_counts = stamps[i];
+            // The sync event comes after the bits that the detector used up. Both modes stamp message bit 0.
+            raw_packet.mlat_48mhz_64bit_counts = stamps[i] - (df17_mode ? kDF17SyncDelayTicks : 0);
             raw_packet.flags &= ~RawModeSPacket::kFlagNoMlatTimestamp;
         }
         if (rssi_levels != nullptr) {
             uint8_t level_byte;
             if (lr2021_rssi_levels_.Level(i, &level_byte)) {
-                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte, df17_mode);
+                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte);
                 if (rssi_count_after_read) lr2021_rssi_chain_count++;
             } else {
                 lr2021_rssi_missing_count++;

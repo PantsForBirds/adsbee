@@ -85,7 +85,7 @@ class SettingsManager : public GNSSSettingsOptions {
     // How the LR2021 detects 1090 MHz Mode S packets. Stored in flash: renumbering needs a kSettingsVersion bump.
     enum R1090PreambleMode : uint8_t {
         kR1090PreambleModeModeS = 0,  // Whole preamble, fixed gain: every downlink format. Factory default.
-        kR1090PreambleModeDF17 = 1,   // Preamble chips 8-15 + DF17 header bits: DF17 frames only.
+        kR1090PreambleModeDF17 = 1,   // Extended squitters (DF17, DF18): the LR2021 drops other replies early.
         kNumR1090PreambleModes
     };
     static constexpr uint16_t kR1090PreambleModeStrMaxLen = 30;

@@ -110,17 +110,13 @@ TEST(LR2021RssiLevels, RealignsAfterAMissedPacket) {
 
 TEST(LR2021RssiLevels, Calibration) {
     RawModeSPacket p;
-    LR2021RssiLevels::SetSignalLevel(p, 80, false);
+    LR2021RssiLevels::SetSignalLevel(p, 80);
     EXPECT_EQ(p.sigs_dbm, -78);
     EXPECT_FALSE(p.flags & RawModeSPacket::kFlagSigsSaturated);
     p = RawModeSPacket();
-    LR2021RssiLevels::SetSignalLevel(p, 54, false);  // At the MODE_S ceiling.
-    EXPECT_EQ(p.sigs_dbm, LR2021RssiLevels::kCeilingModeSDbm);
+    LR2021RssiLevels::SetSignalLevel(p, 54);  // At the ceiling.
+    EXPECT_EQ(p.sigs_dbm, LR2021RssiLevels::kCeilingDbm);
     EXPECT_TRUE(p.flags & RawModeSPacket::kFlagSigsSaturated);
-    p = RawModeSPacket();
-    LR2021RssiLevels::SetSignalLevel(p, 10, true);  // DF17 mode: linear to 0 dBm.
-    EXPECT_EQ(p.sigs_dbm, -9);
-    EXPECT_FALSE(p.flags & RawModeSPacket::kFlagSigsSaturated);
 }
 
 // IRQ-paced chain reads: the count comes after the read, with more packets counted that are still in the FIFO.

@@ -11,6 +11,8 @@
 
 #include <cstdint>
 
+#include "crc.hh"
+
 namespace LR2021OokAdsb {
 
 static constexpr uint16_t kPreambleNumChips = 16;
@@ -29,7 +31,7 @@ constexpr bool PreambleChipsPatternIsValid(uint16_t first_chip, uint16_t last_ch
            (((kPreambleChips >> first_chip) & 1u) != ((kPreambleChips >> (first_chip + 1)) & 1u));
 }
 
-// Standard detector: the whole preamble (chips 0-15).
+// Detector of both receiver modes: the whole preamble (chips 0-15).
 static constexpr uint16_t kModeSPatternFirstChip = 0;
 static constexpr uint16_t kModeSPatternLastChip = 15;
 static constexpr uint16_t kModeSPattern = PreambleChipsPattern(kModeSPatternFirstChip, kModeSPatternLastChip);
@@ -39,57 +41,81 @@ static_assert(kModeSPattern == 0x0285, "Standard pattern must match the Semtech 
 static_assert(PreambleChipsPatternIsValid(kModeSPatternFirstChip, kModeSPatternLastChip),
               "Standard pattern must start with a transition.");
 
-// DF17 detector: preamble chips 8-15, then the first four downlink format (DF) bits "1000" (16 chips, the maximum).
-// The capture starts at message bit 4; the RX path puts the four consumed bits back in front.
-//
-// Six quiet chips in a row never occur inside data, so this pattern only fires at the end of a preamble. That keeps
-// extra captures from overflowing the 256-byte FIFO in dense traffic. About a quarter of frames still latch later
-// inside the frame, which software can't recover.
-static constexpr uint16_t kDF17PatternFirstChip = 8;
-static constexpr uint8_t kDF17HeaderBits = 0b1000;  // The first four DF bits (shared by DF 16 and 17), MSB first.
-static constexpr uint8_t kDF17HeaderLenBits = 4;
-// Chips of the first num_bits message bits of value `bits` (MSB first), LSB-first pattern layout.
-constexpr uint16_t MessageBitsPattern(uint32_t bits, uint8_t num_bits) {
-    uint16_t pattern = 0;
-    for (uint8_t i = 0; i < num_bits; i++) {
-        const bool bit = (bits >> (num_bits - 1 - i)) & 1u;
-        pattern |= static_cast<uint16_t>((bit ? 0b01u : 0b10u) << (2 * i));  // 1 -> chips 1,0; 0 -> chips 0,1.
+// DF17 mode receives extended squitters only: DF17 and DF18. The detector looks for preamble chips 0-13; chips 14 and 15
+// (quiet) and the first three downlink format (DF) bits, 100, are the LR2021's sync word, as raw chips. The LR2021 drops
+// a reply that doesn't match and looks for the next preamble about 20 us after the reply began, instead of capturing
+// 112 bits of it. The quiet chips keep the sync word from matching inside the data of other replies: "00" at that place
+// never occurs in data. DF16 and DF19 share the bits; the decoder drops them.
+static constexpr uint8_t kDF17DetectorLenChips = 14;
+static constexpr uint8_t kDF17HeaderBits = 0b100;  // MSB first.
+static constexpr uint8_t kDF17HeaderLenBits = 3;
+// Chips of the sync word, first chip in the highest bit: the rest of the preamble, then the header bits.
+constexpr uint32_t DF17SyncWord() {
+    uint32_t chips = 0;
+    for (uint8_t i = kDF17DetectorLenChips; i < kPreambleNumChips; i++) chips = chips << 1 | ((kPreambleChips >> i) & 1u);
+    for (uint8_t i = 0; i < kDF17HeaderLenBits; i++) {
+        chips = chips << 2 | (((kDF17HeaderBits >> (kDF17HeaderLenBits - 1 - i)) & 1u) ? 0b10u : 0b01u);
     }
-    return pattern;
+    return chips;
 }
-static constexpr uint8_t kDF17PatternLenChips = (kPreambleNumChips - kDF17PatternFirstChip) + 2 * kDF17HeaderLenBits;
-static constexpr uint16_t kDF17Pattern = static_cast<uint16_t>(
-    PreambleChipsPattern(kDF17PatternFirstChip, kPreambleNumChips - 1) |
-    (MessageBitsPattern(kDF17HeaderBits, kDF17HeaderLenBits) << (kPreambleNumChips - kDF17PatternFirstChip)));
-static_assert(kDF17Pattern == 0xA902 && kDF17PatternLenChips == 16,
-              "DF17 pattern: preamble chips 8-15 + DF bits 1000 (the 0.3.11-rc3 pattern).");
-static_assert(PreambleChipsPatternIsValid(kDF17PatternFirstChip, kPreambleNumChips - 1),
-              "DF17 pattern must start with a transition.");
-// Rebuilds a DF17-mode capture into the 112-bit frame as 32-bit words, MSB first (RawModeSPacket layout): the
-// consumed DF bits, then the capture. Bits past the end are 0.
-inline void ReconstructDF17Frame(const uint8_t* capture, uint16_t capture_len_bytes, uint32_t* words,
-                                 uint16_t num_words) {
-    uint32_t prev = static_cast<uint32_t>(kDF17HeaderBits) << (32 - kDF17HeaderLenBits);
+static constexpr uint8_t kDF17SyncWordLenChips = kPreambleNumChips - kDF17DetectorLenChips + 2 * kDF17HeaderLenBits;
+static_assert(DF17SyncWord() == 0b00100101 && kDF17SyncWordLenChips == 8, "Quiet chips 14 and 15, then DF bits 100.");
+
+// About a third of the captures start one bit early, with the last header bit. Their frames then need one header bit less.
+static constexpr uint8_t kDF17EarlyHeaderBits = kDF17HeaderBits >> 1;
+static constexpr uint8_t kDF17EarlyHeaderLenBits = kDF17HeaderLenBits - 1;
+
+// Header bits, then a capture, as 32-bit words, MSB first (RawModeSPacket layout). Bits past the end are 0.
+inline void PrependHeader(const uint8_t* capture, uint16_t capture_len_bytes, uint8_t header, uint8_t header_len_bits,
+                          uint32_t* words, uint16_t num_words) {
+    uint32_t prev = static_cast<uint32_t>(header) << (32 - header_len_bits);
     for (uint16_t k = 0; k < num_words; k++) {
         uint32_t w = 0;  // Capture bytes 4k .. 4k+3, MSB first; 0 past the end of the capture.
         for (uint16_t b = 0; b < 4; b++) {
             const uint16_t i = static_cast<uint16_t>(4 * k + b);
             if (i < capture_len_bytes) w |= static_cast<uint32_t>(capture[i]) << (24 - 8 * b);
         }
-        words[k] = prev | (w >> kDF17HeaderLenBits);
-        prev = w << (32 - kDF17HeaderLenBits);
+        words[k] = prev | (w >> header_len_bits);
+        prev = w << (32 - header_len_bits);
     }
 }
 
+// CRC-24 over a 112-bit frame and its parity: 0 for a valid extended squitter.
+inline uint32_t FrameSyndrome(const uint32_t* words) {
+    uint32_t crc = 0;
+    for (uint8_t i = 0; i < 14; i++) {
+        const uint8_t byte = static_cast<uint8_t>(words[i / 4] >> (24 - 8 * (i % 4)));
+        crc = crc24(&byte, 1, crc);
+    }
+    return crc;
+}
+
+// Rebuilds a DF17-mode capture into the 112-bit frame. Returns true for a capture that started one bit early.
+inline bool ReconstructDF17Frame(const uint8_t* capture, uint16_t capture_len_bytes, uint32_t* words,
+                                 uint16_t num_words) {
+    // DF17 goes on with 01 and DF18 with 10. An early capture has the last header bit, a 0, in front of that. So 001 is
+    // early, and 010 is either an early DF18 or a DF17 whose next bit is 0: its CRC tells.
+    const uint8_t start = capture[0] >> 5;
+    bool early = start == 0b001;
+    if (start == 0b010) {
+        uint32_t frame[4];
+        PrependHeader(capture, capture_len_bytes, kDF17EarlyHeaderBits, kDF17EarlyHeaderLenBits, frame, 4);
+        early = FrameSyndrome(frame) == 0;
+    }
+    PrependHeader(capture, capture_len_bytes, early ? kDF17EarlyHeaderBits : kDF17HeaderBits,
+                  early ? kDF17EarlyHeaderLenBits : kDF17HeaderLenBits, words, num_words);
+    return early;
+}
+
 // The LR2021 rejects odd-length detector patterns (CMD_PERR), which leaves the receiver unconfigured.
-static_assert(kModeSPatternLenChips % 2 == 0 && kDF17PatternLenChips % 2 == 0,
-              "Detector patterns must have an even number of chips.");
+static_assert(kModeSPatternLenChips % 2 == 0 && kDF17DetectorLenChips % 2 == 0, "Detector patterns must have an even number of chips.");
 
-// MODE_S runs at a fixed gain step (AGC off); 13 is the highest.
-static constexpr uint8_t kModeSGainStep = 13;
+// The receiver runs at a fixed gain step (AGC off); 13 is the highest. The AGC would cut the gain during the preamble
+// of a strong packet, and the detector needs the whole preamble.
+static constexpr uint8_t kDefaultGainStep = 13;
 
-// SetAgcGainManual step for MODE_S: kModeSGainStep unless a manual gain is set.
-constexpr uint8_t ModeSGainStep(uint8_t agc_gain) { return agc_gain == 0 ? kModeSGainStep : agc_gain; }
+// SetAgcGainManual step: kDefaultGainStep unless a manual gain is set.
+constexpr uint8_t GainStep(uint8_t agc_gain) { return agc_gain == 0 ? kDefaultGainStep : agc_gain; }
 
 // Undocumented front-end register (found by bench testing). Bits 7:0 select how the receiver reacts to a strong
 // input: the chip default 0x75 runs the AGC and blanks the demodulator while the ADC saturates; 0x18 turns both off,
@@ -97,5 +123,11 @@ constexpr uint8_t ModeSGainStep(uint8_t agc_gain) { return agc_gain == 0 ? kMode
 static constexpr uint32_t kFrontEndRegAddr = 0xF30150;
 static constexpr uint32_t kFrontEndModeMask = 0x000000FF;
 static constexpr uint8_t kFrontEndModeNoSaturationBlanking = 0x18;
+
+// Undocumented OOK demodulator register (found by bench testing). Bit 31, set by default, lets the demodulator adjust
+// its bit timing during a packet. An overlapping reply pulls that timing off, so DF17 mode clears the bit: the timing
+// found at the preamble holds for a whole 120 us packet.
+static constexpr uint32_t kDemodTimingRegAddr = 0xF30E20;
+static constexpr uint32_t kDemodTimingTrackingMask = 0x80000000;
 
 }  // namespace LR2021OokAdsb

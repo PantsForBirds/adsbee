@@ -3,6 +3,7 @@
 #include <random>
 #include <vector>
 
+#include "crc.hh"
 #include "gtest/gtest.h"
 #include "lr2021_ook_adsb.hh"
 
@@ -61,69 +62,93 @@ TEST(LR2021OokAdsb, PatternValidity) {
     EXPECT_EQ(PreambleChipsPattern(0, 9), 0b1010000101);
 }
 
-TEST(LR2021OokAdsb, ModeSGainStep) {
-    EXPECT_EQ(ModeSGainStep(0), 13);  // Fixed max gain unless a manual gain is set.
-    EXPECT_EQ(ModeSGainStep(9), 9);
+TEST(LR2021OokAdsb, GainStep) {
+    EXPECT_EQ(GainStep(0), 13);  // Fixed max gain unless a manual gain is set.
+    EXPECT_EQ(GainStep(9), 9);
     EXPECT_EQ(kFrontEndModeNoSaturationBlanking & ~kFrontEndModeMask, 0u);  // Only bits 7:0 are written.
 }
 
-// The DF17 pattern matches only at the end of a DF 16/17 preamble: six quiet chips never occur inside data.
-TEST(LR2021OokAdsb, DF17Pattern) {
-    const std::vector<uint8_t> chips = ModeSChips({0x8D, 0x48, 0x40, 0xD6, 0x20, 0x2C, 0xC3, 0x71, 0xC3, 0x2C, 0xE0,
-                                                   0x57, 0x60, 0x98});
-    EXPECT_EQ(Window(chips, kDF17PatternFirstChip, kDF17PatternLenChips), kDF17Pattern);
-    EXPECT_EQ(kDF17PatternLenChips, 16);
-    // The capture starts right after the pattern: message bit 4.
-    EXPECT_EQ(kDF17PatternFirstChip + kDF17PatternLenChips, kPreambleNumChips + 2 * kDF17HeaderLenBits);
-    // DF 16 and 17 share the pattern's DF bits; every other DF differs in at least one bit, i.e. two chips.
+// DF17 mode: detector, sync word and header against the chips of every downlink format.
+TEST(LR2021OokAdsb, DF17SyncWord) {
     for (uint8_t df = 0; df < 32; df++) {
-        const int errors = ChipErrors(MessageBitsPattern(df >> 1, kDF17HeaderLenBits) << 8, kDF17Pattern & 0xFF00u,
-                                      kDF17PatternLenChips);
-        if ((df >> 1) == kDF17HeaderBits) {
-            EXPECT_EQ(errors, 0) << "DF " << int(df);
-        } else {
-            EXPECT_GE(errors, 2) << "DF " << int(df);
+        const std::vector<uint8_t> chips = ModeSChips({static_cast<uint8_t>(df << 3 | 5), 0xBE, 0xE0});
+        EXPECT_EQ(Window(chips, 0, kDF17DetectorLenChips), PreambleChipsPattern(0, kDF17DetectorLenChips - 1));
+        uint32_t next = 0;
+        for (int i = 0; i < kDF17SyncWordLenChips; i++) next = next << 1 | chips[kDF17DetectorLenChips + i];
+        EXPECT_EQ(next == DF17SyncWord(), df >= 16 && df <= 19) << "DF " << int(df);
+    }
+    EXPECT_TRUE(PreambleChipsPatternIsValid(0, kDF17DetectorLenChips - 1));
+}
+
+// The sync word matches nowhere in a frame's data, at any chip phase: a reply of another format is always dropped.
+TEST(LR2021OokAdsb, DF17SyncWordIsNotInData) {
+    std::mt19937 rng(17);
+    for (int n = 0; n < 2000; n++) {
+        std::vector<uint8_t> msg(14);
+        for (auto& b : msg) b = static_cast<uint8_t>(rng());
+        const std::vector<uint8_t> c = ModeSChips(msg);
+        for (size_t first = kPreambleNumChips; first + kDF17SyncWordLenChips <= c.size(); first++) {
+            uint32_t w = 0;
+            for (int i = 0; i < kDF17SyncWordLenChips; i++) w = w << 1 | c[first + i];
+            ASSERT_NE(w, DF17SyncWord()) << "random frame " << n << ", chip " << first;
         }
     }
-    // No window of random frames' data, at any chip phase, is within one chip of the pattern.
+}
+
+// No window of random frames' data, at any chip phase, is within one chip of the detector's pattern.
+TEST(LR2021OokAdsb, PatternIsNotInData) {
     std::mt19937 rng(8);
     for (int n = 0; n < 200; n++) {
         std::vector<uint8_t> msg(14);
         for (auto& b : msg) b = static_cast<uint8_t>(rng());
         const std::vector<uint8_t> c = ModeSChips(msg);
-        for (size_t first = kPreambleNumChips; first + kDF17PatternLenChips <= c.size(); first++) {
-            EXPECT_GE(ChipErrors(Window(c, first, kDF17PatternLenChips), kDF17Pattern, kDF17PatternLenChips), 2)
+        for (size_t first = kPreambleNumChips; first + kModeSPatternLenChips <= c.size(); first++) {
+            EXPECT_GE(ChipErrors(Window(c, first, kModeSPatternLenChips), kModeSPattern, kModeSPatternLenChips), 2)
                 << "random frame " << n << ", window at chip " << first;
         }
     }
-    // And nothing earlier in the preamble (after silence) is within one chip of it either.
-    std::vector<uint8_t> c(12, 0);
-    c.insert(c.end(), chips.begin(), chips.end());
-    for (size_t first = 0; first < 12 + kDF17PatternFirstChip; first++) {
-        EXPECT_GE(ChipErrors(Window(c, first, kDF17PatternLenChips), kDF17Pattern, kDF17PatternLenChips), 2)
-            << "window at chip " << first << " (12 chips of silence, then the preamble)";
-    }
 }
 
-// ReconstructDF17Frame output: the consumed DF bits, the 112 capture bits, then zeros.
+static bool FrameBit(const std::vector<uint8_t>& f, size_t i) { return (f[i / 8] >> (7 - i % 8)) & 1u; }
+
+// Captures of valid DF17 and DF18 frames, in place and one bit early, with every CA/CF value, come back as the frame.
 TEST(LR2021OokAdsb, DF17Reconstruction) {
     std::mt19937 rng(1421);
     for (int n = 0; n < 100000; n++) {
-        uint8_t cap[14];
+        const uint8_t df = 17 + (n & 1), ca = (n >> 1) & 7;
+        const bool early = (n >> 4) & 1;
+        std::vector<uint8_t> frame(14);
+        for (auto& b : frame) b = static_cast<uint8_t>(rng());
+        frame[0] = static_cast<uint8_t>(df << 3 | ca);
+        const uint32_t crc = crc24(frame.data(), 11);
+        frame[11] = static_cast<uint8_t>(crc >> 16);
+        frame[12] = static_cast<uint8_t>(crc >> 8);
+        frame[13] = static_cast<uint8_t>(crc);
+        const size_t first = early ? kDF17EarlyHeaderLenBits : kDF17HeaderLenBits;
+        uint8_t cap[14] = {};
+        for (size_t j = 0; j < 112; j++) {
+            const bool bit = first + j < 112 ? FrameBit(frame, first + j) : rng() & 1u;
+            cap[j / 8] |= static_cast<uint8_t>(bit << (7 - j % 8));
+        }
+        uint32_t words[4];
+        ASSERT_EQ(ReconstructDF17Frame(cap, sizeof(cap), words, 4), early) << "DF " << int(df) << " CA " << int(ca);
+        for (size_t i = 0; i < 112; i++) ASSERT_EQ(((words[i / 32] >> (31 - i % 32)) & 1u) != 0, FrameBit(frame, i));
+    }
+}
+
+// Any other capture gets the header bits in front, or one less when only an early capture can start like that.
+TEST(LR2021OokAdsb, DF17ReconstructionOfNoise) {
+    std::mt19937 rng(3);
+    for (int n = 0; n < 20000; n++) {
+        std::vector<uint8_t> cap(14);
         for (auto& b : cap) b = static_cast<uint8_t>(rng());
         uint32_t words[4];
-        ReconstructDF17Frame(cap, sizeof(cap), words, 4);
-        for (uint16_t i = 0; i < 128; i++) {
-            bool expect;
-            if (i < kDF17HeaderLenBits) {
-                expect = (kDF17HeaderBits >> (kDF17HeaderLenBits - 1 - i)) & 1u;
-            } else if (i < kDF17HeaderLenBits + 8 * sizeof(cap)) {
-                const uint16_t c = i - kDF17HeaderLenBits;
-                expect = (cap[c / 8] >> (7 - c % 8)) & 1u;
-            } else {
-                expect = false;
-            }
-            ASSERT_EQ(((words[i / 32] >> (31 - i % 32)) & 1u) != 0, expect) << "random capture " << n << ", bit " << i;
+        const bool early = ReconstructDF17Frame(cap.data(), 14, words, 4);
+        EXPECT_EQ(early, cap[0] >> 5 == 0b001);
+        const size_t first = early ? kDF17EarlyHeaderLenBits : kDF17HeaderLenBits;
+        EXPECT_EQ(words[0] >> (32 - first), early ? kDF17EarlyHeaderBits : kDF17HeaderBits);
+        for (size_t i = first; i < 128; i++) {
+            ASSERT_EQ(((words[i / 32] >> (31 - i % 32)) & 1u) != 0, i - first < 112 && FrameBit(cap, i - first));
         }
     }
 }

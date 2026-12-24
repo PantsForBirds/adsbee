@@ -29,9 +29,8 @@ PacketDecoder::PacketDecoder()
 
 #ifndef ON_HOST
 bool PacketDecoder::Update() {
-    // In DF17 sync mode the detector consumes the first 4 DF bits (1000), so every reconstructed
-    // frame decodes as DF17 or DF16 -- and only DF17 is wanted (DF16/ACAS remains receivable in the
-    // preamble modes). Latch the mode once per pass to skip work on everything else below.
+    // DF17 mode receives the extended squitters DF17 and DF18. Its sync word lets DF16 and DF19 through as well.
+    // Latch the mode once per pass to skip work on everything else below.
     const bool df17_mode = LR2021::IsOokDF17PreambleMode(adsbee.GetR1090PreambleMode());
     RawModeSPacket raw_packet;
     while (raw_mode_s_packet_queue.Dequeue(raw_packet)) {
@@ -70,8 +69,8 @@ void PacketDecoder::DecodeOne(RawModeSPacket& raw_packet, bool df17_mode) {
                      decoded_packet.is_valid ? 1u : 0u, (unsigned long)crc_residual, print_buf);
     }
 
-    if (df17_mode && decoded_packet.downlink_format != 17) {
-        // DF17 mode: drop everything else (noise triggers or real DF16) before the costlier steps below.
+    if (df17_mode && decoded_packet.downlink_format != 17 && decoded_packet.downlink_format != 18) {
+        // DF17 mode: drop everything else (noise triggers, DF16, DF19) before the costlier steps below.
         return;
     }
 

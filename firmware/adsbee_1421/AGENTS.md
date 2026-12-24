@@ -214,7 +214,8 @@ rule, [`ti/mlat/mlat_clear_dma.cpp`](ti/mlat/mlat_clear_dma.cpp) for the latch c
 - The 64-bit count starts at the system time and then follows the 48 MHz crystal. It restarts after SYNC sleep
   (the timer stops in STANDBY) and after a main-loop stall of more than 2 s. `PollMlat` reads the capture ring
   before the counter, so every capture is older than the value it is extended against.
-- Nothing is stamped in the DF17 preamble mode: its sync event is not at a fixed place in the frame.
+- In DF17 mode the sync event comes after the DF bits, 5 us later than in MODE_S. The stamp takes that off, so both
+  modes stamp message bit 0.
 
 ## Repo ↔ container layout
 
