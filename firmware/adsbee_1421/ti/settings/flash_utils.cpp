@@ -5,6 +5,7 @@
 #include <ti/devices/cc13x4_cc26x4/driverlib/vims.h>
 #include <ti/devices/cc13x4_cc26x4/inc/hw_memmap.h>
 
+#include "adsbee.hh"
 #include "crc.hh"
 
 extern "C" const uint8_t __flash_image_end__;  // Linker script symbol.
@@ -57,7 +58,10 @@ bool FlashUtils::EraseRegion(uint32_t addr) {
     return true;
 }
 
-bool FlashUtils::EraseSector(uint32_t addr) { return FlashSectorErase(addr) == FAPI_STATUS_SUCCESS; }
+bool FlashUtils::EraseSector(uint32_t addr) {
+    adsbee.FeedWatchdog();  // A worn sector takes up to 4 s.
+    return FlashSectorErase(addr) == FAPI_STATUS_SUCCESS;
+}
 
 bool FlashUtils::Program(uint32_t addr, const uint8_t* data, uint32_t size) {
     return FlashProgram(const_cast<uint8_t*>(data), addr, size) == FAPI_STATUS_SUCCESS;

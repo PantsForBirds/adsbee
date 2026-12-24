@@ -25,6 +25,7 @@
 #include "sub_ghz_radio.hh"
 #include "mlat_time_sync.hh"
 #include "sub_ghz_packet_decoder.hh"
+#include "utils/watchdog_timeout.hh"
 
 ADSBee::ADSBee(ADSBeeConfig config) : lr2021(config.lr2021_config), config_(config) {
     aircraft_dictionary.SetAddressParityCorrection(true);
@@ -458,12 +459,11 @@ void ADSBee::EnterSyncSleep() {
     bool policy_was_enabled = Power_disablePolicy();
     Power_enablePolicy();
 
-    // The watchdog keeps running in STANDBY, and with no ClockP event pending the policy can stay there for
-    // hours. A watchdog reset with SYNC high starts the ROM bootloader, so wake at half the timeout to feed it.
-    // After AT+WATCHDOG=0 the hardware keeps the old reload value, so use 500 ms.
+    // The watchdog stops in STANDBY, but runs in IDLE, where the policy can stay while something holds a power
+    // constraint. A watchdog reset with SYNC high starts the ROM bootloader, so wake at half the timeout to feed it.
     ClockP_Handle wake_clock_handle = nullptr;
-    if (WatchdogRunning()) {
-        uint32_t wake_period_ms = watchdog_timeout_sec_ > 0 ? watchdog_timeout_sec_ * 500 : 500;
+    if (watchdog_timeout_sec_ > 0) {
+        const uint32_t wake_period_ms = watchdog_timeout_sec_ * 500;
         ClockP_Params wake_clock_params;
         ClockP_Params_init(&wake_clock_params);
         wake_clock_params.period = wake_period_ms * 1000 / ClockP_getSystemTickPeriod();
@@ -515,8 +515,6 @@ void ADSBee::EnterSyncSleep() {
         }
         PowerCC26XX_standbyPolicy();
         policy_returns++;
-        // The CC13x4 watchdog keeps counting (on SCLK_LF) through STANDBY, so feed it on every policy
-        // return or a long enough sleep watchdog-resets the MCU mid-sleep.
         FeedWatchdog();
     }
 
@@ -558,8 +556,15 @@ void ADSBee::FeedWatchdog() {
     }
 }
 
+void ADSBee::FeedWatchdogInLongPass() {
+    if (get_time_since_boot_ms() - last_update_timestamp_ms_ < kLongPassMaxMs) {
+        FeedWatchdog();
+    }
+}
+
 bool ADSBee::Update() {
     FeedWatchdog();
+    last_update_timestamp_ms_ = get_time_since_boot_ms();
     UpdateLR2021();
     PruneAircraftDictionary();
     UpdateRxPosition();
@@ -666,36 +671,30 @@ void ADSBee::UpdateRxPosition() {
     }
 }
 
-bool ADSBee::SetWatchdogTimeoutSec(uint32_t timeout_sec) {
-    // timeout_sec == 0 means disabled; don't start the watchdog. Note: if the watchdog is already
-    // running it cannot be stopped in hardware, so Update() will continue feeding it via WatchdogRunning().
-    if (timeout_sec == 0) {
-        watchdog_timeout_sec_ = 0;
-        return true;
+void ADSBee::SetWatchdogTimeoutSec(uint32_t timeout_sec) {
+    // Clamp instead of failing, so that a corrupt or too short stored timeout never leaves the watchdog off.
+    watchdog_timeout_sec_ = WatchdogTimeout::Clamp(timeout_sec);
+    if (watchdog_timeout_sec_ != timeout_sec) {
+        CONSOLE_WARNING("ADSBee::SetWatchdogTimeoutSec", "Timeout %lu s out of range; using %lu s.",
+                        (unsigned long)timeout_sec, (unsigned long)watchdog_timeout_sec_);
     }
-
-    // Guard against overflow: max load value is UINT32_MAX ticks at GET_MCU_CLOCK Hz. Clamp rather than
-    // bail out -- returning early here used to leave the watchdog switched off entirely, so a corrupt
-    // persisted timeout would silently remove the one mechanism that turns a boot-path hang into a
-    // visible reset loop instead of a brick.
-    if (timeout_sec > UINT32_MAX / GET_MCU_CLOCK) {
-        CONSOLE_WARNING("ADSBee::SetWatchdogTimeoutSec", "Timeout %lu s out of range; clamping to %lu s.",
-                        (unsigned long)timeout_sec, (unsigned long)kDefaultWatchdogTimeoutSec);
-        timeout_sec = kDefaultWatchdogTimeoutSec;
-    }
-
-    watchdog_timeout_sec_ = timeout_sec;
 
     WatchdogUnlock();
-    WatchdogReloadSet(timeout_sec * GET_MCU_CLOCK);
-    if (!WatchdogRunning()) {
+    if (watchdog_timeout_sec_ == 0) {
+        WatchdogResetDisable();  // A started watchdog counts until the next reset, but no longer causes one.
+    } else {
+        WatchdogReloadSet(WatchdogTimeout::LoadValue(watchdog_timeout_sec_));
+        WatchdogIntClear();     // Forget a first timeout under the old setting.
+        WatchdogStallEnable();  // Stop while a debugger halts the CPU.
         WatchdogResetEnable();
-        WatchdogEnable();
+        if (!WatchdogRunning()) {
+            WatchdogEnable();
+        }
     }
     WatchdogLock();
-
-    return true;
 }
+
+bool ADSBee::RestartedByWatchdog() { return SysCtrlResetSourceGet() == RSTSRC_WARMRESET; }
 
 void ADSBee::Reboot() {
     CONSOLE_INFO("ADSBee::Reboot", "Rebooting.");

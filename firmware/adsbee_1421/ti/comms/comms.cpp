@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "adsbee.hh"
 #include "beast_utils.hh"
 #include "gdl90_utils.hh"
 #include "hal.hh"
@@ -127,6 +128,7 @@ bool CommsManager::WaitForTxRingSpace(uint16_t num_bytes) {
     uint32_t deadline_ms =
         get_time_since_boot_ms() + (wait_ms < kTxRingSpaceWaitMaxMs ? wait_ms : kTxRingSpaceWaitMaxMs);
     while (TxRingFreeBytes() < num_bytes && get_time_since_boot_ms() < deadline_ms) {
+        adsbee.FeedWatchdogInLongPass();  // Many of these waits in one pass can outlast the watchdog timeout.
         // Safety net: if a write callback was ever lost, restart the drain instead of timing out.
         if (!uart_tx_in_progress_ && uart_tx_head_ != uart_tx_tail_) {
             uintptr_t key = HwiP_disable();

@@ -30,6 +30,26 @@ The console runs at its saved baud rate: 9600 to 3,000,000, default 1,000,000
 - Send a NUL before each break: the CC1314 misses a break that directly follows another.
 - Firmware 0.3.11-rc3 and earlier doesn't send `UU`.
 
+## Watchdog
+
+If the firmware's main loop stops for 10 seconds, the watchdog restarts the module.
+
+- `AT+WATCHDOG=<seconds>` sets the time: 5 to 5726, or 0 for off. `AT+SETTINGS=SAVE` keeps it. `AT+WATCHDOG=TEST` blocks
+  the main loop to try it out.
+- The module then starts as after a power-up, with its saved settings, and prints `Restarted by the watchdog`. Changes
+  that weren't saved are lost.
+- The watchdog stands still during SYNC sleep and while a debugger halts the CPU. It is off in the ROM bootloader, so
+  reflashing is never cut short.
+- After a hang with SYNC high, the restart ends in the ROM bootloader (see [SYNC and sleep](#sync-and-sleep)).
+
+A module that hangs at every start keeps restarting. To recover it:
+
+1. Reflash it over UART. The [bootloader backdoor](#reflashing-over-uart-the-sync-bootloader-backdoor) is in the ROM and
+   works whatever the firmware does. The ADSBee 1421 Programmer does it at power-up.
+2. If it still hangs, a saved setting may be the cause: hold the Programmer's BOOTSEL button for 3 s to
+   [erase the settings](programmer/README.md#buttons).
+3. With the backdoor [off](#turning-the-backdoor-off-atbootloader_pin), only JTAG can reflash it.
+
 ## Checking a module's configuration
 
 `AT+CONFIG_HASH?` prints hashes of the settings, the CCFG and the firmware image, so a module can be compared
@@ -170,8 +190,8 @@ LR2021 bus to an external MCU (see [SYNC low-power sleep](AGENTS.md#sync-low-pow
 
 - Return SYNC low after flashing, or the module sleeps and the next reset enters the bootloader.
 - Any reset with SYNC high, including power-up, brownout and a watchdog reset, enters the
-  bootloader, which stays there until a reset with SYNC low. The firmware wakes briefly every half
-  watchdog timeout (5 s by default) to feed it, so sleep alone doesn't reset it.
+  bootloader, which stays there until a reset with SYNC low. Sleep alone never resets the module: see
+  [Watchdog](#watchdog).
 - With the backdoor off, a reset with SYNC high boots the firmware, which goes straight to sleep
   without touching the LR2021 bus (0.4.0-rc2 and later).
 - The bootloader's SPI port is on the LR2021 bus pins (DIO_8 to DIO_11). A host that talks to the
@@ -250,7 +270,7 @@ The command answers `ERROR` and prints what failed, the read-back value, and wha
 | Garbage instead of `0x00 0xCC` | Baud rate too high for the ROM (~1.2 M) or the adapter. Retry at 115200. |
 | New firmware doesn't run; module stays in the bootloader | SYNC is still high. Assert RTS and reset. |
 | Module goes quiet after the port closes | SYNC went high on close (plain adapter or old Programmer). Assert RTS, or clear HUPCL (see [SYNC and sleep](#sync-and-sleep)). |
-| Module is in the bootloader after a long sleep | The watchdog fired with SYNC high. Turn it off for long sleeps (`AT+WATCHDOG=0`). |
+| Module is in the bootloader although nobody asked for it | It was reset while SYNC was high: a supply dip, RESET_N, or the [watchdog](#watchdog) after a hang. Assert RTS and reset. |
 | An image flashed through the Programmer was replaced | The Programmer restored its baked image (see [above](#the-adsbee-1421-programmer-does-this-for-you)). |
 
 For the Programmer's own messages, see its

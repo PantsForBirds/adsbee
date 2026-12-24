@@ -161,8 +161,8 @@ LR2021 before the `Resume()` calls.
 
 > **SYNC is also the bootloader backdoor pin:** SYNC high at any reset, including a watchdog reset, starts
 > the ROM bootloader instead of this firmware (unless disabled with `AT+BOOTLOADER_PIN=0,DEADBEE`). The
-> watchdog keeps counting in STANDBY, so `EnterSyncSleep()` wakes at half its timeout to feed it. Drive SYNC
-> low before resetting the module; see [SYNC and sleep](README.md#sync-and-sleep).
+> watchdog stops in STANDBY but counts in IDLE, so `EnterSyncSleep()` wakes at half its timeout to feed it. Drive
+> SYNC low before resetting the module; see [SYNC and sleep](README.md#sync-and-sleep).
 
 > **LR2021 bus handoff:** during sleep the CC1314 releases every LR2021 interface pin it normally
 > drives (`LR_CS`, `LR_RESET`, `COPRO_SPI_SCLK`, `COPRO_SPI_PICO`) to high-impedance inputs (with
@@ -188,6 +188,16 @@ LR2021 before the `Resume()` calls.
 > pull-down on so a disconnected host reads LOW and the module stays awake. The SysConfig default
 > ([`adsbee_1421.syscfg`](ti/syscfg/adsbee_1421.syscfg) `GPIO7.pull` and the generated `ti_drivers_config.c`;
 > keep them in sync) covers the time before `ADSBee::Init()`.
+
+## Watchdog
+
+[`utils/watchdog_timeout.hh`](ti/utils/watchdog_timeout.hh) converts the timeout to the watchdog's load value.
+`ADSBee::Update()` feeds it once per main loop pass. Rules:
+
+- Never feed it from an interrupt: those still run while the main loop hangs.
+- Code that blocks the main loop must end well within the shortest timeout (5 s). Feed between the steps of a longer
+  operation, as `FlashUtils::EraseSector()` does, only if it surely ends.
+- A wait that many calls in one pass can add up uses `FeedWatchdogInLongPass()`, which stops feeding after 60 s.
 
 ## MLAT timestamps
 

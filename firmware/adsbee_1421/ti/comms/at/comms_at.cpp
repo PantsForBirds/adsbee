@@ -20,6 +20,7 @@
 #include "settings.hh"
 #include "settings_hash.hh"
 #include "sub_ghz_radio.hh"
+#include "utils/watchdog_timeout.hh"
 
 /* clang-format off */
 #include <ti/devices/DeviceFamily.h>
@@ -1284,9 +1285,11 @@ CPP_AT_CALLBACK(CommsManager::ATWatchdogCallback) {
                 } else {
                     uint32_t watchdog_timeout_sec = 0;
                     CPP_AT_TRY_ARG2NUM(0, watchdog_timeout_sec);
-                    if (!adsbee.SetWatchdogTimeoutSec(watchdog_timeout_sec)) {
-                        CPP_AT_ERROR("Setting watchdog timeout to %d seconds failed.");
+                    if (!WatchdogTimeout::IsValid(watchdog_timeout_sec)) {
+                        CPP_AT_ERROR("Timeout must be 0 (off) or %lu-%lu seconds.",
+                                     (unsigned long)WatchdogTimeout::kMinSec, (unsigned long)WatchdogTimeout::kMaxSec);
                     }
+                    adsbee.SetWatchdogTimeoutSec(watchdog_timeout_sec);
                 }
             }
             CPP_AT_SUCCESS();
@@ -1864,8 +1867,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "WATCHDOG",
      .min_args = 0,
      .max_args = 1,
-     .help_string = "Set the watchdog timeout, in seconds, 0-65535. 0 = watchdog disabled, 65535 = "
-                    "18.2hrs.\r\n\tAT+WATCHDOG=<timeout_sec>\r\n\tTest watchdog by blocking for timeout_sec+1 "
+     .help_string = "Restart the module when its main loop hangs for this many seconds, 5-5726. 0 = watchdog "
+                    "off.\r\n\tAT+WATCHDOG=<timeout_sec>\r\n\tTest the watchdog by blocking for timeout_sec+1 "
                     "seconds.\r\n\tAT+WATCHDOG=TEST",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATWatchdogCallback, comms_manager)},
 };
@@ -1874,9 +1877,12 @@ const uint16_t at_command_list_num_commands = sizeof(at_command_list) / sizeof(a
 bool CommsManager::UpdateAT() {
     static char stdio_at_command_buf[kATCommandBufMaxLen + 1];
     static uint16_t stdio_at_command_buf_len = 0;
-    // Check for new AT commands from STDIO. Process up to one line per loop.
+    // Check for new AT commands from STDIO.
     char c;
     bool got_a_symbol = iface_getc(SettingsManager::SerialInterface::kConsole, c);
+    // Bytes that arrive as fast as they are handled must not keep the main loop (and its watchdog feed) from running.
+    const uint32_t start_ms = get_time_since_boot_ms();
+    uint16_t num_symbols = 0;
     while (got_a_symbol) {
         stdio_at_command_buf[stdio_at_command_buf_len] = c;
         stdio_at_command_buf_len++;
@@ -1895,6 +1901,10 @@ bool CommsManager::UpdateAT() {
             }
             stdio_at_command_buf_len = 0;
             stdio_at_command_buf[stdio_at_command_buf_len] = '\0';  // clear command buffer
+        }
+        num_symbols++;
+        if ((c == '\n' || num_symbols % 64 == 0) && get_time_since_boot_ms() - start_ms >= kUpdateATBudgetMs) {
+            break;
         }
         got_a_symbol = iface_getc(SettingsManager::SerialInterface::kConsole, c);
     }

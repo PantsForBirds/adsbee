@@ -74,10 +74,17 @@ class ADSBee {
     bool SetRxSubGHzEnabled(bool enabled);
     bool RxSubGHzIsEnabled() const;
 
-    bool SetWatchdogTimeoutSec(uint32_t timeout_sec);
+    // 0 turns the watchdog off. Other values are clamped to the range in watchdog_timeout.hh.
+    void SetWatchdogTimeoutSec(uint32_t timeout_sec);
     inline uint32_t GetWatchdogTimeoutSec() const { return watchdog_timeout_sec_; }
-    // Pets the watchdog if it is running. Lets long-running blocking operations (e.g. the CW test) avoid a reset.
+    // Restarts the watchdog's countdown. Call it from the main loop, or between the steps of an operation that blocks
+    // the main loop but surely ends. Never from an interrupt: those still run while the main loop hangs.
     void FeedWatchdog();
+    // FeedWatchdog() for waits inside a main loop pass that can add up (console output at a low baud rate). Stops
+    // feeding kLongPassMaxMs after the pass began, so a pass that never ends still resets the chip.
+    void FeedWatchdogInLongPass();
+    // True if the watchdog caused the last reset.
+    static bool RestartedByWatchdog();
 
     // Mode S receiver sync mode (how the LR2021 triggers reception). Re-applies the receiver config.
     void SetR1090PreambleMode(SettingsManager::R1090PreambleMode mode);
@@ -273,6 +280,8 @@ class ADSBee {
     uint32_t last_rx_position_update_timestamp_ms_ = 0;
 
     uint32_t watchdog_timeout_sec_ = kDefaultWatchdogTimeoutSec;
+    static constexpr uint32_t kLongPassMaxMs = 60'000;
+    uint32_t last_update_timestamp_ms_ = 0;  // Start of the current main loop pass.
 
     // Shortest time between the starts of two loop drain sweeps. The LR2021 can miss a preamble while it serves a
     // command, so polling the FIFO less often receives more packets. A packet waits up to this long in the FIFO;
