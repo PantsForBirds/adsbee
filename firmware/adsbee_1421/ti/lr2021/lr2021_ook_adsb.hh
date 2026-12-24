@@ -160,7 +160,7 @@ static constexpr uint8_t kFrontEndModeNoSaturationBlanking = 0x18;
 
 // Undocumented OOK demodulator register (found by bench testing). Bit 31, set by default, turns something on that lower
 // fields of the register tune, probably the tracking of the bit timing during a packet. With the bit cleared more
-// packets survive an overlapping weaker reply, and none are lost elsewhere (-95 to 0 dBm).
+// packets survive an overlapping weaker reply, and weak ones are received about 1 dB further down.
 static constexpr uint32_t kDemodTimingRegAddr = 0xF30E20;
 static constexpr uint32_t kDemodTimingTrackingMask = 0x80000000;
 
