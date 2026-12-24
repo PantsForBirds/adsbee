@@ -1637,8 +1637,12 @@ class LR2021 {
     bool WaitNotBusyUs(uint32_t max_us);
     uint8_t tail_rx_buf_[8] = {};
     volatile bool async_ok_ = false;         // Transfer status; written by SPICallback before async_done_.
-    volatile bool async_done_ = false;       // Set last by SPICallback; cleared when posting a frame.
-    volatile bool async_in_flight_ = false;  // True from post until SPICallback (or cancel).
+    volatile bool async_done_ = false;       // Set by SPICallback after async_ok_; cleared when posting a frame.
+    // A frame is in flight from its post until SPICallback (or cancel). Counted, so that the end of one frame can't be
+    // taken for the end of the next, which the BUSY-fall interrupt may post while the callback still runs.
+    volatile uint8_t async_frames_posted_ = 0;
+    volatile uint8_t async_frames_ended_ = 0;
+    bool AsyncInFlight() const { return async_frames_posted_ != async_frames_ended_; }
     uint32_t busy_wait_start_ms_ = 0;
     uint32_t drain_irq_flags_ = 0;
     uint16_t drain_fifo_level_ = 0;
