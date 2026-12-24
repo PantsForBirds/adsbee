@@ -969,11 +969,11 @@ class SettingsManager : public GNSSSettingsOptions {
     bool Load();
 
     /**
-     * Repairs values this firmware can't use: clamps enums to their range, normalizes bools to 0/1,
-     * NUL-terminates char arrays, resets a zero UART baud rate to its default, clamps the watchdog timeout, and turns
-     * off gnss_enabled with receiver type NONE. Recomputes the CoreNetworkSettings CRC only if it was valid before. Called on every Load()
-     * path, because an out-of-range enum used as a table index crashes the RP2040 and ESP32 on every boot, and the
-     * settings sector survives a reflash.
+     * Repairs values this firmware can't use: clamps enums to their range, normalizes bools to 0/1, NUL-terminates
+     * char arrays, resets a zero UART baud rate to its default, clamps the watchdog timeout, and turns off
+     * gnss_enabled with receiver type NONE. Recomputes the CoreNetworkSettings CRC only if it was valid before. Called
+     * on every Load() path, because an out-of-range enum used as a table index crashes the RP2040 and ESP32 on every
+     * boot, and the settings sector survives a reflash.
      * @retval True if anything was reset (caller should save), false otherwise.
      */
     bool Sanitize();
