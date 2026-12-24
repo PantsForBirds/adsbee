@@ -36,8 +36,8 @@ static Bytes Frame(uint8_t df) {
     return f;
 }
 
-// What the FIFO holds for a frame: all of it, or without its header bits and as many random bits after it (DF17 mode; one
-// bit less when the capture started early).
+// What the FIFO holds for a frame: all of it, or without its header bits and as many random bits after it (DF17 mode;
+// one bit less when the capture started early).
 static Bytes Capture(const Bytes& frame, bool df17_mode, bool early = false) {
     if (!df17_mode) return frame;
     const int skip = early ? LR2021OokAdsb::kDF17EarlyHeaderLenBits : LR2021OokAdsb::kDF17HeaderLenBits;

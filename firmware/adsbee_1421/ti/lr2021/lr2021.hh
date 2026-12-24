@@ -57,7 +57,7 @@ class LR2021 {
     // such a capture; the CRC is checked in software in every mode.
     static constexpr uint16_t kOokDF17PacketRxLenBytes = 14;
 
-    // True for the mode that receives DF17 only (the capture starts after the DF bits).
+    // True for the mode that receives extended squitters only (the capture starts inside the DF bits).
     static constexpr bool IsOokDF17PreambleMode(SettingsManager::R1090PreambleMode preamble_mode) {
         return preamble_mode == SettingsManager::kR1090PreambleModeDF17;
     }
@@ -1219,7 +1219,7 @@ class LR2021 {
 
     /**
      * Sets the LR2021 to ADS-B (Mode S) reception mode.
-     * @param[in] preamble_mode  Every downlink format (MODE_S), or DF17 only.
+     * @param[in] preamble_mode  Every downlink format (MODE_S), or extended squitters only (DF17).
      * @param[in] agc_gain       Manual LF-frontend gain step (1..15; 13 = max). 0 = step 13.
      * @param[in] rx_boost       LF RX path boost level (0 = off .. 7 = max), clamped to kBoostMax.
      */

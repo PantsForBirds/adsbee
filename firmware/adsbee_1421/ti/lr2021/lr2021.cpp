@@ -390,7 +390,8 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
         return SequenceStepFailed("LR2021::SetOokADSB", "WriteRegMemMask32");
     }
 
-    // MODE_S: no sync word, every packet after a preamble is captured. DF17 mode: the sync word lets DF17 and DF18 through.
+    // MODE_S: no sync word, every packet after a preamble is captured. DF17 mode: the sync word lets only DF17 and DF18
+    // through (and the rare DF16 and DF19).
     if (!(df17_mode ? SetOokSyncWord(LR2021OokAdsb::DF17SyncWord(), kOokBitOrderMsbFirst,
                                      LR2021OokAdsb::kDF17SyncWordLenChips)
                     : SetOokSyncWord(0, kOokBitOrderLsbFirst, 0))) {
@@ -406,8 +407,8 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
 #else
     const uint8_t test_len_chips = 0;
 #endif
-    // Detect on the preamble: all of it in MODE_S, so the capture starts at message bit 0; without the chips that the sync
-    // word starts with in DF17 mode.
+    // Detect on the preamble: all of it in MODE_S, so the capture starts at message bit 0; in DF17 mode without the chips
+    // that the sync word starts with.
     const uint8_t detector_len_chips =
         df17_mode ? LR2021OokAdsb::kDF17DetectorLenChips : LR2021OokAdsb::kModeSPatternLenChips;
     if (!SetOokDetector(LR2021OokAdsb::PreambleChipsPattern(0, detector_len_chips - 1),  // LSB-first chips
@@ -419,7 +420,8 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
                         )) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetOokDetector");
     }
-    if (df17_mode && !WriteRegMemMask32(LR2021OokAdsb::kDemodTimingRegAddr, LR2021OokAdsb::kDemodTimingTrackingMask, 0)) {
+    if (df17_mode &&
+        !WriteRegMemMask32(LR2021OokAdsb::kDemodTimingRegAddr, LR2021OokAdsb::kDemodTimingTrackingMask, 0)) {
         return SequenceStepFailed("LR2021::SetOokADSB", "turning off bit timing tracking");
     }
     // Set up the FIFO. The high threshold doubles as the IRQ-paced drain valve: kIrqRxFifo latches
