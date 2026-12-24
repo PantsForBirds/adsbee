@@ -433,6 +433,7 @@ class ADSBee {
     inline void SetSubGRadioEnable(SettingsManager::EnableState is_enabled) {
         SettingsManager::EnableState old_enabled = subg_radio_ll.IsEnabledState();
         subg_radio_ll.SetEnableState(is_enabled);
+        subg_radio_failed = false;
         subg_radio_ll.AllowSyncPulsesInReset();  // Held in reset: Remote ID still gets sync pulses.
         if ((old_enabled == SettingsManager::EnableState::kEnableStateDisabled ||
              old_enabled == SettingsManager::EnableState::kEnableStateExternal) &&
@@ -444,6 +445,7 @@ class ADSBee {
                               "Failed to initialize sub-GHz radio after enabling. Disabling sub-GHz radio.");
                 subg_radio_ll.SetEnableState(SettingsManager::EnableState::kEnableStateDisabled);
                 subg_radio_ll.AllowSyncPulsesInReset();
+                subg_radio_failed = true;
             }
         }
     }
@@ -499,6 +501,8 @@ class ADSBee {
     CC1312 subg_radio_ll = CC1312({});
     SyncPulseService sync_pulse_service;  // Gated by subg_radio_ll (SYNC is the CC1312 bootloader backdoor).
     SPICoprocessor subg_radio = SPICoprocessor({.interface = subg_radio_ll, .tag_str = "CC1312"});
+
+    bool subg_radio_failed = false;  // Turned off because it didn't start.
 
     SettingsManager::RxPosition rx_position;
     bool rx_position_available = false;

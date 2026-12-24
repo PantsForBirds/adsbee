@@ -17,7 +17,7 @@ GNSS = ["off", "on, no time or position yet", "on, no fix", "fix"]
 BOARDS = ["unknown board", "ADSBee 1090", "ADSBee 1090U", "ADSBee 1090U Indoor PoE Feeder", "ADSBee m1090",
           "ADSBee m1090 Eval Board", "GS3M PoE", "ADSBee Winglet"]
 START_CAUSES = ["unknown", "power on", "reset pin", "reboot command or update", "watchdog", "crash", "crash of core 1"]
-ESP32_RESETS = ["unknown", "power on", "software", "crash", "watchdog", "supply dip", "other"]
+ESP32_RESETS = ["unknown", "power on or cut by the ADSBee", "software", "crash", "watchdog", "supply dip", "other"]
 LINKS = ["off", "not connected", "connected, no IP address", "connected"]
 SERVICES = ["off", "running", "paused, not enough memory", "on but not running"]
 FEEDS = ["off", "not connected", "connected, nothing sent", "sending", "sending, some messages dropped"]
@@ -262,8 +262,8 @@ def explain_1090(h):
     problem = coprocessor("ESP32 (network and web page)", h["esp32"], h["esp32_s"])
     if problem:
         look.append(problem)
-    if h["esp32_restarts"] >= 3 or (h["esp32_restarts"] > 0 and esp32_up and h["esp32_s"] < 600):
-        look.append("The ESP32 restarted %s times since the ADSBee started%s." % (
+    if h["esp32"] > 1 and h["esp32_restarts"] >= 3 or (h["esp32_restarts"] > 0 and esp32_up and h["esp32_s"] < 600):
+        look.append("ESP32 restarts since the ADSBee started: %s%s." % (
             number(math.floor(h["esp32_restarts"])),
             ", last %s ago (%s)" % (duration(h["esp32_s"]), ESP32_RESETS[h["esp32_reset"]]) if esp32_up else ""))
     if h["board_flags"] & 2:
@@ -321,7 +321,7 @@ def explain_1090(h):
     if h["esp32"] < 2:
         lines.append("ESP32: %s." % ("not fitted" if h["esp32"] == 0 else "off"))
     else:
-        lines.append("ESP32: %s%s restarts, last start: %s, about %s kB of memory free at the lowest." % (
+        lines.append("ESP32: %srestarts: %s, last start: %s, about %s kB of memory free at the lowest." % (
             "running for %s, " % ("more than 31 h" if h["esp32_s"] > 114688 else duration(h["esp32_s"])) if esp32_up else "",
             number(math.floor(h["esp32_restarts"])), ESP32_RESETS[h["esp32_reset"]], number(h["esp32_heap_kb"])))
         lines.append("%sWi-Fi %s%s, access point %s, Ethernet %s. Feeds: %s." % (
@@ -335,7 +335,7 @@ def explain_1090(h):
         lines.append("Sub-GHz: %s." % ("not fitted" if h["subg"] == 0 else "off"))
     else:
         mode = SUBG_MODES_1090[h["subg_mode"]] if h["subg_mode"] < len(SUBG_MODES_1090) else "mode %d" % h["subg_mode"]
-        lines.append("Sub-GHz: %s, %s packets per second, %s restarts." % (
+        lines.append("Sub-GHz: %s, %s packets per second, restarts: %s." % (
             mode, number(h["subg_packets"]), number(math.floor(h["subg_restarts"]))))
     in_step = [name for bit, name in ((8, "GNSS"), (4, "sub-GHz"), (2, "Remote ID")) if h["time_flags"] & bit]
     lines.append("GNSS %s. Receiver position %s. Clocks in step with 1090 MHz: %s. Network time: %s." % (

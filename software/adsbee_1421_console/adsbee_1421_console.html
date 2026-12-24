@@ -4061,7 +4061,8 @@
         'ADSBee m1090 Eval Board', 'GS3M PoE', 'ADSBee Winglet'];
     const START_CAUSES = ['unknown', 'power on', 'reset pin', 'reboot command or update', 'watchdog', 'crash',
         'crash of core 1'];
-    const ESP32_RESETS = ['unknown', 'power on', 'software', 'crash', 'watchdog', 'supply dip', 'other'];
+    const ESP32_RESETS = ['unknown', 'power on or cut by the ADSBee', 'software', 'crash', 'watchdog', 'supply dip',
+        'other'];
     const LINKS = ['off', 'not connected', 'connected, no IP address', 'connected'];
     const SERVICES = ['off', 'running', 'paused, not enough memory', 'on but not running'];
     const FEEDS = ['off', 'not connected', 'connected, nothing sent', 'sending', 'sending, some messages dropped'];
@@ -4273,8 +4274,8 @@
         if (h.listFull) look.push('The aircraft list is full, so aircraft are dropped.');
         const esp32Problem = coprocessor('ESP32 (network and web page)', h.esp32, h.esp32S);
         if (esp32Problem) look.push(esp32Problem);
-        if (h.esp32Restarts >= 3 || (h.esp32Restarts > 0 && esp32Up && h.esp32S < 600)) {
-            look.push('The ESP32 restarted ' + number(Math.floor(h.esp32Restarts)) + ' times since the ADSBee started' +
+        if ((h.esp32 > 1 && h.esp32Restarts >= 3) || (h.esp32Restarts > 0 && esp32Up && h.esp32S < 600)) {
+            look.push('ESP32 restarts since the ADSBee started: ' + number(Math.floor(h.esp32Restarts)) +
                 (esp32Up ? ', last ' + duration(h.esp32S) + ' ago (' + ESP32_RESETS[h.esp32Reset] + ')' : '') + '.');
         }
         if (h.boardFlags & 2) look.push('The ESP32 doesn\'t find its PSRAM (extra memory), which this board has.');
@@ -4333,7 +4334,7 @@
         } else {
             lines.push('ESP32: ' +
                 (esp32Up ? 'running for ' + (h.esp32S > 114688 ? 'more than 31 h' : duration(h.esp32S)) + ', ' : '') +
-                number(Math.floor(h.esp32Restarts)) + ' restarts, last start: ' + ESP32_RESETS[h.esp32Reset] +
+                'restarts: ' + number(Math.floor(h.esp32Restarts)) + ', last start: ' + ESP32_RESETS[h.esp32Reset] +
                 ', about ' + number(h.esp32HeapKb) + ' kB of memory free at the lowest.');
             lines.push((esp32Up ? '' : 'Last known: ') + 'Wi-Fi ' + LINKS[h.wifi] +
                 (h.wifiDbm === null ? '' : ' (' + h.wifiDbm + ' dBm)') + ', access point ' + (h.wifiAp ? 'on' : 'off') +
@@ -4347,7 +4348,7 @@
             lines.push('Sub-GHz: ' + (h.subg === 0 ? 'not fitted' : 'off') + '.');
         } else {
             lines.push('Sub-GHz: ' + (SUBG_MODES_1090[h.subgMode] || 'mode ' + h.subgMode) + ', ' + number(h.subgPackets) +
-                ' packets per second, ' + number(Math.floor(h.subgRestarts)) + ' restarts.');
+                ' packets per second, restarts: ' + number(Math.floor(h.subgRestarts)) + '.');
         }
         const inStep = [[8, 'GNSS'], [4, 'sub-GHz'], [2, 'Remote ID']].filter(([bit]) => h.timeFlags & bit);
         lines.push('GNSS ' + GNSS[h.gnss] + '. Receiver position ' + (h.timeFlags & 1 ? 'known' : 'unknown') +

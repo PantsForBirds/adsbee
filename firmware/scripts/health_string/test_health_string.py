@@ -130,10 +130,10 @@ class HealthString1090(Fields):
     def test_the_cases_are_told_apart(self):
         self.assertEqual(self.verdict("healthy"), ["OK"])
         for name, texts in dict(
-                esp32_restarting=("restarted 960 times", "6 s ago (crash)", "No network", "not connected: 0, 1, 3."),
+                esp32_restarting=("started: 960", "6 s ago (crash)", "No network", "not connected: 0, 1, 3."),
                 deaf=("Deaf",),
                 feeds_down=("signal is weak", "not connected: 1, 5.", "nothing sent: 6.", "drop messages: 3."),
-                esp32_silent=("isn't answering (last answer 1 min ago)", "restarted 21 times"),
+                esp32_silent=("isn't answering (last answer 1 min ago)", "started: 21"),
                 esp32_never_answered=("ESP32 (network and web page) has not answered", "last start was: watchdog"),
                 coprocessors_failed=("ESP32 (network and web page) didn't start", "sub-GHz radio (CC1312) didn't start"),
                 bare=("receiver is off",),

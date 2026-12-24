@@ -155,11 +155,10 @@ HealthReport GetHealthReport() {
 
     if (!bsp.has_subg) {
         report.subg = HealthReport::kNotFitted;
-    } else if (settings.subg_enabled == SettingsManager::EnableState::kEnableStateDisabled ||
-               !settings.subg_rx_enabled) {
+    } else if (adsbee.subg_radio_failed) {
+        report.subg = HealthReport::kFailed;
+    } else if (!adsbee.SubGRadioIsEnabled() || !settings.subg_rx_enabled) {
         report.subg = HealthReport::kOff;
-    } else if (!adsbee.SubGRadioIsEnabled()) {
-        report.subg = HealthReport::kFailed;  // Turned off because it didn't start.
     }
     report.subg_mode = settings.subg_mode;
 
