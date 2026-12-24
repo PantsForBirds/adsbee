@@ -6562,7 +6562,7 @@ function makeRxEnableEntry() {
             {
                 cmd: 'R1090_PREAMBLE', label: '1090 MHz Preamble Detector', group: 'Radio',
                 help: 'MODE_S (default) decodes every downlink format, from -90 to 0 dBm. '
-                    + 'DF17 receives DF17 frames only.',
+                    + 'DF17 receives DF17 and DF18 (ADS-B, TIS-B, ADS-R) only, and more of them in dense traffic.',
                 fields: [{
                     id: 'mode', label: 'Mode', type: 'enum',
                     options: ['MODE_S', 'DF17'],

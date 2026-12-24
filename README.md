@@ -95,7 +95,7 @@ All three microcontrollers utilize code stored on the RP2040's external flash ch
 ADSBee 1421 is an ultra-low-power dual band ADS-B receiver, built around a TI CC1314R10 low-power RF MCU and a Semtech LR2021 radio. The LR2021 provides best-in-class sensitivity for the high-baud-rate OOK 1090 MHz Mode S waveform, while the CC1314's sub-GHz RF core receives 978 MHz UAT and its Cortex-M33 does all demodulation, FEC, decoding, and aircraft tracking. The whole receiver draws about 19 mA and weighs under 2 g, making it suited to UAS detect-and-avoid and other power- and weight-constrained applications.
 
 ### Features
-* Decoding of 1090 MHz transponder signals (ADS-B and Mode S), with selectable preamble modes for range vs. message-type coverage (`AT+R1090_PREAMBLE`).
+* Decoding of 1090 MHz transponder signals (ADS-B and Mode S), with a mode for every Mode S packet type and one for extended squitters only, for dense traffic (`AT+R1090_PREAMBLE`).
 * Decoding of 978 MHz UAT transponder signals (ADS-B) and ground uplink data (FIS-B/TIS-B). Uplink reception can be disabled independently (`AT+SUBG_MODE=UAT_RX_NO_UPLINK`) to save airtime and CPU when only traffic is needed.
 * ADS-L (EASA ADS-L 4 SRD-860) receive on 868.2 or 868.4 MHz instead of UAT (`AT+SUBG_MODE=ADSL_RX_868_2`), reported in every aircraft output protocol (CSBee `#L`, MAVLink, GDL90, Aircraft JSON, ASTERIX) and in RAW (`#ADL*`). The m1421 sub-GHz filter passes 770-928 MHz.
 * Onboard aircraft dictionary for up to 400 simultaneous targets.
