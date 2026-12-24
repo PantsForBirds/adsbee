@@ -8,7 +8,9 @@
 
 // Initialize static variables.
 uint32_t FlashUtils::stored_interrupts_ = 0;
+#ifndef ON_PICO_BOOTLOADER
 bool FlashUtils::watchdog_was_running_ = false;
+#endif
 
 void FlashUtils::FlashSafe() {
     stored_interrupts_ = save_and_disable_interrupts();
