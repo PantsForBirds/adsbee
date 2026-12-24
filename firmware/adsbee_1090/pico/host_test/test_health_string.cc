@@ -377,6 +377,7 @@ TEST_F(HealthMonitorTest, AnESP32ThatKeepsCrashing) {
 
 TEST_F(HealthMonitorTest, AnESP32ThatStopsAnswering) {
     status.feeds_connected = 0b10;
+    status.heap_free_bytes = 70 * 1024;
     Run(100);
     esp32_answers = false;
     for (int i = 0; i < 12; i++) {
@@ -387,7 +388,8 @@ TEST_F(HealthMonitorTest, AnESP32ThatStopsAnswering) {
     EXPECT_EQ(r.esp32, HealthReport::kSilent);
     EXPECT_EQ(r.esp32_s, 60u);
     EXPECT_EQ(r.esp32_restarts, 11u);  // The twelfth may still answer.
-    EXPECT_EQ(r.feeds[1], HealthReport::kFeedIdle);  // Last known.
+    EXPECT_EQ(r.feeds[1], kFeedIdle);  // Last known.
+    EXPECT_EQ(Run(5).esp32_heap_kb, 70);
     esp32_answers = true;
     esp32_start_ms = now_ms;
     r = Run(3);

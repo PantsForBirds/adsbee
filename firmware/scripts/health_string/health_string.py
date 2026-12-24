@@ -321,7 +321,7 @@ def explain_1090(h):
     if h["esp32"] < 2:
         lines.append("ESP32: %s." % ("not fitted" if h["esp32"] == 0 else "off"))
     else:
-        lines.append("ESP32: %s%s restarts, last start: %s, at least %s kB of memory free." % (
+        lines.append("ESP32: %s%s restarts, last start: %s, about %s kB of memory free at the lowest." % (
             "running for %s, " % ("more than 31 h" if h["esp32_s"] > 114688 else duration(h["esp32_s"])) if esp32_up else "",
             number(math.floor(h["esp32_restarts"])), ESP32_RESETS[h["esp32_reset"]], number(h["esp32_heap_kb"])))
         lines.append("%sWi-Fi %s%s, access point %s, Ethernet %s. Feeds: %s." % (

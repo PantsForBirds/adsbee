@@ -67,7 +67,7 @@ struct HealthReport {
     ESP32Reset esp32_reset = kESP32ResetUnknown;
     uint32_t esp32_restarts = 0;  // Since the start.
     uint32_t esp32_s = 0;         // Answering: since its start. Else: since its last answer.
-    uint16_t esp32_heap_kb = 0;   // Lowest in the window.
+    uint16_t esp32_heap_kb = 0;   // Lowest in the window, or the last known.
     Link wifi = kLinkOff, ethernet = kLinkOff;
     bool wifi_ap = false;
     bool network_time = false;
@@ -221,6 +221,7 @@ class HealthMonitor {
     uint32_t feed_messages_dropped_ = 0;  // The ESP32's running total.
     uint8_t esp32_reset_reason_ = 0, network_flags_ = 0;
     uint16_t feeds_connected_ = 0;
+    uint16_t esp32_heap_kb_ = 0;  // The latest.
     int8_t wifi_rssi_dbm_ = 0;
     uint8_t flags_ = 0;
 };

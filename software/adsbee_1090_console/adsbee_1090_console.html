@@ -4700,7 +4700,7 @@ body.dark-mode #map .leaflet-tile-pane {
             lines.push('ESP32: ' +
                 (esp32Up ? 'running for ' + (h.esp32S > 114688 ? 'more than 31 h' : duration(h.esp32S)) + ', ' : '') +
                 number(Math.floor(h.esp32Restarts)) + ' restarts, last start: ' + ESP32_RESETS[h.esp32Reset] +
-                ', at least ' + number(h.esp32HeapKb) + ' kB of memory free.');
+                ', about ' + number(h.esp32HeapKb) + ' kB of memory free at the lowest.');
             lines.push((esp32Up ? '' : 'Last known: ') + 'Wi-Fi ' + LINKS[h.wifi] +
                 (h.wifiDbm === null ? '' : ' (' + h.wifiDbm + ' dBm)') + ', access point ' + (h.wifiAp ? 'on' : 'off') +
                 ', Ethernet ' + LINKS[h.ethernet] + '. Feeds: ' +

@@ -31,7 +31,10 @@ void HealthMonitor::AddESP32Status(uint32_t now_ms, const ObjectDictionary::ESP3
     feed_messages_dropped_ = status.feed_messages_dropped;
     // 0 until the ESP32 has measured it.
     const uint32_t heap_kb = status.heap_free_bytes / 1024;
-    if (heap_kb > 0 && heap_kb < current_.esp32_heap_kb) current_.esp32_heap_kb = static_cast<uint16_t>(heap_kb);
+    if (heap_kb > 0) {
+        esp32_heap_kb_ = static_cast<uint16_t>(heap_kb);
+        if (esp32_heap_kb_ < current_.esp32_heap_kb) current_.esp32_heap_kb = esp32_heap_kb_;
+    }
     current_.feeds_sending |= status.feeds_sending;
     current_.feeds_dropping |= status.feeds_dropping;
     esp32_reset_reason_ = status.reset_reason;
@@ -105,7 +108,7 @@ void HealthMonitor::Fill(uint32_t now_ms, HealthReport& report) const {
     report.esp32_restarts = esp32_.restarts();
     report.esp32_s = esp32_.Seconds(now_ms, kESP32SilentMs);
     const uint16_t heap_kb = a.esp32_heap_kb < b.esp32_heap_kb ? a.esp32_heap_kb : b.esp32_heap_kb;
-    report.esp32_heap_kb = heap_kb == UINT16_MAX ? 0 : heap_kb;
+    report.esp32_heap_kb = heap_kb == UINT16_MAX ? esp32_heap_kb_ : heap_kb;
     report.wifi = LinkFrom(network_flags_ & ObjectDictionary::kNetworkFlagWiFiStationConnected,
                            network_flags_ & ObjectDictionary::kNetworkFlagWiFiStationHasIP);
     report.ethernet = LinkFrom(network_flags_ & ObjectDictionary::kNetworkFlagEthernetConnected,
