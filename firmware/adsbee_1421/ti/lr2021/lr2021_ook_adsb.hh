@@ -12,6 +12,8 @@
 #include <cstdint>
 
 #include "crc.hh"
+#include "mlat/mlat_pairing.hh"
+#include "mode_s_bit_errors.hh"
 
 namespace LR2021OokAdsb {
 
@@ -67,6 +69,12 @@ static_assert(DF17SyncWord() == 0b00100101 && kDF17SyncWordLenChips == 8, "Quiet
 static constexpr uint8_t kDF17EarlyHeaderBits = kDF17HeaderBits >> 1;
 static constexpr uint8_t kDF17EarlyHeaderLenBits = kDF17HeaderLenBits - 1;
 
+// MLAT capture timer count at message bit 0, from the sync event's count. The event comes where the detector and the
+// sync word end: right at bit 0 in MODE_S, after the header bits (1 us each) in DF17 mode, in early captures too.
+constexpr uint64_t MessageStartTicks(uint64_t sync_event_ticks, bool df17_mode) {
+    return sync_event_ticks - (df17_mode ? kDF17HeaderLenBits * MlatTimebase::kTicksPerUs : 0);
+}
+
 // Header bits, then a capture, as 32-bit words, MSB first (RawModeSPacket layout). Bits past the end are 0.
 inline void PrependHeader(const uint8_t* capture, uint16_t capture_len_bytes, uint8_t header, uint8_t header_len_bits,
                           uint32_t* words, uint16_t num_words) {
@@ -82,28 +90,51 @@ inline void PrependHeader(const uint8_t* capture, uint16_t capture_len_bytes, ui
     }
 }
 
-// CRC-24 over a 112-bit frame and its parity: 0 for a valid extended squitter.
+// CRC-24 of a 112-bit frame's data, XOR its parity: 0 for a valid extended squitter.
 inline uint32_t FrameSyndrome(const uint32_t* words) {
-    uint32_t crc = 0;
-    for (uint8_t i = 0; i < 14; i++) {
-        const uint8_t byte = static_cast<uint8_t>(words[i / 4] >> (24 - 8 * (i % 4)));
-        crc = crc24(&byte, 1, crc);
-    }
-    return crc;
+    uint8_t bytes[14];
+    for (uint8_t i = 0; i < sizeof(bytes); i++) bytes[i] = static_cast<uint8_t>(words[i / 4] >> (24 - 8 * (i % 4)));
+    return crc24_syndrome(bytes, sizeof(bytes));
+}
+
+static constexpr uint8_t kDFNumBits = 5;
+static constexpr uint8_t kMaxCorrectableBits = 2;
+
+// Corrects a frame's wrong bits, none of them in the DF field. Returns how many there were: 0 to kMaxCorrectableBits,
+// or one more for a frame that can't be corrected.
+inline uint16_t CorrectFrame(uint32_t* words) {
+    const uint32_t syndrome = FrameSyndrome(words);
+    if (syndrome == 0) return 0;
+    uint16_t bits[kMaxCorrectableBits];
+    const uint16_t num_bits =
+        ModeSBitErrors::MayBeOneOrTwoBitError(syndrome)
+            ? ModeSBitErrors::Find(syndrome, ModeSBitErrors::kFrameLenBits, kDFNumBits, kMaxCorrectableBits, bits)
+            : 0;
+    for (uint16_t i = 0; i < num_bits; i++) words[bits[i] / 32] ^= 0x80000000u >> (bits[i] % 32);
+    return num_bits > 0 ? num_bits : kMaxCorrectableBits + 1;
+}
+
+// A capture that starts with 010 is an early DF18, or a DF17 in place whose first capability (CA) bit reads 0. Returns
+// true for the early DF18: the reading with fewer wrong bits wins.
+inline bool IsEarlyDF18(const uint8_t* capture, uint16_t capture_len_bytes) {
+    uint32_t frame[4];
+    PrependHeader(capture, capture_len_bytes, kDF17EarlyHeaderBits, kDF17EarlyHeaderLenBits, frame, 4);
+    const uint16_t early_wrong_bits = CorrectFrame(frame);
+    if (early_wrong_bits == 0) return true;
+    PrependHeader(capture, capture_len_bytes, kDF17HeaderBits, kDF17HeaderLenBits, frame, 4);
+    const uint16_t wrong_bits = CorrectFrame(frame);
+    const uint8_t ca = (frame[0] >> 24) & 0b111;
+    const bool is_df17 =
+        wrong_bits <= kMaxCorrectableBits && (ca == 0 || ca >= 4 || wrong_bits == 0);  // CA 1-3: unused.
+    return !is_df17 || early_wrong_bits < wrong_bits;
 }
 
 // Rebuilds a DF17-mode capture into the 112-bit frame. Returns true for a capture that started one bit early.
 inline bool ReconstructDF17Frame(const uint8_t* capture, uint16_t capture_len_bytes, uint32_t* words,
                                  uint16_t num_words) {
-    // DF17 goes on with 01 and DF18 with 10. An early capture has the last header bit, a 0, in front of that. So 001 is
-    // early, and 010 is either an early DF18 or a DF17 whose next bit is 0: its CRC tells.
+    // DF17 goes on with 01 and DF18 with 10. An early capture has the last header bit, a 0, in front of that.
     const uint8_t start = capture[0] >> 5;
-    bool early = start == 0b001;
-    if (start == 0b010) {
-        uint32_t frame[4];
-        PrependHeader(capture, capture_len_bytes, kDF17EarlyHeaderBits, kDF17EarlyHeaderLenBits, frame, 4);
-        early = FrameSyndrome(frame) == 0;
-    }
+    const bool early = start == 0b001 || (start == 0b010 && IsEarlyDF18(capture, capture_len_bytes));
     PrependHeader(capture, capture_len_bytes, early ? kDF17EarlyHeaderBits : kDF17HeaderBits,
                   early ? kDF17EarlyHeaderLenBits : kDF17HeaderLenBits, words, num_words);
     return early;

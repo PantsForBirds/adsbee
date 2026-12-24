@@ -255,7 +255,7 @@ void SettingsManager::Print() {
     CONSOLE_PRINTF("\tSub-GHz Mode: %s\r\n", kSubGHzModeStrs[subg_radio.GetMode()]);
     CONSOLE_PRINTF("\tWatchdog Timeout: %lu seconds\r\n", adsbee.GetWatchdogTimeoutSec());
     CONSOLE_PRINTF("\t1090 Preamble Mode: %s\r\n", kR1090PreambleModeStrs[adsbee.GetR1090PreambleMode()]);
-    CONSOLE_PRINTF("\t1090 Gain: %u (0 = auto AGC)\r\n", adsbee.GetR1090Gain());
+    CONSOLE_PRINTF("\t1090 Gain: %u (0 = AUTO, step 13)\r\n", adsbee.GetR1090Gain());
     CONSOLE_PRINTF("\t1090 RX Boost: %u (0 = off, 7 = max)\r\n", adsbee.GetR1090RxBoost());
     CONSOLE_PRINTF("\tHardware LEDs: %s\r\n", settings.led_enabled ? "ENABLED" : "DISABLED");
     CONSOLE_PRINTF("\tGNSS: %s (%s), fix notifications: %s\r\n", settings.gnss_enabled ? "ENABLED" : "DISABLED",

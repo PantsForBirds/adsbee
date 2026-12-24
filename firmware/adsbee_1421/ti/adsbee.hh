@@ -83,7 +83,7 @@ class ADSBee {
     // Mode S receiver sync mode (how the LR2021 triggers reception). Re-applies the receiver config.
     void SetR1090PreambleMode(SettingsManager::R1090PreambleMode mode);
     SettingsManager::R1090PreambleMode GetR1090PreambleMode() const { return r1090_preamble_mode_; }
-    // LF-frontend AGC gain (0 = auto, 1..15 manual; 13 = max). Re-applies the receiver config.
+    // LF-frontend gain step (0 = default, step 13; 1..15 manual; 13 = max). Re-applies the receiver config.
     void SetR1090Gain(uint8_t gain_step);
     uint8_t GetR1090Gain() const { return r1090_gain_; }
     // LF RX path boost (0 = off .. 7 = max). Re-applies the receiver config.
@@ -231,8 +231,6 @@ class ADSBee {
     // MLAT timestamps. mlat_active_: the capture timer and the uDMA clear run, and the loop drain sweep is paired.
     // Not active: receiver down; every packet is then marked kFlagNoMlatTimestamp.
     bool mlat_active_ = false;
-    // DF17 mode: from message bit 0 to the sync event, 1 us a bit.
-    static constexpr uint32_t kDF17SyncDelayTicks = LR2021OokAdsb::kDF17HeaderLenBits * MlatTimebase::kTicksPerUs;
     // Shortest time between sweep starts while MLAT is active. Edges that arrive while a sweep holds the bus wait
     // for their clear, and a sync event in that wait makes a packet without an edge, which leaves its read
     // unstamped. A shorter interval stamps more often per read and costs reception: the LR2021 can miss a preamble

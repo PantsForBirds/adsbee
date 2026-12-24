@@ -178,7 +178,7 @@ class SettingsManager : public GNSSSettingsOptions {
         bool r1090_rx_enabled = true;
         uint32_t watchdog_timeout_sec = kDefaultWatchdogTimeoutSec;
         R1090PreambleMode r1090_preamble_mode = R1090PreambleMode::kR1090PreambleModeModeS;
-        uint8_t r1090_gain = 0;      // 0 = auto AGC, 1..15 manual (13 = max). Default: auto.
+        uint8_t r1090_gain = 0;      // 0 = AUTO (step 13), 1..15 manual (13 = max). Default: AUTO.
         uint8_t r1090_rx_boost = 0;  // LF RX path boost, 0 (off) .. 7 (max).
         // AT+LR_ENABLE: false = LR2021 held in reset with the CC1314-side bus pins parked hi-Z
         // (NSS pull-up; RESET/SCLK/PICO pull-down) so an external host can drive the shared bus.

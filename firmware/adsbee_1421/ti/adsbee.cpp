@@ -1060,9 +1060,7 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
 
         uint32_t rx_word_buf[RawModeSPacket::kMaxPacketLenWords32] = {0};
         if (df17_mode) {
-            // Reconstruct the full 112-bit frame by prepending the known DF=17 header bits
-            // (which the detector consumed) in front of the captured remainder, so the decoder +
-            // software CRC validate the whole frame.
+            // Put the header bits that the sync word used up back in front of the capture.
             LR2021OokAdsb::ReconstructDF17Frame(packet_start, packet_len_bytes, rx_word_buf,
                                                 RawModeSPacket::kMaxPacketLenWords32);
         } else {
@@ -1072,8 +1070,7 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         raw_packet.mlat_48mhz_64bit_counts = mlat_48mhz_64bit_counts;
         raw_packet.flags = no_mlat_timestamp ? RawModeSPacket::kFlagNoMlatTimestamp : 0;
         if (stamps != nullptr && i < MlatPairer::kMaxReadPackets && stamped[i]) {
-            // The sync event comes after the bits that the detector used up. Both modes stamp message bit 0.
-            raw_packet.mlat_48mhz_64bit_counts = stamps[i] - (df17_mode ? kDF17SyncDelayTicks : 0);
+            raw_packet.mlat_48mhz_64bit_counts = LR2021OokAdsb::MessageStartTicks(stamps[i], df17_mode);
             raw_packet.flags &= ~RawModeSPacket::kFlagNoMlatTimestamp;
         }
         if (rssi_levels != nullptr) {

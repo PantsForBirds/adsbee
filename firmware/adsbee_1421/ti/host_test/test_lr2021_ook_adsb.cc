@@ -136,19 +136,56 @@ TEST(LR2021OokAdsb, DF17Reconstruction) {
     }
 }
 
-// Any other capture gets the header bits in front, or one less when only an early capture can start like that.
+// A DF17 with CA 0 and two wrong bits can look like an early DF18 with two wrong bits as well: it stays a DF17.
+TEST(LR2021OokAdsb, DF17WithTwoWrongBitsStaysDF17) {
+    std::mt19937 rng(17);
+    for (int n = 0; n < 50000; n++) {
+        std::vector<uint8_t> frame(14);
+        for (auto& b : frame) b = static_cast<uint8_t>(rng());
+        frame[0] = 17 << 3;
+        const uint32_t crc = crc24(frame.data(), 11);
+        for (int i = 0; i < 3; i++) frame[11 + i] = static_cast<uint8_t>(crc >> (16 - 8 * i));
+        flip_bit(frame.data(), kDFNumBits + 3 + rng() % 104);
+        flip_bit(frame.data(), kDFNumBits + 3 + rng() % 104);
+        uint8_t cap[14] = {};
+        for (size_t j = 0; j < 112; j++) {
+            const bool bit = kDF17HeaderLenBits + j < 112 ? FrameBit(frame, kDF17HeaderLenBits + j) : rng() & 1u;
+            cap[j / 8] |= static_cast<uint8_t>(bit << (7 - j % 8));
+        }
+        uint32_t words[4];
+        EXPECT_FALSE(ReconstructDF17Frame(cap, sizeof(cap), words, 4)) << n;
+    }
+}
+
+// Any other capture gets the header bits in front, or one less when it is read as an early one.
 TEST(LR2021OokAdsb, DF17ReconstructionOfNoise) {
     std::mt19937 rng(3);
+    int num_early_010 = 0;
     for (int n = 0; n < 20000; n++) {
         std::vector<uint8_t> cap(14);
         for (auto& b : cap) b = static_cast<uint8_t>(rng());
         uint32_t words[4];
         const bool early = ReconstructDF17Frame(cap.data(), 14, words, 4);
-        EXPECT_EQ(early, cap[0] >> 5 == 0b001);
+        const uint8_t start = cap[0] >> 5;
+        if (start == 0b010) {
+            num_early_010 += early;  // Either one: neither can be corrected.
+        } else {
+            EXPECT_EQ(early, start == 0b001);
+        }
         const size_t first = early ? kDF17EarlyHeaderLenBits : kDF17HeaderLenBits;
         EXPECT_EQ(words[0] >> (32 - first), early ? kDF17EarlyHeaderBits : kDF17HeaderBits);
         for (size_t i = first; i < 128; i++) {
             ASSERT_EQ(((words[i / 32] >> (31 - i % 32)) & 1u) != 0, i - first < 112 && FrameBit(cap, i - first));
         }
     }
+    EXPECT_GT(num_early_010, 2000);
+}
+
+// The sync event comes where the sync word ends. Both modes stamp message bit 0, at 48 MHz.
+TEST(LR2021OokAdsb, StampsMessageBit0) {
+    const uint64_t bit_0 = 123456789012;
+    EXPECT_EQ(MessageStartTicks(bit_0, false), bit_0);
+    const int chips_after_bit_0 = kDF17DetectorLenChips + kDF17SyncWordLenChips - kPreambleNumChips;
+    EXPECT_EQ(chips_after_bit_0, 6);
+    EXPECT_EQ(MessageStartTicks(bit_0 + chips_after_bit_0 * 24, true), bit_0);  // 0.5 us a chip.
 }

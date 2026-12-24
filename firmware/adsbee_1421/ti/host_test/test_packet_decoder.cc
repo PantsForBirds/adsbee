@@ -3,9 +3,11 @@
 #include <cstring>
 #include <memory>
 #include <random>
+#include <vector>
 
 #include "crc.hh"
 #include "gtest/gtest.h"
+#include "lr2021_ook_adsb.hh"
 #include "packet_decoder.hh"
 #include "settings.hh"
 
@@ -78,6 +80,53 @@ TEST_F(PacketDecoderTest, CorrectsDF17AndDF18OutsideTheDFField) {
                     EXPECT_TRUE(out.is_valid) << "DF " << df << " bit " << i;
                     EXPECT_EQ(out.num_corrected_bits, 1) << "DF " << df << " bit " << i;
                     EXPECT_TRUE(SameBuffer(out.raw, frame)) << "DF " << df << " bit " << i;
+                }
+            }
+        }
+    }
+}
+
+// The same for what DF17 mode captures, in place and one bit early: DF17 stays DF17 and DF18 stays DF18, with every
+// CA / CF value in use and with two wrong bits as well.
+TEST_F(PacketDecoderTest, CorrectsDF17ModeCaptures) {
+    std::mt19937 rng(18);
+    for (uint16_t df : {17, 18}) {
+        for (uint32_t ca_cf : df == 17 ? std::vector<uint32_t>{0, 4, 5, 6, 7} : std::vector<uint32_t>{0, 1, 2, 5, 6}) {
+            for (bool early : {false, true}) {
+                uint32_t words[RawModeSPacket::kMaxPacketLenWords32];
+                RawModeSPacket frame = MakeCapture(df, rng);
+                // Another CA / CF: put the parity right again.
+                frame.buffer[0] = (frame.buffer[0] & 0xF8FFFFFF) | ca_cf << 24;
+                uint8_t bytes[RawModeSPacket::kExtendedSquitterPacketLenBytes];
+                WordBufferToByteBuffer(frame.buffer, bytes, sizeof(bytes));
+                const uint32_t parity = crc24(bytes, sizeof(bytes) - 3);
+                frame.buffer[2] = (frame.buffer[2] & 0xFFFFFF00) | parity >> 16;
+                frame.buffer[3] = parity << 16;
+
+                const uint16_t skip =
+                    early ? LR2021OokAdsb::kDF17EarlyHeaderLenBits : LR2021OokAdsb::kDF17HeaderLenBits;
+                for (uint16_t i = DecodedModeSPacket::kDFNumBits; i < 112; i++) {
+                    for (uint16_t j : {i, static_cast<uint16_t>(5 + rng() % 107)}) {  // The same bit: one wrong bit.
+                        RawModeSPacket sent = FlipBit(frame, i);
+                        if (j != i) sent = FlipBit(sent, j);
+                        sent.buffer[3] |= rng() & 0xFFFF;  // After the frame: anything.
+                        uint8_t capture[16] = {};
+                        for (uint16_t k = 0; k < 112; k++) {
+                            const uint16_t bit = k + skip;
+                            capture[k / 8] |= ((sent.buffer[bit / 32] >> (31 - bit % 32)) & 1u) << (7 - k % 8);
+                        }
+                        LR2021OokAdsb::ReconstructDF17Frame(capture, 14, words, RawModeSPacket::kMaxPacketLenWords32);
+                        DecodedModeSPacket out;
+                        ASSERT_EQ(
+                            Decode(RawModeSPacket(words, RawModeSPacket::kExtendedSquitterPacketNumWords32), true, out),
+                            1)
+                            << "DF " << df << " CA/CF " << ca_cf << " early " << early << " bits " << i << ", " << j;
+                        EXPECT_TRUE(out.is_valid);
+                        EXPECT_EQ(out.num_corrected_bits, i == j ? 1 : 2);
+                        EXPECT_EQ(out.downlink_format, df);
+                        EXPECT_EQ(memcmp(out.raw.buffer, frame.buffer, 12), 0);
+                        EXPECT_EQ(out.raw.buffer[3] >> 16, frame.buffer[3] >> 16);
+                    }
                 }
             }
         }
