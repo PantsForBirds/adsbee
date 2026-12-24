@@ -36,7 +36,6 @@ class CommsManager {
     static constexpr uint32_t kRawReportBudgetUs = 1000;
 
     static constexpr uint16_t kATCommandBufMaxLen = 1000;
-    static constexpr uint32_t kUpdateATBudgetMs = 100;  // Longest time UpdateAT() keeps starting new commands.
     static constexpr uint16_t kPrintfBufferMaxSize = 1000;
     // Software TX ring behind the console UART, so bursts of output don't block the main loop. A full ring drains in
     // ~80 ms at 1 Mbaud. Must be a power of two.

@@ -7,6 +7,7 @@
 #include "adsbee.hh"
 #include "ccfg_bootloader_flash.hh"
 #include "comms.hh"
+#include "console_input.hh"
 #include "csbee_utils.hh"  // kCSBeeProtocolVersion for AT+PROTOCOL_OUT help
 #include "geo_utils.hh"
 #include "gnss/gnss_at.hh"
@@ -1447,12 +1448,10 @@ CPP_AT_CALLBACK(CommsManager::ATTxCWCallback) {
         restore_ok &= adsbee.Init();  // Re-apply the 1090 MHz receiver configuration.
     }
 
-    // A keypress like Enter sends "\r\n" but only the first byte broke the loop above. Drain any
+    // A keypress like Enter sends "\r\n" but only the first byte broke the loop above. Drop any
     // remaining buffered input (e.g. the trailing '\n') so it isn't parsed as a stray AT command.
     sleep_ms_blocking(10);  // Allow the rest of the key sequence to arrive.
-    char drain_c;
-    while (iface_getc(SettingsManager::SerialInterface::kConsole, drain_c)) {
-    }
+    UART2_flushRx(uart_handle_);
 
     // Report a failure to stop the carrier / restore reception instead of printing success, since the
     // device may be left in an unexpected RF state (e.g. carrier still up or receiver not restarted).
@@ -1576,12 +1575,10 @@ CPP_AT_CALLBACK(CommsManager::ATRxCWCallback) {
     // reconfigured for 1090 MHz OOK reception by adsbee.Init() (mirrors the TX_CW restore).
     bool restore_ok = (band == kBandSubG) ? subg_radio.StopRssiScan() : adsbee.Init();
 
-    // A keypress like Enter sends "\r\n" but only the first byte broke the loop above. Drain any
+    // A keypress like Enter sends "\r\n" but only the first byte broke the loop above. Drop any
     // remaining buffered input (e.g. the trailing '\n') so it isn't parsed as a stray AT command.
     sleep_ms_blocking(10);  // Allow the rest of the key sequence to arrive.
-    char drain_c;
-    while (iface_getc(SettingsManager::SerialInterface::kConsole, drain_c)) {
-    }
+    UART2_flushRx(uart_handle_);
 
     if (!restore_ok) {
         CPP_AT_ERROR("Failed to restore normal reception.");
@@ -1881,8 +1878,7 @@ bool CommsManager::UpdateAT() {
     char c;
     bool got_a_symbol = iface_getc(SettingsManager::SerialInterface::kConsole, c);
     // Bytes that arrive as fast as they are handled must not keep the main loop (and its watchdog feed) from running.
-    const uint32_t start_ms = get_time_since_boot_ms();
-    uint16_t num_symbols = 0;
+    ConsoleInput::PassLimit pass_limit(get_time_since_boot_ms());
     while (got_a_symbol) {
         stdio_at_command_buf[stdio_at_command_buf_len] = c;
         stdio_at_command_buf_len++;
@@ -1902,10 +1898,7 @@ bool CommsManager::UpdateAT() {
             stdio_at_command_buf_len = 0;
             stdio_at_command_buf[stdio_at_command_buf_len] = '\0';  // clear command buffer
         }
-        num_symbols++;
-        if ((c == '\n' || num_symbols % 64 == 0) && get_time_since_boot_ms() - start_ms >= kUpdateATBudgetMs) {
-            break;
-        }
+        if (pass_limit.Reached(c, get_time_since_boot_ms)) break;  // The next pass goes on from here.
         got_a_symbol = iface_getc(SettingsManager::SerialInterface::kConsole, c);
     }
 
