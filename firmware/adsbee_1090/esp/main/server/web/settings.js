@@ -1503,8 +1503,11 @@ const SETTINGS_SCHEMA_1090 = [
     },
     {
         cmd: 'WATCHDOG', label: 'Watchdog', group: 'System',
-        help: 'Reboot automatically if the firmware locks up. 0 disables the watchdog.',
-        fields: [{ id: 'timeout', label: 'Timeout (seconds)', type: 'int', min: 0, max: 65535 }],
+        help: 'Reboot automatically if the firmware locks up for this long: 7 or 8 seconds. 0 disables the watchdog.',
+        fields: [{
+            id: 'timeout', label: 'Timeout (seconds)', type: 'int', min: 0, max: 8,
+            validate: v => (v === 0 || v >= 7 ? '' : 'Enter 7 or 8, or 0 to disable the watchdog.'),
+        }],
     },
     {
         cmd: 'ESP32_ENABLE', label: 'ESP32 (Network Processor)', group: 'System', disconnects: true,

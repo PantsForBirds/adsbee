@@ -2494,7 +2494,9 @@ CPP_AT_CALLBACK(CommsManager::ATWatchdogCallback) {
                     uint32_t watchdog_timeout_sec = 0;
                     CPP_AT_TRY_ARG2NUM(0, watchdog_timeout_sec);
                     if (!adsbee.SetWatchdogTimeoutSec(watchdog_timeout_sec)) {
-                        CPP_AT_ERROR("Setting watchdog timeout to %d seconds failed.");
+                        CPP_AT_ERROR("Watchdog timeout must be 0 (off) or %lu to %lu seconds.",
+                                     (unsigned long)SettingsManager::Settings::kMinWatchdogTimeoutSec,
+                                     (unsigned long)SettingsManager::Settings::kMaxWatchdogTimeoutSec);
                     }
                 }
             }
@@ -3042,8 +3044,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "WATCHDOG",
      .min_args = 0,
      .max_args = 1,
-     .help_string = "Set the watchdog timeout, in seconds, 0-65535. 0 = watchdog disabled, 65535 = "
-                    "18.2hrs.\r\n\tAT+WATCHDOG=<timeout_sec>\r\n\tTest watchdog by blocking for timeout_sec+1 "
+     .help_string = "Set the watchdog timeout, in seconds: 7 or 8 (default), 0 = watchdog disabled."
+                    "\r\n\tAT+WATCHDOG=<timeout_sec>\r\n\tTest watchdog by blocking for timeout_sec+1 "
                     "seconds.\r\n\tAT+WATCHDOG=TEST",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATWatchdogCallback, comms_manager)},
     {.command = "WIFI_AP",

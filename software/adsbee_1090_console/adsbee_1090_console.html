@@ -7513,6 +7513,17 @@ class FirmwareUploader {
     }
 }
 
+// BEGIN RESTORED_COMMAND
+// Settings files from older firmware can hold a watchdog timeout this one refuses (10 s was the default). A refused
+// line would end the restore, so send the nearest one it takes: 0, 7 or 8.
+function restoredCommand(line) {
+    return line.replace(/^AT\+WATCHDOG=(\d+)\s*$/, (_, sec) => {
+        const timeout = Number(sec);
+        return `AT+WATCHDOG=${timeout === 0 ? 0 : Math.min(Math.max(timeout, 7), 8)}`;
+    });
+}
+// END RESTORED_COMMAND
+
 class SettingsManager {
     constructor(adsbeeUrl) {
         this.adsbeeUrl = adsbeeUrl;
@@ -7569,7 +7580,7 @@ class SettingsManager {
 
             for (const command of commands) {
                 try {
-                    await adsbee.sendCmd(command + '\r\n', 0, true, true);
+                    await adsbee.sendCmd(restoredCommand(command) + '\r\n', 0, true, true);
                 } catch (error) {
                     throw new Error(`Failed executing command: ${command} - ${error.message}`);
                 }
@@ -9424,8 +9435,11 @@ const SETTINGS_SCHEMA_1090 = [
     },
     {
         cmd: 'WATCHDOG', label: 'Watchdog', group: 'System',
-        help: 'Reboot automatically if the firmware locks up. 0 disables the watchdog.',
-        fields: [{ id: 'timeout', label: 'Timeout (seconds)', type: 'int', min: 0, max: 65535 }],
+        help: 'Reboot automatically if the firmware locks up for this long: 7 or 8 seconds. 0 disables the watchdog.',
+        fields: [{
+            id: 'timeout', label: 'Timeout (seconds)', type: 'int', min: 0, max: 8,
+            validate: v => (v === 0 || v >= 7 ? '' : 'Enter 7 or 8, or 0 to disable the watchdog.'),
+        }],
     },
     {
         cmd: 'ESP32_ENABLE', label: 'ESP32 (Network Processor)', group: 'System', disconnects: true,
