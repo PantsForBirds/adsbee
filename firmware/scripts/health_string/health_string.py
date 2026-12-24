@@ -17,7 +17,8 @@ GNSS = ["off", "on, no time or position yet", "on, no fix", "fix"]
 BOARDS = ["unknown board", "ADSBee 1090", "ADSBee 1090U", "ADSBee 1090U Indoor PoE Feeder", "ADSBee m1090",
           "ADSBee m1090 Eval Board", "GS3M PoE", "ADSBee Winglet"]
 START_CAUSES = ["unknown", "power on", "reset pin", "reboot command or update", "watchdog", "crash", "crash of core 1"]
-ESP32_RESETS = ["unknown", "power on or cut by the ADSBee", "software", "crash", "watchdog", "supply dip", "other"]
+ESP32_RESETS = ["unknown", "power on or cut by the ADSBee", "by itself, as after new settings", "crash", "watchdog",
+                "supply dip", "other"]
 LINKS = ["off", "not connected", "connected, no IP address", "connected"]
 SERVICES = ["off", "running", "paused, not enough memory", "on but not running"]
 FEEDS = ["off", "not connected", "connected, nothing sent", "sending", "sending, some messages dropped"]
