@@ -225,6 +225,22 @@ class ObjectDictionary {
 
         uint8_t mlat_sync_flags = 0;  // MLATSyncFlag bits, for Remote ID timestamps.
         uint8_t ble_output_status = 0;  // BLEOutputStatus.
+
+        // For AT+HS?. The feeds and the signal are up to a second old.
+        uint8_t reset_reason = 0;   // esp_reset_reason_t.
+        uint8_t network_flags = 0;  // NetworkFlag bits.
+        int8_t wifi_sta_rssi_dbm = 0;  // 0: not connected.
+        uint16_t feeds_connected = 0;  // Bit 0: feed 0.
+        uint16_t feeds_sending = 0;    // Sent something in the last second.
+        uint16_t feeds_dropping = 0;   // Dropped something in the last second.
+        uint32_t feed_messages_dropped = 0;  // Since boot, all feeds.
+    };
+
+    enum NetworkFlag : uint8_t {
+        kNetworkFlagWiFiStationConnected = 1 << 0,
+        kNetworkFlagWiFiStationHasIP = 1 << 1,
+        kNetworkFlagEthernetConnected = 1 << 2,
+        kNetworkFlagEthernetHasIP = 1 << 3,
     };
 
     enum ESP32HardwareCapability : uint8_t {

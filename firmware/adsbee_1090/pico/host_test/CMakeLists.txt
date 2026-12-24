@@ -30,6 +30,9 @@ target_compile_definitions(host_test_fpu PRIVATE SETTINGS_BLOBS_DIR="${CMAKE_CUR
 # Swarm report bodies as main sent them before the protocol registry (cases A-F).
 target_compile_definitions(host_test PRIVATE SWARM_BODIES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/swarm_bodies")
 target_compile_definitions(host_test_fpu PRIVATE SWARM_BODIES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/swarm_bodies")
+# test_health_string.cc writes the vectors of AT+HS?'s decoders.
+target_compile_definitions(host_test PRIVATE HEALTH_STRING_VECTORS="${CMAKE_SOURCE_DIR}/../../scripts/health_string/vectors_1090.txt")
+target_compile_definitions(host_test_fpu PRIVATE HEALTH_STRING_VECTORS="${CMAKE_SOURCE_DIR}/../../scripts/health_string/vectors_1090.txt")
 # ADSBee Beast extensions (2026-11-06) golden vectors (readsbee_vectors/readsbee_proto.py checks and regenerates them).
 foreach(_test_tgt IN ITEMS host_test host_test_fpu)
     target_compile_definitions(${_test_tgt} PRIVATE READSBEE_VECTORS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/readsbee_vectors/vectors.json")
@@ -67,6 +70,8 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_esp32_firmware_check.cc
         test_fault_record.cc
         test_gdl90_ble_stream.cc
+        test_health_string.cc
+        ${CMAKE_SOURCE_DIR}/application/health_monitor.cc
         test_ble_output_buffers.cc
         test_cpu_utils.cc
         test_crc.cc
