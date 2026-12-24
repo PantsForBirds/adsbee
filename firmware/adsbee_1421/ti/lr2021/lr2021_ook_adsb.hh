@@ -115,7 +115,7 @@ inline uint16_t CorrectFrame(uint32_t* words) {
 }
 
 // A capture that starts with 010 is an early DF18, or a DF17 in place whose first capability (CA) bit reads 0. Returns
-// true for the early DF18: the reading with fewer wrong bits wins.
+// true for the early DF18: the reading with fewer wrong bits wins, and DF17 in a tie.
 inline bool IsEarlyDF18(const uint8_t* capture, uint16_t capture_len_bytes) {
     uint32_t frame[4];
     PrependHeader(capture, capture_len_bytes, kDF17EarlyHeaderBits, kDF17EarlyHeaderLenBits, frame, 4);

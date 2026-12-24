@@ -136,24 +136,34 @@ TEST(LR2021OokAdsb, DF17Reconstruction) {
     }
 }
 
-// A DF17 with CA 0 and two wrong bits can look like an early DF18 with two wrong bits as well: it stays a DF17.
-TEST(LR2021OokAdsb, DF17WithTwoWrongBitsStaysDF17) {
+// A DF17 with any one or two wrong bits, and either bit after the frame, is never read as an early DF18. The CRC is
+// linear, so one frame per first capability (CA) bit stands for all.
+TEST(LR2021OokAdsb, DF17WithWrongBitsStaysDF17) {
     std::mt19937 rng(17);
-    for (int n = 0; n < 50000; n++) {
+    for (uint8_t ca : {0, 4, 5, 6, 7}) {
         std::vector<uint8_t> frame(14);
         for (auto& b : frame) b = static_cast<uint8_t>(rng());
-        frame[0] = 17 << 3;
+        frame[0] = static_cast<uint8_t>(17 << 3 | ca);
         const uint32_t crc = crc24(frame.data(), 11);
         for (int i = 0; i < 3; i++) frame[11 + i] = static_cast<uint8_t>(crc >> (16 - 8 * i));
-        flip_bit(frame.data(), kDFNumBits + 3 + rng() % 104);
-        flip_bit(frame.data(), kDFNumBits + 3 + rng() % 104);
-        uint8_t cap[14] = {};
-        for (size_t j = 0; j < 112; j++) {
-            const bool bit = kDF17HeaderLenBits + j < 112 ? FrameBit(frame, kDF17HeaderLenBits + j) : rng() & 1u;
-            cap[j / 8] |= static_cast<uint8_t>(bit << (7 - j % 8));
+        for (uint16_t i = kDFNumBits; i < 112; i++) {
+            for (uint16_t j = i; j < 112; j++) {
+                std::vector<uint8_t> sent = frame;
+                flip_bit(sent.data(), i);
+                if (j != i) flip_bit(sent.data(), j);
+                for (uint8_t after = 0; after < 1 << kDF17HeaderLenBits; after++) {
+                    uint8_t cap[14];
+                    for (size_t k = 0; k < 14; k++) {
+                        const uint8_t next =
+                            k < 13 ? sent[k + 1] : static_cast<uint8_t>(after << (8 - kDF17HeaderLenBits));
+                        cap[k] = static_cast<uint8_t>(sent[k] << kDF17HeaderLenBits | next >> (8 - kDF17HeaderLenBits));
+                    }
+                    uint32_t words[4];
+                    ASSERT_FALSE(ReconstructDF17Frame(cap, sizeof(cap), words, 4))
+                        << "CA " << int(ca) << " bits " << i << ", " << j << " after " << int(after);
+                }
+            }
         }
-        uint32_t words[4];
-        EXPECT_FALSE(ReconstructDF17Frame(cap, sizeof(cap), words, 4)) << n;
     }
 }
 
