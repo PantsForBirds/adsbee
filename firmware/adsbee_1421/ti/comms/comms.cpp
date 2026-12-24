@@ -5,7 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "adsbee.hh"
 #include "beast_utils.hh"
+#include "console_input.hh"
 #include "gdl90_utils.hh"
 #include "hal.hh"
 #include "raw_utils.hh"
@@ -127,6 +129,7 @@ bool CommsManager::WaitForTxRingSpace(uint16_t num_bytes) {
     uint32_t deadline_ms =
         get_time_since_boot_ms() + (wait_ms < kTxRingSpaceWaitMaxMs ? wait_ms : kTxRingSpaceWaitMaxMs);
     while (TxRingFreeBytes() < num_bytes && get_time_since_boot_ms() < deadline_ms) {
+        adsbee.FeedWatchdogInLongPass();  // Many of these waits in one pass can outlast the watchdog timeout.
         // Safety net: if a write callback was ever lost, restart the drain instead of timing out.
         if (!uart_tx_in_progress_ && uart_tx_head_ != uart_tx_tail_) {
             uintptr_t key = HwiP_disable();
@@ -532,18 +535,16 @@ bool CommsManager::iface_getc(SettingsManager::SerialInterface iface, char& c) {
         //     return false;  // No chars to read.
         //     break;
         case SettingsManager::kConsole: {
-            while (UART2_getRxCount(uart_handle_) != 0) {
+            auto read = [this](char& byte) {
+                if (UART2_getRxCount(uart_handle_) == 0) return false;  // No chars to read.
                 size_t bytes_read;
-                int_fast16_t status = UART2_read(uart_handle_, &c, 1, &bytes_read);
-                if (status != UART2_STATUS_SUCCESS || bytes_read != 1) {
-                    return false;  // Failed to read character.
-                }
+                int_fast16_t status = UART2_read(uart_handle_, &byte, 1, &bytes_read);
+                if (status != UART2_STATUS_SUCCESS || bytes_read != 1) return false;  // Failed to read character.
                 // A break's NUL: answer the break now if Update() hasn't yet.
-                if (c == '\0' && ConsoleBreakSeen()) AnswerConsoleBreak();
-                if (!ConsoleAutobaud::IgnoredConsoleByte(c)) return true;
-            }
-            return false;  // No chars to read.
-            break;
+                if (byte == '\0' && ConsoleBreakSeen()) AnswerConsoleBreak();
+                return true;
+            };
+            return ConsoleInput::NextByte(read, c);
         }
         case SettingsManager::kNumSerialInterfaces:
         default:

@@ -47,7 +47,7 @@ Plan Prepare(bool enable) {
 }
 // These ROM functions can write the flash bank we execute from, as long as interrupts are masked.
 struct RomFlash {
-    bool Erase() { return FlashSectorErase(kCcfgBaseAddr) == FAPI_STATUS_SUCCESS; }
+    bool Erase() { return FlashUtils::EraseSector(kCcfgBaseAddr); }
     bool Program(const uint8_t* src, uint32_t offset, uint32_t len) {
         // src must be in RAM.
         return FlashProgram(const_cast<uint8_t*>(src), kCcfgBaseAddr + offset, len) == FAPI_STATUS_SUCCESS;

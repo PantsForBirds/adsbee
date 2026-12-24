@@ -58,6 +58,8 @@ target_sources(host_test PRIVATE
     test_settings_hash.cc
     test_sync_boot.cc
     test_uplink_tx_budget.cc
+    test_console_input.cc
+    test_watchdog_timeout.cc
 )
 target_compile_definitions(host_test PRIVATE ADSBEE_1421_SYSCFG_DIR="${ADSBEE_1421_TI_DIR}/syscfg")
 
