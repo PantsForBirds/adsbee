@@ -58,7 +58,7 @@ void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
             // decision) lives in lr2021_irq_drain.cpp. It raises NSS itself with arm-before-NSS
             // ordering.
             self->async_ok_ = (transaction->status == SPI_TRANSFER_COMPLETED);
-            self->async_in_flight_ = false;
+            self->async_frames_ended_ = self->async_frames_posted_;
             self->HandleChainFrameComplete();
         } else {
             self->async_ok_ = (transaction->status == SPI_TRANSFER_COMPLETED);
@@ -90,13 +90,17 @@ void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
                 self->mlat_arm_on_busy_fall_ = true;
                 self->ArmBusyInterrupt();
             }
-            self->SetNSS(true);
-            self->async_in_flight_ = false;
-            if (answer_done) {
-                return;  // async_done_ waits for the BUSY-fall interrupt (or the loop's backstop).
+            // Once NSS is up BUSY can fall, and its interrupt posts the next frame: nothing written after that may count
+            // for the next frame. NSS itself must not wait: a later BUSY pulse costs MLAT timestamps.
+            const uint8_t ended = self->async_frames_posted_;
+            if (!answer_done) {  // Otherwise it waits for the BUSY-fall interrupt (or the loop's backstop).
+                self->async_done_ = true;  // After async_ok_: thread level reads async_done_ first.
             }
-            self->async_done_ = true;  // Written last: thread level reads async_done_ before async_ok_.
-            self->RetrySkippedEdge();
+            self->SetNSS(true);
+            self->async_frames_ended_ = ended;
+            if (!answer_done) {
+                self->RetrySkippedEdge();
+            }
         }
     } else {
         // Synchronous shim transfer (SPITransfer in lr2021_ll.cpp): the caller owns NSS framing at
@@ -130,9 +134,9 @@ bool LR2021::PostAsyncFrame(const uint8_t* tx_buf, size_t len, uint8_t* rx_buf) 
         mlat_nss_counter_ = mlat_capture::Counter();  // Pairing places the level read by its NSS edge.
     }
     SetNSS(false);
-    async_in_flight_ = true;
+    async_frames_posted_ = async_frames_posted_ + 1;
     if (!SPI_transfer(spi_handle_, &async_txn_)) {
-        async_in_flight_ = false;
+        async_frames_ended_ = async_frames_posted_;
         SetNSS(true);
         return false;
     }
@@ -165,8 +169,8 @@ LR2021::DrainResult LR2021::AsyncStillInFlight() {
         return DrainResult::kInProgress;
     }
     // Lost SPI completion: without this the drain returns kInProgress forever and the IRQ chain
-    // refuses to steal (async_in_flight_ stays true) -- a silent, permanent 1090 wedge. Publish the
-    // terminal state BEFORE cancelling: SPI_transferCancel clears async_in_flight_ via the callback,
+    // refuses to steal (AsyncInFlight() stays true) -- a silent, permanent 1090 wedge. Publish the
+    // terminal state BEFORE cancelling: SPI_transferCancel ends the frame via the callback,
     // and until a terminal (never-stolen) state is visible an LR_IRQ edge could steal what it sees as
     // a parked wait state. HwiP-guarded re-check first: a completion SWI (or a completion followed by
     // a chain steal) landing between the caller's async_done_ read and here must not be clobbered
@@ -386,7 +390,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 }
                 HwiP_restore(key);
                 if (claimed) {
-                    if (async_in_flight_ && spi_handle_ != nullptr) {
+                    if (AsyncInFlight() && spi_handle_ != nullptr) {
                         SPI_transferCancel(spi_handle_);  // Canceled callback lands in the legacy branch.
                     }
                     SetNSS(true);
@@ -521,7 +525,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
             }
 
             // DMA-in-flight states: parse and advance on completion. Transitions are HwiP-guarded
-            // (once async_in_flight_ drops, the chain may steal this drain).
+            // (once AsyncInFlight() drops, the chain may steal this drain).
             case DrainState::kLevelCmd: {
                 if (!async_done_) {
                     return AsyncStillInFlight();
@@ -538,7 +542,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 break;  // Loop: BUSY may already be low, or we were stolen.
             }
             case DrainState::kLevelRsp: {
-                if (!async_done_ && level_answer_done_on_busy_fall_ && !async_in_flight_ && !IsBusy()) {
+                if (!async_done_ && level_answer_done_on_busy_fall_ && !AsyncInFlight() && !IsBusy()) {
                     // The BUSY-fall interrupt was missed: the loop takes the answer.
                     uintptr_t key = HwiP_disable();
                     if (level_answer_done_on_busy_fall_ && drain_state_ == s) {
@@ -553,6 +557,11 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 }
                 if (!async_done_) {
                     return AsyncStillInFlight();
+                }
+                if (drain_state_ != s) {
+                    // An interrupt took the drain on since the snapshot: async_rx_buf_ can hold the packets of the
+                    // FIFO read it posted (FifoReadFromLevelAnswer) instead of the level.
+                    break;
                 }
                 if (!async_ok_) {
                     return EnterDrainError(s, "GetRxFifoLevel response frame failed");
@@ -662,15 +671,15 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                     last_stat_.command_status != CommandStatus::kOk) {
                     return EnterDrainError(s, "GetAndClearFifoIrqFlags bad command status");
                 }
-                if (tail_rx_buf_[2] & kFifoIrqFlagsResyncMask) {
-                    // Full/Overflow/Underflow may have torn the stream, leaving every subsequent
-                    // 14-byte slice misaligned: flag for the thread-level FIFO flush/realign in
-                    // ADSBee::UpdateLR2021.
-                    fifo_overflow_count = fifo_overflow_count + 1;
-                    fifo_overflow_pending = true;
-                }
                 uintptr_t key = HwiP_disable();
-                if (drain_state_ == s) {
+                if (drain_state_ == s) {  // A chain that stole the drain has checked the flags (HandleIrqLine).
+                    if (tail_rx_buf_[2] & kFifoIrqFlagsResyncMask) {
+                        // Full/Overflow/Underflow may have torn the stream, leaving every subsequent
+                        // 14-byte slice misaligned: flag for the thread-level FIFO flush/realign in
+                        // ADSBee::UpdateLR2021.
+                        fifo_overflow_count = fifo_overflow_count + 1;
+                        fifo_overflow_pending = true;
+                    }
                     EnterBusyWait(DrainState::kIrqCmdWait);
                 }
                 HwiP_restore(key);
@@ -741,11 +750,11 @@ void LR2021::ReleaseKeptRead() {
 
 void LR2021::CancelAsync() {
     // Thread level only (SPI_transferCancel must not be called from an ISR here). If a DMA is in
-    // flight, cancel it -- SPI_transferCancel invokes SPICallback with a canceled status, which clears
-    // async_in_flight_. A completion racing the check is harmless: cancelling with nothing queued is a
+    // flight, cancel it -- SPI_transferCancel invokes SPICallback with a canceled status, which ends
+    // the frame. A completion racing the check is harmless: cancelling with nothing queued is a
     // no-op. The critical section keeps the flag reset atomic against a late-landing callback.
     DisarmBusyInterrupt();
-    if (spi_handle_ != nullptr && async_in_flight_) {
+    if (spi_handle_ != nullptr && AsyncInFlight()) {
         SPI_transferCancel(spi_handle_);
     }
     uintptr_t key = HwiP_disable();

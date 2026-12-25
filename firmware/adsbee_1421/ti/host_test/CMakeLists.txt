@@ -89,6 +89,36 @@ gtest_discover_tests(host_test
         DISCOVERY_TIMEOUT 10
 )
 
+# The whole LR2021 driver on a simulated board (ti_stubs/), in its own program: its receive path runs for real.
+add_executable(lr2021_drain_test
+    main.cc
+    test_lr2021_drain.cc
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_async.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_common.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_fifo.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_irq_drain.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_ll.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_ook.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_regmem.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_system.cpp
+)
+target_link_libraries(lr2021_drain_test PRIVATE libgtest Threads::Threads)
+target_include_directories(lr2021_drain_test PRIVATE
+    ti_stubs
+    ${ADSBEE_MODULES_DIR}/googletest/googletest/include
+    ${ADSBEE_1421_TI_DIR}
+    ${ADSBEE_1421_TI_DIR}/lr2021
+    ${ADSBEE_1421_TI_DIR}/settings
+    ${ADSBEE_COMMON_DIR}
+    ${ADSBEE_COMMON_DIR}/adsb
+    ${ADSBEE_COMMON_DIR}/utils
+    ${ADSBEE_COMMON_DIR}/utils/crc
+    ${ADSBEE_COMMON_DIR}/utils/geo
+    .  # comms.hh: console logging for host tests
+)
+gtest_discover_tests(lr2021_drain_test DISCOVERY_TIMEOUT 10 PROPERTIES TIMEOUT 30)
+
 # CcfgBootloader (AT+BOOTLOADER_PIN) tests, without googletest.
 add_executable(ccfg_bootloader_test ccfg_bootloader_test.cc)
 target_include_directories(ccfg_bootloader_test PRIVATE ${ADSBEE_1421_TI_DIR}/settings)
