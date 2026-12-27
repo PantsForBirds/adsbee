@@ -1,5 +1,6 @@
 // The commands that LR2021::SetOokADSB() sends, on a fake SPI bus.
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -48,6 +49,21 @@ static std::vector<Frame> SetupFrames(SettingsManager::R1090PreambleMode mode, u
     return std::vector<Frame>(frames.begin() + 2, frames.end());
 }
 
+// Both settings change bit 31 of 0xF30E20 and nothing else.
+static const Frame kClockRecoveryOn = {0x01, 0x05, 0xF3, 0x0E, 0x20, 0x80, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00};
+static const Frame kClockRecoveryOff = {0x01, 0x05, 0xF3, 0x0E, 0x20, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+TEST(LR2021Commands, ClockRecovery) {
+    LR2021 lr2021({});
+    ASSERT_TRUE(lr2021.Init());
+    for (auto [setting, frame] : {std::pair(LR2021OokAdsb::OokClockRecovery::kOn, kClockRecoveryOn),
+                                  std::pair(LR2021OokAdsb::OokClockRecovery::kOff, kClockRecoveryOff)}) {
+        frames.clear();
+        EXPECT_TRUE(lr2021.SetOokClockRecovery(setting));
+        EXPECT_EQ(frames, std::vector<Frame>{frame});
+    }
+}
+
 // The whole setup of MODE_S, the default mode, byte by byte.
 static const std::vector<Frame> kModeSFrames = {
     {0x02, 0x00, 0x40, 0xF8, 0x14, 0x80},                                            // SetRfFrequency: 1090 MHz.
@@ -59,7 +75,7 @@ static const std::vector<Frame> kModeSFrames = {
     {0x01, 0x05, 0xF3, 0x08, 0x44, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // CRC handling.
     {0x02, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},                                      // SetOokSyncWord: none.
     {0x02, 0x88, 0x02, 0x85, 0x0F, 0x00, 0x00},                                      // SetOokDetector: 16 chips.
-    {0x01, 0x05, 0xF3, 0x0E, 0x20, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // Only bit 31 of 0xF30E20 cleared.
+    kClockRecoveryOff,
     {0x01, 0x1A, 0x14, 0x00, 0x00, 0x9A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},        // ConfigFifoIrq: 154 bytes.
     {0x01, 0x12, 0x06, 0x10},                                                        // SetDioFunction: DIO6 IRQ.
     {0x01, 0x15, 0x06, 0x00, 0x00, 0x00, 0x01},                                      // SetDioIrqConfig: RX FIFO.
