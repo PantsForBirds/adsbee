@@ -9,6 +9,7 @@
 #include "hardware/dma.h"
 #include "hardware/i2c.h"
 #include "hardware/pio.h"
+#include "hardware/structs/watchdog.h"
 #include "hardware/watchdog.h"
 #include "macros.hh"  // For MAX / MIN.
 #include "main.hh"    // For ISR core assignment.
@@ -179,6 +180,9 @@ class ADSBee {
      * Convenience function for temporarily disabling the watchdog without changing its timeout.
      */
     void DisableWatchdog() { watchdog_disable(); }
+
+    /** True while the watchdog counts: not before settings are applied at boot, or while disabled. */
+    bool WatchdogIsRunning() { return watchdog_hw->ctrl & WATCHDOG_CTRL_ENABLE_BITS; }
 
     /**
      * Convenience function for re-enabling the watchdog with the last used timeout.
@@ -469,14 +473,14 @@ class ADSBee {
     /**
      * Sets the watchdog timer and enables it.
      * @param[in] watchdog_timeout_sec Maximum interval between PokeWatchdog() calls before watchdog times out and
-     * triggers a reboot. 0 = watchodg is disabled. Note that this value is in seconds, to hopefully prevent an
-     * unrecoverable loop where the watchdog timer gets set too short and causes the device to reboot before the setting
-     * can be changed.
-     * @retval True if set successfully, false if invalid watchdog value.
+     * triggers a reboot. 0 = watchdog is disabled. See SettingsManager::Settings::WatchdogTimeoutIsValid().
+     * @retval True if set successfully, false if invalid watchdog value (the watchdog stays as it was).
      */
     inline bool SetWatchdogTimeoutSec(uint32_t watchdog_timeout_sec) {
-        if (watchdog_timeout_sec > UINT32_MAX / kMsPerSec) {
-            return false;  // Watchdog timeout value too big.
+        // watchdog_enable() cuts longer timeouts to the 24-bit counter's 8.39 s, and wraps from 2148 s up.
+        static_assert(SettingsManager::Settings::kMaxWatchdogTimeoutSec <= WATCHDOG_LOAD_BITS / kWatchdogLoadPerSec);
+        if (!SettingsManager::Settings::WatchdogTimeoutIsValid(watchdog_timeout_sec)) {
+            return false;
         }
         watchdog_timeout_sec_ = watchdog_timeout_sec;
         if (watchdog_timeout_sec_ > 0) {
@@ -615,6 +619,8 @@ class ADSBee {
     volatile uint32_t offset_retry_rescues_ = 0;
     uint32_t offset_retry_rescues_seen_ = 0;
     bool bias_tee_enabled_ = false;
+    // The RP2040's watchdog counts down twice per microsecond (erratum RP2040-E1).
+    static constexpr uint32_t kWatchdogLoadPerSec = 2'000'000;
     uint32_t watchdog_timeout_sec_ = SettingsManager::Settings::kDefaultWatchdogTimeoutSec;
 
     uint32_t subg_radio_last_update_timestamp_ms_ = 0;
