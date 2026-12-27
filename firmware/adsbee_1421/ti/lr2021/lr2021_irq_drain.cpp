@@ -127,7 +127,7 @@ bool LR2021::PostChainFrame() {
             break;
         case DrainState::kChainClearFifoWait:
             if (slow_request_held_ || HoldSlowRequest()) {
-                return true;  // The sweep timer posts it once the packet coming in has ended.
+                return true;  // The sweep timer posts it once a packet that started unseen is over.
             }
             posted = PostAsyncFrame(chain_clear_tx_buf_, 2, chain_rx_scratch_);
             next = DrainState::kChainClearFifo;
@@ -238,7 +238,7 @@ void LR2021::HandleIrqLine() {
         // dropped a pending read-response, the chip discards it when the next command frame arrives
         // (pipelined protocol).
     }
-    mlat_clear_dma::Disarm();  // Waits a few microseconds at most; StartChainSegment checks BUSY after it.
+    DisarmMlatClear();  // Waits a few microseconds at most; StartChainSegment checks BUSY after it.
     irq_drain_count = irq_drain_count + 1;
     slot.timestamp_us = get_time_since_boot_us();
     StartChainSegment();
@@ -314,7 +314,7 @@ void LR2021::HandleBusyFall() {
                 if (drain_state_ != DrainState::kLevelRsp) {
                     break;
                 }
-                mlat_clear_dma::Disarm();  // After a clear started below: it has ended (BUSY fell).
+                DisarmMlatClear();  // After a clear started below: it has ended (BUSY fell).
                 if (mlat_capture::PinHigh() && level_clears_ < kMaxLevelClears && !abort_requested_ &&
                     !sync_bus_.owned()) {
                     // An edge came while the uDMA clear was off: its clear goes first (the uDMA starts it at once),

@@ -29,6 +29,7 @@ struct Board {
     uint32_t newest_edge = 0;     // Of the sync line.
     bool sync_line = false;       // High from an edge until its clear.
     uint32_t timer_ticks = 0;     // The sweep timer's pending shot (0: none).
+    bool nss = true;
     SPI_CallbackFxn callback = nullptr;
     SPI_Transaction* frame = nullptr;  // On the bus.
     std::function<void()> after_busy_read;  // Interrupts that come just after the next read of the BUSY pin.
@@ -74,7 +75,11 @@ unsigned GPIO_read(uint_least8_t index) {
     }
     return index == kIrq && board.irq_line;
 }
-void GPIO_write(uint_least8_t, unsigned) {}
+void GPIO_write(uint_least8_t index, unsigned value) {
+    if (index == kNss) {
+        board.nss = value != 0;
+    }
+}
 void GPIO_enableInt(uint_least8_t) {}
 void GPIO_disableInt(uint_least8_t) {}
 void GPIO_clearInt(uint_least8_t) {}
@@ -159,8 +164,8 @@ class LR2021Drain : public testing::Test {
         memcpy(rx, stat, 2);
         memcpy(rx + 2, data.data(), data.size());
         frame->status = SPI_TRANSFER_COMPLETED;
-        board.busy = true;
         board.callback(nullptr, frame);
+        board.busy = board.nss;  // The LR2021 starts to work when NSS rises.
     }
 
     void BusyFalls(bool interrupt = true) {
@@ -171,7 +176,7 @@ class LR2021Drain : public testing::Test {
     }
 
     static constexpr uint32_t kUs = LR2021PacketEnd::kTicksPerUs;
-    static constexpr uint32_t kPacketTicks = LR2021PacketEnd::kPacketTicks;
+    static constexpr uint32_t kQuietToTicks = LR2021PacketEnd::kQuietToTicks;
 
     // A sync edge came this long ago; latched: the bus was in use, so the line is still high.
     void SyncEdge(uint32_t us_ago, bool latched = false) {
@@ -179,8 +184,11 @@ class LR2021Drain : public testing::Test {
         board.sync_line = latched;
     }
     void TimerFires() {
+        ASSERT_NE(board.timer_ticks, 0u);
+        const bool nss_was_low = !board.nss;
         board.now += std::exchange(board.timer_ticks, 0);
         lr.TimedLevelRequestDue();
+        board.busy = board.busy || (nss_was_low && board.nss);
     }
 
     // The interrupt chain up to the end of its FIFO read: its GetAndClearFifoIrqFlags request comes next.
@@ -309,127 +317,140 @@ TEST_F(LR2021Drain, OverflowFlagOfAStolenDrainCountsOnce) {
     }
 }
 
-// The chain's GetAndClearFifoIrqFlags takes the LR2021 long: it goes at once between packets, and otherwise when the
-// packet coming in has ended.
-TEST_F(LR2021Drain, ChainSendsTheFlagsRequestBetweenPackets) {
-    for (uint32_t edge_us_ago : {0u, 1u, 60u, 100u, 113u, 114u, 300u}) {
-        ChainToFlagsRequest();
-        SyncEdge(edge_us_ago);
+// The LR2021 starts to work on a frame when NSS rises: that waits while a packet is about to end, for every frame.
+TEST_F(LR2021Drain, FramesDoNotEndWithAPacket) {
+    for (uint32_t edge_us_ago : {0u, 79u, 80u, 100u, 117u, 118u, 300u}) {
+        const bool held = edge_us_ago >= 80 && edge_us_ago < 118;
+        const auto end_frame = [&](State during, State after, const uint8_t(&stat)[2], const Bytes& data) {
+            ASSERT_EQ(acc.state(), during) << edge_us_ago;
+            SyncEdge(edge_us_ago);
+            EndFrame(stat, data);
+            if (held) {
+                EXPECT_EQ(acc.state(), during) << edge_us_ago;
+                EXPECT_FALSE(board.nss);
+                EXPECT_EQ(board.timer_ticks, kQuietToTicks - edge_us_ago * kUs);
+                EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);  // The main loop leaves it alone,
+                lr.HandleIrqLine();                                   // and so does another LR_IRQ edge.
+                EXPECT_EQ(acc.state(), during);
+                TimerFires();
+            }
+            EXPECT_TRUE(board.nss);
+            EXPECT_EQ(acc.state(), after) << edge_us_ago;
+        };
+        lr.SetMlatSweepEnabled(true);
+        board.irq_line = true;
+        lr.HandleIrqLine();
+        end_frame(State::kChainFifoRead, State::kChainClearFifoWait, kStatOk, {});
         BusyFalls();
-        if (edge_us_ago < 114) {
-            ASSERT_EQ(acc.state(), State::kChainClearFifoWait) << edge_us_ago;
-            EXPECT_EQ(board.frame, nullptr);
-            EXPECT_EQ(board.timer_ticks, kPacketTicks - edge_us_ago * kUs);
-            EXPECT_TRUE(board.clear_armed);  // The next packet's edge is seen.
-            EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);  // The main loop leaves it alone.
-            EXPECT_EQ(board.frame, nullptr);
-            EXPECT_EQ(lr.irq_thread_assist_posts, 0u);
-            TimerFires();
-        }
-        ASSERT_EQ(acc.state(), State::kChainClearFifo) << edge_us_ago;
-        EXPECT_EQ(board.frame->count, 2u);
-        lr.ReleaseSlot();  // The chain's read, as the main loop does after parsing it.
-        Restart();
-    }
-}
-
-// A packet that started right after the flags request may end while GetAndClearIrq runs: that one waits as well.
-TEST_F(LR2021Drain, ChainSendsTheIrqRequestBetweenPackets) {
-    for (uint32_t edge_us_ago : {90u, 300u}) {
-        ChainToFlagsRequest();
-        SyncEdge(300);
+        end_frame(State::kChainClearFifo, State::kChainClearFifoRspWait, kStatOk, {});
         BusyFalls();
-        ASSERT_EQ(acc.state(), State::kChainClearFifo);
-        EndFrame(kStatOk);
+        end_frame(State::kChainClearFifoRsp, State::kChainIrqCmdWait, kStatData, {0, 0});
         BusyFalls();
-        ASSERT_EQ(acc.state(), State::kChainClearFifoRsp);
-        EndFrame(kStatData, {0, 0});
-        ASSERT_EQ(acc.state(), State::kChainIrqCmdWait);
-        SyncEdge(edge_us_ago);
+        end_frame(State::kChainIrqCmd, State::kChainIrqRspWait, kStatOk, {});
         BusyFalls();
-        if (edge_us_ago < 114) {
-            EXPECT_EQ(acc.state(), State::kChainIrqCmdWait);
-            EXPECT_EQ(board.frame, nullptr);
-            TimerFires();
-        }
-        EXPECT_EQ(acc.state(), State::kChainIrqCmd);
+        board.irq_line = false;
+        end_frame(State::kChainIrqRsp, State::kIdle, kStatData, {0, 0, 0, 0});
         lr.ReleaseSlot();
         Restart();
+
+        lr.SetMlatSweepEnabled(true);
+        ASSERT_TRUE(lr.StartRxDrain());
+        ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        end_frame(State::kLevelCmd, State::kLevelRspWait, kStatOk, {});
+        BusyFalls();
+        end_frame(State::kLevelRsp, State::kLevelRsp, kStatData, Level(kPacketLen));
+        BusyFalls();
+        end_frame(State::kFifoRead, State::kFifoRead, kStatOk, Packet());
+        EXPECT_EQ(lr.ServiceRxDrain(), Result::kDataReady);
+        ExpectOnePacketRead();
+        Restart();
     }
 }
 
-TEST_F(LR2021Drain, ChainWaitsForTheNextPacketToo) {
-    ChainToFlagsRequest();
+// Without the capture timer nothing is known about packets: frames end at once.
+TEST_F(LR2021Drain, FramesEndAtOnceWithoutSyncEdges) {
+    ASSERT_TRUE(lr.StartRxDrain());
+    ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
     SyncEdge(100);
+    EndFrame(kStatOk);
+    EXPECT_TRUE(board.nss);
+}
+
+TEST_F(LR2021Drain, HeldFrameEndsWhenTheSweepIsTurnedOffOrCancelled) {
+    for (bool cancel : {false, true}) {
+        lr.SetMlatSweepEnabled(true);
+        ASSERT_TRUE(lr.StartRxDrain());
+        ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        SyncEdge(100);
+        EndFrame(kStatOk);
+        ASSERT_FALSE(board.nss);
+        if (cancel) {
+            lr.CancelAsync();
+            EXPECT_EQ(acc.state(), State::kIdle);
+        } else {
+            lr.SetMlatSweepEnabled(false);
+        }
+        EXPECT_TRUE(board.nss);
+        board.timer_ticks = 0;
+        lr.TimedLevelRequestDue();  // A late shot does nothing.
+        if (cancel) {
+            EXPECT_EQ(acc.state(), State::kIdle);
+            EXPECT_TRUE(lr.StartRxDrain());
+        }
+        Restart();
+    }
+}
+
+// An edge came while the sweep held the bus. Its clear is a frame, too, and must not end with that packet.
+TEST_F(LR2021Drain, LateClearDoesNotEndWithAPacket) {
+    SweepToLevelAnswer(kPacketLen);
+    SyncEdge(100, true);
     BusyFalls();
-    ASSERT_NE(board.timer_ticks, 0u);
-    board.now += std::exchange(board.timer_ticks, 0) + 20 * kUs;  // The timer interrupt comes late:
-    SyncEdge(5);                                                  // the next packet has started.
-    lr.TimedLevelRequestDue();
-    EXPECT_EQ(acc.state(), State::kChainClearFifoWait);
-    EXPECT_EQ(board.timer_ticks, kPacketTicks - 5 * kUs);
+    EXPECT_FALSE(board.clear_armed);
+    EXPECT_EQ(board.timer_ticks, 18 * kUs);
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);  // The main loop does not take the answer meanwhile.
+    EXPECT_EQ(acc.state(), State::kLevelRsp);
     TimerFires();
-    EXPECT_EQ(acc.state(), State::kChainClearFifo);
+    EXPECT_TRUE(board.clear_armed);
+    EXPECT_FALSE(board.sync_line);
+    BusyFalls();  // The clear is done: the FIFO read goes.
+    EXPECT_EQ(acc.state(), State::kFifoRead);
+}
+
+// A level request timed for later while the clear waits as well: the timer does both, in order.
+TEST_F(LR2021Drain, LateClearThenTimedLevelRequest) {
+    lr.SetMlatSweepEnabled(true);
+    SyncEdge(100, true);
+    ASSERT_TRUE(lr.StartRxDrain());
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    EXPECT_FALSE(board.clear_armed);
+    EXPECT_EQ(board.timer_ticks, 18 * kUs);
+    TimerFires();
+    EXPECT_TRUE(board.clear_armed);
+    EXPECT_EQ(board.frame, nullptr);
+    EXPECT_EQ(board.timer_ticks, 27 * kUs);  // 145 us after the edge.
+    TimerFires();
+    EXPECT_EQ(acc.state(), State::kLevelCmd);
 }
 
 // The line latched since a packet that is over: another one may have started unseen during the chain's FIFO read.
-TEST_F(LR2021Drain, ChainWaitsForAnUnseenPacket) {
-    ChainToFlagsRequest();
-    SyncEdge(200, true);
-    BusyFalls();
-    EXPECT_EQ(acc.state(), State::kChainClearFifoWait);
-    EXPECT_FALSE(board.sync_line);
-    EXPECT_EQ(board.timer_ticks, kPacketTicks);
-    TimerFires();
-    EXPECT_EQ(acc.state(), State::kChainClearFifo);
-}
-
-// Without the capture timer nothing is known about packets: the chain goes on as it can.
-TEST_F(LR2021Drain, ChainDoesNotWaitWithoutSyncEdges) {
-    ChainToFlagsRequest();
-    lr.SetMlatSweepEnabled(false);
-    SyncEdge(60);
-    BusyFalls();
-    EXPECT_EQ(acc.state(), State::kChainClearFifo);
-}
-
-// The loop drain's own flags request waits as well; the timer only lets the loop look again.
-TEST_F(LR2021Drain, LoopSendsTheFlagsRequestBetweenPackets) {
-    SweepToLevelAnswer(0);
-    board.irq_line = true;
-    SyncEdge(60);
-    BusyFalls();
-    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
-    ASSERT_EQ(acc.state(), State::kClearFifoWait);
-    EXPECT_EQ(board.frame, nullptr);
-    EXPECT_EQ(board.timer_ticks, kPacketTicks - 60 * kUs);
-    TimerFires();
-    EXPECT_EQ(board.frame, nullptr);
-    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
-    EXPECT_EQ(acc.state(), State::kClearFifoCmd);
-}
-
-// Back-to-back packets, each edge 124 us after the last: the level request gives up on waiting until the newest packet
-// is surely in the read, but it still never goes while one comes in.
-TEST_F(LR2021Drain, LevelRequestNeverGoesDuringAPacket) {
-    lr.SetMlatSweepEnabled(true);
-    SyncEdge(30);
-    uint32_t next_edge = board.newest_edge + 124 * kUs;
-    ASSERT_TRUE(lr.StartRxDrain());
-    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
-    int shots = 0;
-    while (board.frame == nullptr && shots < 20) {
-        ASSERT_NE(board.timer_ticks, 0u);
-        const uint32_t due = board.now + board.timer_ticks;
-        while (static_cast<int32_t>(next_edge - due) <= 0) {
-            board.newest_edge = next_edge;
-            next_edge += 124 * kUs;
+TEST_F(LR2021Drain, SlowRequestWaitsForAnUnseenPacket) {
+    for (bool newer_edge : {false, true}) {
+        ChainToFlagsRequest();
+        SyncEdge(200, true);
+        BusyFalls();
+        ASSERT_EQ(acc.state(), State::kChainClearFifoWait);
+        EXPECT_FALSE(board.sync_line);
+        EXPECT_EQ(board.timer_ticks, kQuietToTicks);
+        EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        EXPECT_EQ(lr.irq_thread_assist_posts, 0u);
+        board.now += std::exchange(board.timer_ticks, 0);
+        if (newer_edge) {
+            SyncEdge(40);
         }
-        shots++;
-        TimerFires();
+        lr.TimedLevelRequestDue();
+        EXPECT_EQ(acc.state(), State::kChainClearFifo);
+        lr.ReleaseSlot();
+        Restart();
     }
-    ASSERT_NE(board.frame, nullptr);
-    EXPECT_EQ(acc.state(), State::kLevelCmd);
-    EXPECT_GE(board.now - board.newest_edge, kPacketTicks);
-    EXPECT_LE(shots, 8);
 }

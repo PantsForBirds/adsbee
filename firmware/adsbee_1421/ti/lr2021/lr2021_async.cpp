@@ -53,6 +53,15 @@ void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
     if (self == nullptr) {
         return;
     }
+    if (transaction == &self->async_txn_ && transaction->status == SPI_TRANSFER_COMPLETED && self->HoldFrameEnd()) {
+        return;
+    }
+    self->CompleteFrame(transaction);
+}
+
+void LR2021::CompleteFrame(SPI_Transaction* transaction) {
+    // SPI completion SWI, or the sweep timer's HWI for a held frame.
+    LR2021* self = this;
     if (transaction == &self->async_txn_) {
         if (IsChainState(self->drain_state_)) {
             // IRQ-paced chain frame: completion handling (slot marking, next-frame arm/post, restart
@@ -121,6 +130,7 @@ bool LR2021::PostAsyncFrame(const uint8_t* tx_buf, size_t len, uint8_t* rx_buf) 
         .status = SPI_TRANSFER_QUEUED,
     };
     status_tracker_.OnFrame(FrameOpcode(tx_buf, len));  // Which command the next Stat word reports on.
+    clear_held_ = false;
     if (mlat_clear_dma::Armed()) {
         // Armed from the BUSY-fall interrupt: a clear may have run since the caller saw BUSY low.
         mlat_arm_on_busy_fall_ = false;
@@ -211,7 +221,7 @@ bool LR2021::StartRxDrain() {
     EnterBusyWait(DrainState::kLevelCmdWait);
     HwiP_restore(key);
     if (!mlat_sweep_enabled_) {
-        mlat_clear_dma::Disarm();  // Before the first BUSY check: a clear in progress ends with BUSY high.
+        DisarmMlatClear();  // Before the first BUSY check: a clear in progress ends with BUSY high.
     }  // MLAT: the uDMA clear stays armed until the request (TryLevelRequest disarms).
     // Field resets after the claim: if the chain steals the drain before they matter, they are
     // re-initialized by the next StartRxDrain anyway.
@@ -279,12 +289,28 @@ bool LR2021::PostLevelAnswer() {
 void LR2021::TimedLevelRequestDue() {
     // GPT1B HWI, same priority as the GPIO HWIs: no chain or loop-drain transition interleaves. Sends the request, or
     // leaves it to the BUSY-fall interrupt (TryLevelRequest) or, rarely, to the loop.
+    if (frame_end_held_) {
+        frame_end_held_ = false;
+        CompleteFrame(&async_txn_);
+        return;
+    }
+    if (clear_held_) {
+        clear_held_ = false;
+        if (!async_in_flight_ && !sync_bus_.owned() && !abort_requested_ && !IsBusy()) {
+            ArmMlatClear();
+        }
+        const uint32_t left = (level_request_counter_ - mlat_capture::Counter()) & mlat_capture::kCounterMask;
+        if ((slow_request_held_ || level_request_timed_) && left > 0 && left <= mlat_sweep_timer::kMaxTicks) {
+            mlat_sweep_timer::Fire(left);  // The request's own time.
+            return;
+        }
+    }
     if (slow_request_held_) {
         slow_request_held_ = false;
         if (drain_state_ == DrainState::kChainClearFifoWait || drain_state_ == DrainState::kChainIrqCmdWait) {
-            PostChainFrame();  // Checks again: another packet may be coming in.
+            PostChainFrame();
         }
-        return;  // The loop drain's: ServiceRxDrain checks on its next pass.
+        return;  // The loop drain's: ServiceRxDrain posts it on its next pass.
     }
     if (!level_request_timed_ || drain_state_ != DrainState::kLevelCmdWait) {
         return;
@@ -297,40 +323,86 @@ void LR2021::TimedLevelRequestDue() {
     }
 }
 
-uint32_t LR2021::PacketEndWaitTicks() {
-    return packet_end_.WaitTicks(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+void LR2021::SetMlatSweepEnabled(bool enabled) {
+    uintptr_t key = HwiP_disable();
+    mlat_sweep_enabled_ = enabled;
+    if (!enabled) {
+        clear_held_ = false;
+        if (frame_end_held_) {
+            frame_end_held_ = false;
+            CompleteFrame(&async_txn_);
+        }
+    }
+    HwiP_restore(key);
 }
 
-void LR2021::NoteSyncLineClear() {
-    if (mlat_capture::PinHigh()) {
-        packet_end_.OnLineCleared(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+uint32_t LR2021::PacketEndTicks() const {
+    return mlat_sweep_enabled_ ? LR2021PacketEnd::HoldTicks(mlat_capture::NewestCaptureAge()) : 0;
+}
+
+bool LR2021::HoldFrameEnd() {
+    // The LR2021 starts to work on the frame when NSS rises: not while a packet is about to end.
+    const uint32_t left = PacketEndTicks();
+    if (left == 0) {
+        return false;
+    }
+    frame_end_held_ = true;
+    mlat_sweep_timer::Fire(left);
+    return true;
+}
+
+void LR2021::AwaitPacketEnd() {
+    const uint32_t start_cycles = CycleCounter::Now();
+    while (PacketEndTicks() > 0 && CycleCounter::Since(start_cycles) < LR2021PacketEnd::kQuietToTicks) {
     }
 }
 
 void LR2021::ArmMlatClear() {
     uintptr_t key = HwiP_disable();
-    NoteSyncLineClear();
-    mlat_clear_dma::Arm();
+    clear_held_ = false;
+    const uint32_t left = PacketEndTicks();
+    if (mlat_capture::PinHigh() && left > 0) {
+        // The clear for the latched edge would start now and end with that packet.
+        clear_held_ = true;
+        mlat_sweep_timer::Fire(left);
+    } else {
+        if (mlat_capture::PinHigh()) {
+            packet_end_.OnLineCleared(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+        }
+        mlat_clear_dma::Arm();
+    }
     HwiP_restore(key);
 }
 
+void LR2021::DisarmMlatClear() {
+    clear_held_ = false;
+    mlat_clear_dma::Disarm();
+}
+
+uint32_t LR2021::UnseenPacketTicks() {
+    return packet_end_.UnseenTicks(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+}
+
 bool LR2021::HoldSlowRequest() {
-    if (!mlat_sweep_enabled_ || slow_request_holds_ >= kMaxPacketEndHolds) {
+    if (!mlat_sweep_enabled_ || slow_request_holds_ >= kMaxSlowRequestHolds) {
         return false;
     }
-    // The line high since a packet that is over: whatever came after it is unseen. Clear it, then wait one packet.
-    const bool unseen =
-        mlat_capture::PinHigh() && mlat_capture::NewestCaptureAge() >= LR2021PacketEnd::kPacketTicks;
-    const uint32_t left = unseen ? LR2021PacketEnd::kPacketTicks : PacketEndWaitTicks();
+    if (mlat_capture::PinHigh() && mlat_capture::NewestCaptureAge() >= LR2021PacketEnd::kNextEdgeTicks) {
+        ArmMlatClear();  // Whatever came after that packet is unseen: clear the line, so the next edge is seen.
+    }
+    const uint32_t left = UnseenPacketTicks();
     if (left == 0) {
         return false;
     }
     if (!mlat_clear_dma::Armed()) {
-        ArmMlatClear();  // The next packet is seen.
+        ArmMlatClear();
     }
     slow_request_holds_++;
     slow_request_held_ = true;
-    mlat_sweep_timer::Fire(left);
+    level_request_counter_ = (mlat_capture::Counter() + left) & mlat_capture::kCounterMask;
+    if (!clear_held_) {
+        mlat_sweep_timer::Fire(left);
+    }
     return true;
 }
 
@@ -340,15 +412,12 @@ bool LR2021::HoldLevelRequest() {
     // sweep's start only saw the edges of its loop pass; one may come later, or be the latched edge whose clear
     // delays the request. So the newest capture is checked when the request goes, and a young one times the request
     // for when it has aged (GPT1B, TimedLevelRequestDue), the uDMA clear armed meanwhile.
-    if (level_request_holds_ >= kMaxLevelRequestHolds + kMaxPacketEndHolds) {
+    if (level_request_holds_ >= kMaxLevelRequestHolds) {
         return false;
     }
-    // Holds used up: the request still doesn't go while a packet comes in.
-    uint32_t left = PacketEndWaitTicks();
-    if (level_request_holds_ < kMaxLevelRequestHolds) {
-        const uint32_t young = MlatPairer::RequestHoldTicks(mlat_capture::NewestCaptureAge());
-        left = young > left ? young : left;
-    }
+    const uint32_t unseen = UnseenPacketTicks();
+    uint32_t left = MlatPairer::RequestHoldTicks(mlat_capture::NewestCaptureAge());
+    left = left > unseen ? left : unseen;
     if (left == 0) {
         return false;
     }
@@ -362,7 +431,9 @@ bool LR2021::HoldLevelRequest() {
     mlat_held_requests = mlat_held_requests + 1;
     level_request_counter_ = (mlat_capture::Counter() + left) & mlat_capture::kCounterMask;
     level_request_timed_ = true;
-    mlat_sweep_timer::Fire(left);
+    if (!clear_held_) {  // Otherwise the timer first starts the clear.
+        mlat_sweep_timer::Fire(left);
+    }
     return true;
 }
 
@@ -377,7 +448,7 @@ bool LR2021::TryLevelRequest() {
     if (HoldLevelRequest()) {
         return false;
     }
-    mlat_clear_dma::Disarm();  // A clear in progress ends first (microseconds).
+    DisarmMlatClear();  // A clear in progress ends first (microseconds).
     if (!IsBusy() && !mlat_capture::PinHigh()) {
         PostLevelRequest();
         return drain_state_ == DrainState::kLevelCmd;
@@ -478,7 +549,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 }
                 if (s == DrainState::kLevelCmdWait && mlat_sweep_enabled_) {
                     uintptr_t key = HwiP_disable();
-                    const bool isr_waits = level_request_on_busy_fall_ && IsBusy() &&
+                    const bool isr_waits = level_request_on_busy_fall_ && (IsBusy() || clear_held_) &&
                                            get_time_since_boot_ms() - busy_wait_start_ms_ <= kBusyTimeoutMs;
                     bool posted = false;
                     if (!isr_waits && drain_state_ == s) {
@@ -503,9 +574,12 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 }
                 // An edge came while the sweep held the bus: its clear goes first. Only ahead of a command frame,
                 // never between a command and its response frame (the response answers the frame before it).
-                if (mlat_sweep_enabled_ && (s == DrainState::kLevelCmdWait || s == DrainState::kFifoWait)) {
+                if (mlat_sweep_enabled_ && (s == DrainState::kLevelCmdWait || s == DrainState::kFifoWait) &&
+                    mlat_capture::PinHigh()) {
+                    AwaitPacketEnd();
                     uintptr_t clear_key = HwiP_disable();
-                    NoteSyncLineClear();
+                    clear_held_ = false;
+                    packet_end_.OnLineCleared(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
                     HwiP_restore(clear_key);
                     if (mlat_clear_dma::ClearPending()) {
                         break;  // Wait for BUSY again.
@@ -603,7 +677,8 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 break;  // Loop: BUSY may already be low, or we were stolen.
             }
             case DrainState::kLevelRsp: {
-                if (!async_done_ && level_answer_done_on_busy_fall_ && !async_in_flight_ && !IsBusy()) {
+                if (!async_done_ && level_answer_done_on_busy_fall_ && !async_in_flight_ && !clear_held_ &&
+                    !IsBusy()) {
                     // The BUSY-fall interrupt was missed: the loop takes the answer.
                     uintptr_t key = HwiP_disable();
                     if (level_answer_done_on_busy_fall_ && drain_state_ == s) {
@@ -829,6 +904,11 @@ void LR2021::CancelAsync() {
     level_answer_done_on_busy_fall_ = false;
     level_request_on_busy_fall_ = false;
     slow_request_held_ = false;
+    clear_held_ = false;
+    if (frame_end_held_) {  // Nothing to cancel above: the transfer itself was done.
+        frame_end_held_ = false;
+        async_in_flight_ = false;
+    }
     EndChainRssiWait();
     drain_state_ = DrainState::kIdle;
     HwiP_restore(key);

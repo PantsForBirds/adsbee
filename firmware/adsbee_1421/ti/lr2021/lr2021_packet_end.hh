@@ -1,15 +1,16 @@
 #pragma once
 
-// When may a request that takes the LR2021 long be sent? Between packets.
+// Keeps our SPI frames away from the end of a packet.
 //
-// If the LR2021 is still working on a request when a packet ends, it gets its receiver ready for the next one late. A
-// reply that follows closely then starts to come in and is cut off. Its bytes so far stay in the RX FIFO without any
-// flag, and every packet after them is read out of place. Measured with two replies and one request at a set time:
-// GetRxFifoLevel, GetAndClearFifoIrqFlags and, rarely, GetAndClearIrq do it when they are still running 112 us after a
-// packet's sync edge (its end), and up to 117 us. The longer the LR2021 is late, the more bytes, one for every 8 us.
+// The LR2021 starts to work on a frame when NSS rises. If it is still busy with it when a packet ends, it gets its
+// receiver ready for the next packet late. A reply that follows closely then starts to come in and is cut off. Its
+// bytes so far stay in the RX FIFO without any flag, and every packet after them is read out of place. Measured with
+// two replies and one frame at a set time: every kind of frame can cut a reply off, and a slow request leaves up to 3
+// bytes. NSS has to rise at most 117 us after the packet's sync edge, with the LR2021 still busy at the packet's end
+// (112 us).
 //
-// A request sent while no packet is coming in is done before a packet that starts right then can end. One that finds a
-// packet coming in waits for its end. Header-only, no SDK, for the host tests. Times are 24-bit capture timer ticks.
+// So NSS does not rise while a packet is about to end. Header-only, no SDK, for the host tests. Times are 24-bit
+// capture timer ticks.
 
 #include <cstdint>
 
@@ -17,34 +18,35 @@ class LR2021PacketEnd {
    public:
     static constexpr uint32_t kTicksPerUs = 48;
     static constexpr uint32_t kCounterMask = 0x00FFFFFF;
-    // Sync edge to the last of the 14 bytes: 112 us. 2 us more for the edge's own delay.
-    static constexpr uint32_t kPacketTicks = 114 * kTicksPerUs;
+    // Quiet time, from a packet's sync edge. The slowest frame keeps the LR2021 busy for 27 us.
+    static constexpr uint32_t kQuietFromTicks = 80 * kTicksPerUs;
+    static constexpr uint32_t kQuietToTicks = 118 * kTicksPerUs;
+    // The next packet's edge comes later than this: its preamble follows the packet's end.
+    static constexpr uint32_t kNextEdgeTicks = 122 * kTicksPerUs;
 
-    // The sync line stays high from an edge until the LR2021's latch is cleared. Call this when the latch is cleared,
-    // with the newest edge's age: if that packet is over, another one may have started unseen.
+    // Ticks until a frame may end, for the age of the newest sync edge (0: now).
+    static constexpr uint32_t HoldTicks(uint32_t newest_edge_age) {
+        return newest_edge_age >= kQuietFromTicks && newest_edge_age < kQuietToTicks ? kQuietToTicks - newest_edge_age
+                                                                                    : 0;
+    }
+
+    // The sync line stays high from an edge until the LR2021's latch is cleared. Call this when it is cleared, with the
+    // newest edge's age: if that packet is over, another one may have started unseen.
     void OnLineCleared(uint32_t now, uint32_t newest_edge_age) {
-        if (newest_edge_age >= kPacketTicks) {
+        if (newest_edge_age >= kNextEdgeTicks) {
             unseen_ = true;
             unseen_since_ = now & kCounterMask;
         }
     }
 
-    // Ticks until no packet can be coming in any more (0: none is, a request may go now).
-    uint32_t WaitTicks(uint32_t now, uint32_t newest_edge_age) {
-        if (newest_edge_age < kPacketTicks) {
-            return kPacketTicks - newest_edge_age;  // Only one packet comes in at a time: no unseen one.
+    // Ticks until a packet that started unseen is surely over (0: there is none). A slow request waits for that.
+    uint32_t UnseenTicks(uint32_t now, uint32_t newest_edge_age) {
+        const uint32_t since = (now - unseen_since_) & kCounterMask;
+        if (unseen_ && (since >= kQuietToTicks || newest_edge_age < since)) {
+            unseen_ = false;  // Over: also when a newer packet was seen, as only one comes in at a time.
         }
-        if (unseen_) {
-            const uint32_t since = (now - unseen_since_) & kCounterMask;
-            if (since < kPacketTicks) {
-                return kPacketTicks - since;
-            }
-            unseen_ = false;  // Before the timer wraps.
-        }
-        return 0;
+        return unseen_ ? kQuietToTicks - since : 0;
     }
-
-    void Reset() { unseen_ = false; }
 
    private:
     bool unseen_ = false;

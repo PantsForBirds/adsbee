@@ -37,7 +37,7 @@
 
 #include "lr2021_drain_state.hh"     // Drain states and the chain steal rule.
 #include "lr2021_ook_adsb.hh"  // Mode S detector patterns and AGC settings.
-#include "lr2021_packet_end.hh"  // When a request that takes the LR2021 long may go.
+#include "lr2021_packet_end.hh"  // No frame ends when a packet does.
 #include "lr2021_status_tracker.hh"  // Which command a Stat word reports on.
 #include "settings.hh"         // For SettingsManager::R1090PreambleMode.
 
@@ -300,7 +300,8 @@ class LR2021 {
     //    latched meanwhile (FifoReadFromLevelAnswer), or hands the answer to the loop and re-arms the clear.
     //  - After the FIFO read the BUSY-fall interrupt arms the uDMA clear.
     // The loop backstops a missed BUSY fall. Enable only with the MLAT capture timer and mlat_clear_dma running.
-    void SetMlatSweepEnabled(bool enabled) { mlat_sweep_enabled_ = enabled; }
+    // Disabling ends a frame that waits for the sweep timer.
+    void SetMlatSweepEnabled(bool enabled);
     // The bus is free for the uDMA clear: no drain or chain, no kept read, and BUSY low within max_wait_us (the
     // BUSY pulse of the sweep's last frame).
     bool MlatClearMayArm(uint32_t max_wait_us);
@@ -1627,19 +1628,24 @@ class LR2021 {
     // Times the request instead when the newest sync edge is too young to count as in the read. True: held.
     bool HoldLevelRequest();
     uint8_t level_request_holds_ = 0;
-    // Then the request waits only for the packet coming in to end: the read may go unstamped.
-    static constexpr uint8_t kMaxLevelRequestHolds = 4;
-    // Requests that take the LR2021 long go between packets (lr2021_packet_end.hh). Needs the MLAT capture running
-    // (mlat_sweep_enabled_). Call with interrupts off or from a HWI.
+    static constexpr uint8_t kMaxLevelRequestHolds = 4;  // Then the request goes: the read may go unstamped.
+    // No frame ends when a packet does (lr2021_packet_end.hh). Needs the capture timer (mlat_sweep_enabled_). The sweep
+    // timer ends a held frame, starts a held clear and posts a held request; the first two always come before the last.
     LR2021PacketEnd packet_end_;
-    uint32_t PacketEndWaitTicks();
-    void NoteSyncLineClear();  // The sync latch is about to be cleared.
-    // A GetAndClearFifoIrqFlags or GetAndClearIrq request of the chain, or of the loop drain, waits for a packet to
-    // end; the sweep timer then posts the chain's. BUSY low, bus free. True: held.
+    uint32_t PacketEndTicks() const;  // Ticks until a frame may end (0: now).
+    bool HoldFrameEnd();              // SPI completion SWI. True: held, the timer calls CompleteFrame().
+    void CompleteFrame(SPI_Transaction* transaction);
+    void AwaitPacketEnd();  // Thread: waits in place, 38 us at most.
+    volatile bool frame_end_held_ = false;
+    void DisarmMlatClear();  // mlat_clear_dma::Disarm(), and drops a held clear: the latch stays for the next one.
+    volatile bool clear_held_ = false;
+    // A packet may have started while the sync line was latched. A slow request of the interrupt chain or of the loop
+    // drain waits until that one is over. BUSY low, bus free, interrupts off or HWI. True: held.
     bool HoldSlowRequest();
+    uint32_t UnseenPacketTicks();
     volatile bool slow_request_held_ = false;
     uint8_t slow_request_holds_ = 0;
-    static constexpr uint8_t kMaxPacketEndHolds = 8;  // Backstop: two do, unless interrupts come very late.
+    static constexpr uint8_t kMaxSlowRequestHolds = 4;
     // uDMA clears run between the level answer and the FIFO read, kMaxLevelClears at most (then the loop goes on).
     uint8_t level_clears_ = 0;
     static constexpr uint8_t kMaxLevelClears = 2;
