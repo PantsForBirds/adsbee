@@ -719,6 +719,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#health-string" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Health string
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#firmware-updates-from-your-host" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1197,6 +1208,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#health-string" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Health string
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#firmware-updates-from-your-host" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1649,6 +1671,10 @@
 <td>Receiver packet and health counters.</td>
 </tr>
 <tr>
+<td><code>AT+HS?</code></td>
+<td>The receiver's health in 27 characters, for links that cost per byte: see <a href="#health-string">Health string</a>.</td>
+</tr>
+<tr>
 <td><code>AT+LED_ENABLE=&lt;enabled&gt;</code></td>
 <td>0 keeps the 1090MHz and sub-GHz activity LEDs (SD26, SD27) off; 1 (default) turns them back on. Firmware 0.4.0-rc1 and later.</td>
 </tr>
@@ -1667,6 +1693,16 @@
 </tbody>
 </table>
 <p>The full AT command and reporting protocol reference is in the <a href="https://github.com/PantsForBirds/adsbee/blob/main/word/exports/datasheet_adsbee_m1421.pdf">ADSBee m1421 datasheet</a>.</p>
+<h3 id="health-string">Health string<a class="headerlink" href="#health-string" title="Permanent link">&para;</a></h3>
+<p><code>AT+HS?</code> answers with one short line, such as <code>HS=1107O01EqjvbVKB000NM0HBTSg6</code>. It says how the receiver is doing: packets received over the last 30 to 60 seconds and how many were valid, signal levels, aircraft, lost packets, radio restarts, temperature, supply voltage and the cause of the last start. One answer is enough, and reading it changes no counters.</p>
+<p>To read it, paste it into <strong>Health String</strong> in the <a href="https://adsbee.aero/console/1421">ADSBee 1421 Web Console</a>, or run <a href="https://github.com/PantsForBirds/adsbee/blob/main/firmware/scripts/health_string/health_string.py"><code>health_string.py</code></a>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>$ python3 health_string.py HS=1107O01EqjvbVKB000NM0HBTSg6
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>OK
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>Firmware 0.4.0-rc7, running for 3 h 12 min, last start: power on.
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>1090 MHz: MODE_S, gain AUTO, boost 0.
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>...
+</code></pre></div>
+<p>A problem gives <code>LOOK HERE</code> lines instead of <code>OK</code>, for example when almost nothing is received, the band is too busy, the aircraft list is full or the console is too slow. The last character is a check, so a damaged string is refused.</p>
 <h3 id="firmware-updates-from-your-host">Firmware updates from your host<a class="headerlink" href="#firmware-updates-from-your-host" title="Permanent link">&para;</a></h3>
 <p>Holding SYNC high on the rising edge of ~SRST puts the CC1314 into its ROM UART bootloader on the SURX / SUTX pins, so your host can reflash m1421 over the same UART it already uses. The ADSBee 1421 Programmer (an RP2040 Zero) does exactly this: it checks the module’s firmware against the image baked into its own flash, updates it if needed, and then acts as a USB to serial bridge. Its <a href="https://github.com/PantsForBirds/adsbee/tree/main/firmware/adsbee_1421/programmer">firmware is open source</a>, so you can remix it to give your own host MCU automatic firmware updates. The <a href="https://github.com/PantsForBirds/adsbee/blob/main/firmware/adsbee_1421/README.md">ADSBee 1421 firmware README</a> describes the bootloader entry sequence in detail. JTAG (pins 8-11) is also available for flashing and breakpoint debugging with a J-Link or equivalent cJTAG probe.</p>
 <h3 id="sync-sleep-and-lr2021-handoff">SYNC sleep and LR2021 handoff<a class="headerlink" href="#sync-sleep-and-lr2021-handoff" title="Permanent link">&para;</a></h3>
