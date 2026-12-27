@@ -6637,8 +6637,8 @@ function makeRxEnableEntry() {
             },
             {
                 cmd: 'WATCHDOG', label: 'Watchdog', group: 'System',
-                help: 'Reboot automatically if the firmware locks up. 0 disables the watchdog.',
-                fields: [{ id: 'timeout', label: 'Timeout (seconds)', type: 'int', min: 0, max: 65535 }],
+                help: 'Restart the module if its firmware hangs for this long: 5 to 5726 seconds, 0 for off.',
+                fields: [{ id: 'timeout', label: 'Timeout (seconds)', type: 'int', min: 0, max: 5726 }],
             },
         ];
 
