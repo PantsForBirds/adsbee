@@ -158,18 +158,32 @@ static constexpr uint32_t kFrontEndRegAddr = 0xF30150;
 static constexpr uint32_t kFrontEndModeMask = 0x000000FF;
 static constexpr uint8_t kFrontEndModeNoSaturationBlanking = 0x18;
 
-// OOK clock recovery: the receiver follows the sender's bit rate during a packet. Undocumented, measured on the bench:
-//   kOn (the chip's default): follows bit rates up to about 2 % off.
-//   kOff: about 1 dB more sensitivity. Half of the strong 112-bit replies are lost when the sender's bit rate is about
-//         2,200 ppm off; the standards allow about 420 ppm.
-// Only a chip reset brings the default back, so the receiver setup always writes the setting.
-enum class OokClockRecovery : bool { kOff = false, kOn = true };
+// OOK clock recovery: the receiver follows the sender's bit rate during a packet. The standards allow a bit rate about
+// 420 ppm off. Undocumented, measured on the bench:
+//   kChipDefault: follows bit rates up to about 2 % off, at the cost of about 1 dB of sensitivity.
+//   kGentle: nothing lost up to 3,000 ppm, sensitivity within 0.2 dB of kOff. Not for DF17 mode: the LR2021 checks the
+//            sync word before this setting has settled, and drops packets.
+//   kOff: the best sensitivity, but half of the strong 112-bit replies are lost at about 2,200 ppm.
+// SetPacketType brings back the chip's default gains, so the receiver setup writes the setting after it.
+enum class OokClockRecovery : uint8_t { kOff, kGentle, kChipDefault };
 
 // The setting of each preamble mode.
-static constexpr OokClockRecovery kModeSClockRecovery = OokClockRecovery::kOff;
+static constexpr OokClockRecovery kModeSClockRecovery = OokClockRecovery::kGentle;
 static constexpr OokClockRecovery kDF17ClockRecovery = OokClockRecovery::kOff;
 
+// Bit 31 turns the clock recovery on, the lower half sets its gains.
 static constexpr uint32_t kClockRecoveryRegAddr = 0xF30E20;
-static constexpr uint32_t kClockRecoveryMask = 0x80000000;
+static constexpr uint32_t kClockRecoveryMask = 0x8000FFFF;
+constexpr uint32_t ClockRecoveryReg(OokClockRecovery clock_recovery) {
+    switch (clock_recovery) {
+        case OokClockRecovery::kOff:
+            return 0x00004415;
+        case OokClockRecovery::kGentle:
+            return 0x80004C95;
+        case OokClockRecovery::kChipDefault:
+            break;
+    }
+    return 0x80004415;
+}
 
 }  // namespace LR2021OokAdsb

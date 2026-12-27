@@ -49,15 +49,21 @@ static std::vector<Frame> SetupFrames(SettingsManager::R1090PreambleMode mode, u
     return std::vector<Frame>(frames.begin() + 2, frames.end());
 }
 
-// Both settings change bit 31 of 0xF30E20 and nothing else.
-static const Frame kClockRecoveryOn = {0x01, 0x05, 0xF3, 0x0E, 0x20, 0x80, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00};
-static const Frame kClockRecoveryOff = {0x01, 0x05, 0xF3, 0x0E, 0x20, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+// Every setting changes bit 31 and the lower half of 0xF30E20 and nothing else.
+static Frame ClockRecovery(uint8_t on, uint8_t gains_high, uint8_t gains_low) {
+    return {0x01, 0x05, 0xF3, 0x0E, 0x20, 0x80, 0x00, 0xFF, 0xFF, on, 0x00, gains_high, gains_low};
+}
+static const Frame kClockRecoveryOff = ClockRecovery(0x00, 0x44, 0x15);
+static const Frame kClockRecoveryGentle = ClockRecovery(0x80, 0x4C, 0x95);
+static const Frame kClockRecoveryChipDefault = ClockRecovery(0x80, 0x44, 0x15);
 
 TEST(LR2021Commands, ClockRecovery) {
+    using LR2021OokAdsb::OokClockRecovery;
     LR2021 lr2021({});
     ASSERT_TRUE(lr2021.Init());
-    for (auto [setting, frame] : {std::pair(LR2021OokAdsb::OokClockRecovery::kOn, kClockRecoveryOn),
-                                  std::pair(LR2021OokAdsb::OokClockRecovery::kOff, kClockRecoveryOff)}) {
+    for (auto [setting, frame] : {std::pair(OokClockRecovery::kOff, kClockRecoveryOff),
+                                  std::pair(OokClockRecovery::kGentle, kClockRecoveryGentle),
+                                  std::pair(OokClockRecovery::kChipDefault, kClockRecoveryChipDefault)}) {
         frames.clear();
         EXPECT_TRUE(lr2021.SetOokClockRecovery(setting));
         EXPECT_EQ(frames, std::vector<Frame>{frame});
@@ -75,7 +81,7 @@ static const std::vector<Frame> kModeSFrames = {
     {0x01, 0x05, 0xF3, 0x08, 0x44, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // CRC handling.
     {0x02, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},                                      // SetOokSyncWord: none.
     {0x02, 0x88, 0x02, 0x85, 0x0F, 0x00, 0x00},                                      // SetOokDetector: 16 chips.
-    kClockRecoveryOff,
+    kClockRecoveryGentle,
     {0x01, 0x1A, 0x14, 0x00, 0x00, 0x9A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},        // ConfigFifoIrq: 154 bytes.
     {0x01, 0x12, 0x06, 0x10},                                                        // SetDioFunction: DIO6 IRQ.
     {0x01, 0x15, 0x06, 0x00, 0x00, 0x00, 0x01},                                      // SetDioIrqConfig: RX FIFO.
@@ -87,13 +93,14 @@ static const std::vector<Frame> kModeSFrames = {
 
 TEST(LR2021Commands, ModeSSetup) { EXPECT_EQ(SetupFrames(SettingsManager::kR1090PreambleModeModeS), kModeSFrames); }
 
-// DF17 mode: another sync word and detector.
+// DF17 mode: another sync word and detector, and no clock recovery.
 TEST(LR2021Commands, DF17Setup) {
     std::vector<Frame> expected = kModeSFrames;
     // Chips 00 10 01 01, first chip in the highest bit, 8 of them.
     expected[7] = {0x02, 0x84, 0x00, 0x00, 0x00, 0x25, 0x88};
     // 14 preamble chips. 0x20: the sync word is made of raw chips; encoded, the quiet chips 14 and 15 are no bit.
     expected[8] = {0x02, 0x88, 0x02, 0x85, 0x0D, 0x00, 0x20};
+    expected[9] = kClockRecoveryOff;
     EXPECT_EQ(SetupFrames(SettingsManager::kR1090PreambleModeDF17), expected);
 }
 
