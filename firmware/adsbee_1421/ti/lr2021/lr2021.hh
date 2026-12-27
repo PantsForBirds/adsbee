@@ -1633,6 +1633,7 @@ class LR2021 {
     // The sweep timer ends a held request.
     LR2021PacketEnd packet_end_;
     uint32_t PacketEndTicks() const;  // Ticks until a slow request may end (0: now).
+    bool SlowRequestInFlight() const;
     bool HoldFrameEnd();              // SPI completion SWI. True: held, the timer calls CompleteFrame().
     void CompleteFrame(SPI_Transaction* transaction);
     void AwaitPacketEnd();  // Thread: waits in place, 38 us at most.

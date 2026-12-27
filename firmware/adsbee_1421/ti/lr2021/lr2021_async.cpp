@@ -53,7 +53,14 @@ void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
     if (self == nullptr) {
         return;
     }
-    if (transaction == &self->async_txn_ && transaction->status == SPI_TRANSFER_COMPLETED && self->HoldFrameEnd()) {
+    if (self->mlat_sweep_enabled_ && transaction == &self->async_txn_ &&
+        transaction->status == SPI_TRANSFER_COMPLETED && self->SlowRequestInFlight()) {
+        // No interrupt between the look at the newest packet and NSS: it could delay NSS into that packet's end.
+        uintptr_t key = HwiP_disable();
+        if (!self->HoldFrameEnd()) {
+            self->CompleteFrame(transaction);
+        }
+        HwiP_restore(key);
         return;
     }
     self->CompleteFrame(transaction);
@@ -78,10 +85,13 @@ void LR2021::CompleteFrame(SPI_Transaction* transaction) {
             // Loop-drain frame: end the NSS frame immediately so the chip starts processing (BUSY
             // pulse) during main-loop time instead of waiting for the next ServiceRxDrain() call.
             bool answer_done = false;
+            bool stamp_busy_wait = false;
             if (self->level_irq_paced_) {
                 if (self->drain_state_ == DrainState::kLevelCmd && self->async_ok_) {
                     // The answer goes from the BUSY-fall interrupt, armed before NSS rises (BUSY rises after it).
-                    self->EnterBusyWait(DrainState::kLevelRspWait);
+                    // The clock is read after NSS: it takes microseconds, and they cost MLAT timestamps here.
+                    self->drain_state_ = DrainState::kLevelRspWait;
+                    stamp_busy_wait = true;
                     self->level_answer_on_busy_fall_ = true;
                     self->ArmBusyInterrupt();
                 } else if (self->drain_state_ == DrainState::kLevelRsp && self->async_ok_) {
@@ -101,6 +111,9 @@ void LR2021::CompleteFrame(SPI_Transaction* transaction) {
                 self->ArmBusyInterrupt();
             }
             self->SetNSS(true);
+            if (stamp_busy_wait) {
+                self->busy_wait_start_ms_ = get_time_since_boot_ms();
+            }
             self->async_in_flight_ = false;
             if (answer_done) {
                 return;  // async_done_ waits for the BUSY-fall interrupt (or the loop's backstop).
@@ -328,13 +341,14 @@ uint32_t LR2021::PacketEndTicks() const {
     return mlat_sweep_enabled_ ? LR2021PacketEnd::HoldTicks(mlat_capture::NewestCaptureAge()) : 0;
 }
 
+bool LR2021::SlowRequestInFlight() const {
+    const DrainState s = drain_state_;
+    return s == DrainState::kLevelCmd || s == DrainState::kClearFifoCmd || s == DrainState::kIrqCmd ||
+           s == DrainState::kChainClearFifo || s == DrainState::kChainIrqCmd;
+}
+
 bool LR2021::HoldFrameEnd() {
     // The LR2021 starts to work on the frame when NSS rises: not while a packet is about to end.
-    const DrainState s = drain_state_;
-    if (s != DrainState::kLevelCmd && s != DrainState::kClearFifoCmd && s != DrainState::kIrqCmd &&
-        s != DrainState::kChainClearFifo && s != DrainState::kChainIrqCmd) {
-        return false;  // Not a slow request.
-    }
     const uint32_t left = PacketEndTicks();
     if (left == 0) {
         return false;
