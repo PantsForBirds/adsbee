@@ -43,4 +43,14 @@ TEST(LR2021PacketEnd, UnseenPacket) {
               PacketEnd::kQuietToTicks - 50 * kUs);
     EXPECT_EQ(end.UnseenTicks((now + 118 * kUs) & PacketEnd::kCounterMask, 418 * kUs), 0u);
     EXPECT_EQ(end.UnseenTicks((now + 50 * kUs) & PacketEnd::kCounterMask, 350 * kUs), 0u);  // Forgotten.
+
+    // A clear that has only started: the line hides packets until it is done.
+    const uint32_t clear_us = PacketEnd::kClearTicks / kUs;
+    now = 5000 * kUs;
+    end.OnClearStarted(now, (121 - clear_us) * kUs);  // Done before the next packet can start.
+    EXPECT_EQ(end.UnseenTicks(now, (121 - clear_us) * kUs), 0u);
+    end.OnClearStarted(now, (122 - clear_us) * kUs);
+    EXPECT_EQ(end.UnseenTicks(now, (122 - clear_us) * kUs), PacketEnd::kMaxUnseenTicks);
+    EXPECT_EQ(end.UnseenTicks(now + PacketEnd::kQuietToTicks, 500 * kUs), PacketEnd::kClearTicks);
+    EXPECT_EQ(end.UnseenTicks(now + PacketEnd::kMaxUnseenTicks, 500 * kUs), 0u);
 }

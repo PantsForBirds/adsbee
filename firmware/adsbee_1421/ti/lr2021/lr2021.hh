@@ -1636,7 +1636,8 @@ class LR2021 {
     bool SlowRequestInFlight() const;
     bool HoldFrameEnd();              // SPI completion SWI. True: held, the timer calls CompleteFrame().
     void CompleteFrame(SPI_Transaction* transaction);
-    void AwaitPacketEnd();  // Thread: waits in place, 38 us at most.
+    void DropHeldFrameEnd();  // The held frame counts as ended. NSS stays low.
+    void AwaitPacketEnd();    // Thread: waits in place, kMaxUnseenTicks (163 us) at most.
     volatile bool frame_end_held_ = false;
     // A packet may have started while the sync line was latched. A slow request of the interrupt chain or of the loop
     // drain waits until that one is over. BUSY low, bus free, interrupts off or HWI. True: held.

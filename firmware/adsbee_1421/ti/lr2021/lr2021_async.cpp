@@ -201,7 +201,7 @@ LR2021::DrainResult LR2021::AsyncStillInFlight() {
     }
     drain_dma_timeouts = drain_dma_timeouts + 1;
     drain_error_str_ = "DMA completion timeout";
-    frame_end_held_ = false;
+    DropHeldFrameEnd();
     drain_state_ = DrainState::kError;
     HwiP_restore(key);
     if (spi_handle_ != nullptr) {
@@ -303,6 +303,11 @@ void LR2021::TimedLevelRequestDue() {
     // GPT1B HWI, same priority as the GPIO HWIs: no chain or loop-drain transition interleaves. Sends the request, or
     // leaves it to the BUSY-fall interrupt (TryLevelRequest) or, rarely, to the loop.
     if (frame_end_held_) {
+        const uint32_t left = PacketEndTicks();
+        if (left > 0) {
+            mlat_sweep_timer::Fire(left);  // Too early: not the shot this hold waits for.
+            return;
+        }
         frame_end_held_ = false;
         CompleteFrame(&async_txn_);
         return;
@@ -330,9 +335,12 @@ void LR2021::SetMlatSweepEnabled(bool enabled) {
     mlat_sweep_enabled_ = enabled;
     if (enabled) {
         packet_end_ = LR2021PacketEnd();
-    } else if (frame_end_held_) {
-        frame_end_held_ = false;
-        CompleteFrame(&async_txn_);
+    } else {
+        slow_request_held_ = false;  // The timer is off: the main loop posts the request on its next pass.
+        if (frame_end_held_) {
+            frame_end_held_ = false;
+            CompleteFrame(&async_txn_);
+        }
     }
     HwiP_restore(key);
 }
@@ -358,10 +366,17 @@ bool LR2021::HoldFrameEnd() {
     return true;
 }
 
+void LR2021::DropHeldFrameEnd() {
+    if (frame_end_held_) {
+        frame_end_held_ = false;
+        async_in_flight_ = false;  // The transfer is done: SPI_transferCancel has nothing to cancel.
+    }
+}
+
 void LR2021::AwaitPacketEnd() {
     const uint32_t start_cycles = CycleCounter::Now();
     while ((PacketEndTicks() > 0 || (mlat_sweep_enabled_ && UnseenPacketTicks() > 0)) &&
-           CycleCounter::Since(start_cycles) < LR2021PacketEnd::kQuietToTicks) {
+           CycleCounter::Since(start_cycles) < LR2021PacketEnd::kMaxUnseenTicks) {
     }
 }
 
@@ -371,7 +386,7 @@ void LR2021::ArmMlatClear() {
     }
     uintptr_t key = HwiP_disable();
     if (mlat_capture::PinHigh()) {
-        packet_end_.OnLineCleared(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+        packet_end_.OnClearStarted(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
     }
     mlat_clear_dma::Arm();
     HwiP_restore(key);
@@ -510,6 +525,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                     DisarmBusyInterrupt();
                     EndChainRssiWait();
                     slow_request_held_ = false;
+                    DropHeldFrameEnd();  // A later shot of the timer would raise NSS inside another frame.
                     drain_state_ = DrainState::kIdle;
                     if (!abort_requested_) {
                         irq_chain_timeouts = irq_chain_timeouts + 1;
@@ -584,7 +600,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 if (mlat_sweep_enabled_ && (s == DrainState::kLevelCmdWait || s == DrainState::kFifoWait) &&
                     mlat_capture::PinHigh()) {
                     uintptr_t clear_key = HwiP_disable();
-                    packet_end_.OnLineCleared(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+                    packet_end_.OnClearStarted(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
                     HwiP_restore(clear_key);
                     if (mlat_clear_dma::ClearPending()) {
                         break;  // Wait for BUSY again.
@@ -895,25 +911,26 @@ void LR2021::CancelAsync() {
     // async_in_flight_. A completion racing the check is harmless: cancelling with nothing queued is a
     // no-op. The critical section keeps the flag reset atomic against a late-landing callback.
     DisarmBusyInterrupt();
-    // Twice: when an LR_IRQ edge had to be skipped, the cancelled frame's callback starts the chain's FIFO read.
-    for (int i = 0; i < 2 && spi_handle_ != nullptr && async_in_flight_; i++) {
+    // First nothing may start a frame any more: the cancelled frame's callback retries a skipped LR_IRQ edge, the timer
+    // ends a held frame, and an LR_IRQ edge steals every drain but a failed one.
+    uintptr_t key = HwiP_disable();
+    skipped_edge_pending_ = false;
+    slow_request_held_ = false;
+    level_request_timed_ = false;
+    DropHeldFrameEnd();
+    drain_state_ = DrainState::kError;
+    HwiP_restore(key);
+    if (spi_handle_ != nullptr && async_in_flight_) {
         SPI_transferCancel(spi_handle_);
     }
-    uintptr_t key = HwiP_disable();
+    key = HwiP_disable();
     async_done_ = false;
     async_ok_ = false;
     kept_read_pending_ = false;
-    skipped_edge_pending_ = false;
-    level_request_timed_ = false;
     level_irq_paced_ = false;
     level_answer_on_busy_fall_ = false;
     level_answer_done_on_busy_fall_ = false;
     level_request_on_busy_fall_ = false;
-    slow_request_held_ = false;
-    if (frame_end_held_) {  // Nothing to cancel above: the transfer itself was done.
-        frame_end_held_ = false;
-        async_in_flight_ = false;
-    }
     EndChainRssiWait();
     drain_state_ = DrainState::kIdle;
     HwiP_restore(key);

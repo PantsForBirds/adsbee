@@ -27,7 +27,10 @@ struct Board {
     bool clear_armed = false;
     uint32_t now = 1000000;       // MLAT capture timer.
     uint32_t newest_edge = 0;     // Of the sync line.
-    bool sync_line = false;       // High from an edge until its clear.
+    bool sync_line = false;       // High from an edge until its clear is done.
+    bool clearing = false;        // Since clear_started_at. The line stays high meanwhile, and hides a new packet.
+    uint32_t clear_started_at = 0;
+    int pending_clears = 0;
     uint32_t timer_ticks = 0;     // The sweep timer's pending shot (0: none).
     bool nss = true;
     uint32_t nss_rose_at = 0;
@@ -43,6 +46,14 @@ struct Board {
 };
 Board board;
 constexpr uint32_t kUsTicks = LR2021PacketEnd::kTicksPerUs;
+constexpr uint32_t kLineLowAfter = 39 * kUsTicks + kUsTicks / 5;  // The longest clear measured on the bench.
+
+void StartClear() {
+    if (board.sync_line && !board.clearing) {
+        board.clearing = true;
+        board.clear_started_at = board.now;
+    }
+}
 
 void RunOnce(std::function<void()>& interrupts) {
     std::function<void()> run = std::move(interrupts);
@@ -116,7 +127,13 @@ void HwiP_restore(uintptr_t) { board.disabled--; }
 
 namespace mlat_capture {
 uint32_t Counter() { return board.now; }
-bool PinHigh() { return board.sync_line; }
+bool PinHigh() {
+    if (board.clearing && board.now - board.clear_started_at >= kLineLowAfter) {
+        board.clearing = false;
+        board.sync_line = false;
+    }
+    return board.sync_line;
+}
 uint32_t NewestCaptureAge() {
     if (board.each_age_look) {
         board.each_age_look();
@@ -131,14 +148,22 @@ uint32_t NewestCaptureAge() {
 namespace mlat_clear_dma {
 void Arm() {
     board.clear_armed = true;
-    board.sync_line = false;
+    StartClear();
 }
 bool Disarm() {
     board.clear_armed = false;
     return true;
 }
 bool Armed() { return board.clear_armed; }
-bool ClearPending() { return false; }
+bool ClearPending() {
+    if (board.clear_armed || !mlat_capture::PinHigh()) {
+        return false;
+    }
+    board.pending_clears++;
+    StartClear();
+    board.busy = true;
+    return true;
+}
 }  // namespace mlat_clear_dma
 
 namespace mlat_sweep_timer {
@@ -206,11 +231,13 @@ class LR2021Drain : public testing::Test {
 
     static constexpr uint32_t kUs = LR2021PacketEnd::kTicksPerUs;
     static constexpr uint32_t kQuietToTicks = LR2021PacketEnd::kQuietToTicks;
+    static constexpr uint32_t kMaxUnseenTicks = LR2021PacketEnd::kMaxUnseenTicks;
 
     // A sync edge came this long ago; latched: the bus was in use, so the line is still high.
     void SyncEdge(uint32_t us_ago, bool latched = false) {
         board.newest_edge = board.now - us_ago * kUs;
         board.sync_line = latched;
+        board.clearing = false;
     }
     void TimerFires() {
         ASSERT_NE(board.timer_ticks, 0u);
@@ -350,8 +377,9 @@ TEST_F(LR2021Drain, OverflowFlagOfAStolenDrainCountsOnce) {
 TEST_F(LR2021Drain, SlowRequestsDoNotEndWithAPacket) {
     for (uint32_t edge_us_ago : {0u, 79u, 80u, 100u, 117u, 118u, 300u}) {
         const auto end_frame = [&](State during, State after, const uint8_t(&stat)[2], const Bytes& data) {
-            const bool slow =
-                during == State::kLevelCmd || during == State::kChainClearFifo || during == State::kChainIrqCmd;
+            const bool slow = during == State::kLevelCmd || during == State::kClearFifoCmd ||
+                              during == State::kIrqCmd || during == State::kChainClearFifo ||
+                              during == State::kChainIrqCmd;
             const bool held = slow && edge_us_ago >= 80 && edge_us_ago < 118;
             ASSERT_EQ(acc.state(), during) << edge_us_ago;
             SyncEdge(edge_us_ago);
@@ -397,6 +425,20 @@ TEST_F(LR2021Drain, SlowRequestsDoNotEndWithAPacket) {
         end_frame(State::kFifoRead, State::kFifoRead, kStatOk, Packet());
         EXPECT_EQ(lr.ServiceRxDrain(), Result::kDataReady);
         ExpectOnePacketRead();
+        Restart();
+
+        // The loop drain's own clear tail: an empty FIFO and LR_IRQ still high.
+        SweepToLevelAnswer(0);
+        board.irq_line = true;
+        BusyFalls();
+        ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        end_frame(State::kClearFifoCmd, State::kClearFifoCmd, kStatOk, {});
+        BusyFalls(false);
+        ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        end_frame(State::kClearFifoRsp, State::kClearFifoRsp, kStatData, {0, 0});
+        BusyFalls(false);
+        ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        end_frame(State::kIrqCmd, State::kIrqCmd, kStatOk, {});
         Restart();
     }
 }
@@ -446,8 +488,8 @@ TEST_F(LR2021Drain, SlowRequestWaitsForAnUnseenPacket) {
         SyncEdge(200, true);
         BusyFalls();
         ASSERT_EQ(acc.state(), State::kChainClearFifoWait);
-        EXPECT_FALSE(board.sync_line);
-        EXPECT_EQ(board.timer_ticks, kQuietToTicks);
+        EXPECT_TRUE(board.clearing);
+        EXPECT_EQ(board.timer_ticks, kMaxUnseenTicks);
         EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
         EXPECT_EQ(lr.irq_thread_assist_posts, 0u);
         board.now += std::exchange(board.timer_ticks, 0);
@@ -573,18 +615,172 @@ TEST_F(LR2021Drain, SynchronousCommandLeavesAWaitingLevelRequestAlone) {
     EXPECT_EQ(acc.UnseenTicks(), 0u);
 }
 
-// An LR_IRQ edge that came during a frame waits for that frame's end. When the frame is cancelled, the FIFO read that
-// the chain then starts is cancelled, too: it would run into the receiver's next setup.
+// An LR_IRQ edge that came during a frame waits for that frame's end. Cancelling the frame does not start the chain's
+// FIFO read: it would run into the receiver's next setup.
 TEST_F(LR2021Drain, CancelLeavesNoFrameOnTheBus) {
+    for (bool held : {false, true}) {
+        lr.SetMlatSweepEnabled(held);
+        ASSERT_TRUE(lr.StartRxDrain());
+        ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        ASSERT_EQ(acc.state(), State::kLevelCmd);
+        board.irq_line = true;
+        lr.HandleIrqLine();
+        ASSERT_EQ(lr.irq_drain_skip_busy, held ? 2u : 1u);
+        if (held) {
+            SyncEdge(100);
+            EndFrame(kStatOk);
+            ASSERT_FALSE(board.nss);
+            // Once nothing is left to cancel, the timer's shot comes.
+            board.before_disable = [&] {
+                board.before_disable = [&] {
+                    board.now += std::exchange(board.timer_ticks, 0);
+                    lr.TimedLevelRequestDue();
+                };
+            };
+        }
+        lr.CancelAsync();
+        EXPECT_EQ(lr.irq_drain_count, 0u);
+        EXPECT_EQ(board.frame, nullptr);
+        EXPECT_TRUE(board.nss);
+        EXPECT_EQ(acc.state(), State::kIdle);
+        Restart();
+    }
+}
+
+// The sync line is low only some time after its clear has started. A packet that starts in between is not seen, either.
+TEST_F(LR2021Drain, SlowRequestWaitsForAPacketThatStartsDuringTheClear) {
+    for (uint32_t old_edge_us : {84u, 105u, 121u, 200u}) {  // The packet before it is over when the line gets low.
+        ChainToFlagsRequest();
+        SyncEdge(old_edge_us, true);
+        lr.ArmMlatClear();
+        ASSERT_TRUE(board.clearing);
+        const uint32_t cleared_at = board.now + kLineLowAfter;
+        const uint32_t hidden_edge = cleared_at - 1;
+        board.now = hidden_edge;
+        ASSERT_TRUE(mlat_capture::PinHigh());
+        board.now = cleared_at;
+        ASSERT_FALSE(mlat_capture::PinHigh());
+        BusyFalls();
+        ASSERT_EQ(acc.state(), State::kChainClearFifoWait) << old_edge_us;
+        TimerFires();
+        ASSERT_EQ(acc.state(), State::kChainClearFifo);
+        EndFrame(kStatOk);
+        ASSERT_TRUE(board.nss);
+        EXPECT_GT(board.nss_rose_at - hidden_edge, 117 * kUs) << old_edge_us;  // Last harmful end of a request.
+        lr.ReleaseSlot();
+        Restart();
+    }
+}
+
+// A clear that the main loop starts hides packets like any other.
+TEST_F(LR2021Drain, NextLevelRequestWaitsAfterAClearOfTheLoop) {
+    SweepToLevelAnswer(kPacketLen);
+    SyncEdge(200, true);
+    BusyFalls(false);  // The interrupt was missed: the loop takes the answer.
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    ASSERT_EQ(board.pending_clears, 1);
+    const uint32_t cleared_at = board.now + kLineLowAfter;
+    board.now = cleared_at;
+    BusyFalls(false);
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    ASSERT_EQ(acc.state(), State::kFifoRead);
+    EndFrame(kStatOk, Packet());
+    BusyFalls(false);
+    ASSERT_EQ(lr.ServiceRxDrain(), Result::kDataReady);
+    lr.FinishRxDrain();
     ASSERT_TRUE(lr.StartRxDrain());
-    ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    ASSERT_EQ(acc.state(), State::kLevelCmdWait);
+    TimerFires();
     ASSERT_EQ(acc.state(), State::kLevelCmd);
-    board.irq_line = true;
-    lr.HandleIrqLine();
-    ASSERT_EQ(lr.irq_drain_skip_busy, 1u);
-    lr.CancelAsync();
-    EXPECT_EQ(lr.irq_drain_count, 1u);  // The read did start.
-    EXPECT_EQ(board.frame, nullptr);
+    EXPECT_GT(board.now - (cleared_at - 1), 117 * kUs);
+}
+
+// The chain's second slow request waits like its first one.
+TEST_F(LR2021Drain, GetAndClearIrqOfTheChainWaitsForAnUnseenPacket) {
+    ChainToFlagsRequest();
+    BusyFalls();
+    EndFrame(kStatOk);
+    BusyFalls();
+    EndFrame(kStatData, {0, 0});
+    ASSERT_EQ(acc.state(), State::kChainIrqCmdWait);
+    SyncEdge(200, true);
+    BusyFalls();
+    EXPECT_EQ(acc.state(), State::kChainIrqCmdWait);
+    EXPECT_EQ(board.timer_ticks, kMaxUnseenTicks);
+    TimerFires();
+    EXPECT_EQ(acc.state(), State::kChainIrqCmd);
+    lr.ReleaseSlot();
+}
+
+// The line may be latched again after every wait. The chain goes on after a few of them.
+TEST_F(LR2021Drain, SlowRequestDoesNotWaitForever) {
+    ChainToFlagsRequest();
+    SyncEdge(200, true);
+    const uint32_t start = board.now;
+    BusyFalls();
+    int waits = 0;
+    while (acc.state() == State::kChainClearFifoWait && waits < 50) {
+        waits++;
+        board.now += std::exchange(board.timer_ticks, 0);
+        SyncEdge(200, true);
+        lr.TimedLevelRequestDue();
+    }
+    EXPECT_EQ(acc.state(), State::kChainClearFifo);
+    EXPECT_LE(waits, 4);
+    EXPECT_LE(board.now - start, 4 * kMaxUnseenTicks);
+    lr.ReleaseSlot();
+}
+
+// The timer's interrupt can be an older shot's, pending when the hold set a new one.
+TEST_F(LR2021Drain, EarlyTimerInterruptDoesNotEndAHold) {
+    ChainToFlagsRequest();
+    BusyFalls();
+    SyncEdge(100);
+    EndFrame(kStatOk);
+    ASSERT_FALSE(board.nss);
+    board.now += 5 * kUs;
+    board.timer_ticks = 0;
+    lr.TimedLevelRequestDue();
+    EXPECT_FALSE(board.nss);
+    EXPECT_EQ(board.timer_ticks, 13 * kUs);
+    TimerFires();
     EXPECT_TRUE(board.nss);
-    EXPECT_EQ(acc.state(), State::kIdle);
+    EXPECT_EQ(acc.state(), State::kChainClearFifoRspWait);
+    lr.ReleaseSlot();
+}
+
+// The timer's shot was lost and the chain ran into its timeout: the hold is forgotten with it.
+TEST_F(LR2021Drain, ChainTimeoutForgetsAHeldRequest) {
+    ChainToFlagsRequest();
+    BusyFalls();
+    SyncEdge(100);
+    EndFrame(kStatOk);
+    ASSERT_FALSE(board.nss);
+    board.timer_ticks = 0;  // Lost.
+    time_since_boot_us += 12000;
+    board.now += 12000 * kUs;
+    lr.ServiceRxDrain();
+    ASSERT_EQ(acc.state(), State::kIdle);
+    EXPECT_TRUE(board.nss);
+    lr.ReleaseSlot();
+
+    ASSERT_TRUE(lr.StartRxDrain());
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    ASSERT_NE(board.frame, nullptr);
+    lr.TimedLevelRequestDue();
+    EXPECT_FALSE(board.nss) << "NSS rose inside a frame";
+}
+
+// MLAT is turned off while the chain waits: the timer is gone, the main loop goes on at once.
+TEST_F(LR2021Drain, SweepTurnedOffDuringAWait) {
+    ChainToFlagsRequest();
+    SyncEdge(200, true);
+    BusyFalls();
+    ASSERT_EQ(acc.state(), State::kChainClearFifoWait);
+    board.timer_ticks = 0;
+    lr.SetMlatSweepEnabled(false);
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    EXPECT_EQ(acc.state(), State::kChainClearFifo);
+    lr.ReleaseSlot();
 }

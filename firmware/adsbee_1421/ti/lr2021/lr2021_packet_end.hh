@@ -23,6 +23,11 @@ class LR2021PacketEnd {
     static constexpr uint32_t kQuietToTicks = 118 * kTicksPerUs;
     // The next packet's edge comes later than this: its preamble follows the packet's end.
     static constexpr uint32_t kNextEdgeTicks = 122 * kTicksPerUs;
+    // From the start of a clear until the sync line is low. Measured in dense traffic, 65,000 clears: 23 us, and up to
+    // 39.2 us when the LR2021 is busy with the end of a packet.
+    static constexpr uint32_t kClearTicks = 45 * kTicksPerUs;
+    // Longest wait for a packet that started unseen.
+    static constexpr uint32_t kMaxUnseenTicks = kQuietToTicks + kClearTicks;
 
     // Ticks until a slow request may end, for the age of the newest sync edge (0: now).
     static constexpr uint32_t HoldTicks(uint32_t newest_edge_age) {
@@ -30,25 +35,30 @@ class LR2021PacketEnd {
                                                                                     : 0;
     }
 
-    // The sync line stays high from an edge until the LR2021's latch is cleared. Call this when it is cleared, with the
-    // newest edge's age: if that packet is over, another one may have started unseen.
-    void OnLineCleared(uint32_t now, uint32_t newest_edge_age) {
-        if (newest_edge_age >= kNextEdgeTicks) {
-            unseen_ = true;
-            unseen_since_ = now & kCounterMask;
-        }
-    }
+    // The sync line stays high from an edge until the LR2021's latch is cleared. A packet that starts meanwhile, after
+    // the one of that edge, is not seen. Call one of these with the newest edge's age:
+    // when a clear starts: the line is low kClearTicks later at the latest,
+    void OnClearStarted(uint32_t now, uint32_t newest_edge_age) { Note(now, newest_edge_age, kClearTicks); }
+    // or when the line has been cleared.
+    void OnLineCleared(uint32_t now, uint32_t newest_edge_age) { Note(now, newest_edge_age, 0); }
 
     // Ticks until a packet that started unseen is surely over (0: there is none). A slow request waits for that.
     uint32_t UnseenTicks(uint32_t now, uint32_t newest_edge_age) {
-        const uint32_t since = (now - unseen_since_) & kCounterMask;
-        if (unseen_ && (since >= kQuietToTicks || newest_edge_age < since)) {
-            unseen_ = false;  // Over: also when a newer packet was seen, as only one comes in at a time.
+        const uint32_t since = (now - noted_at_) & kCounterMask;
+        if (unseen_ticks_ > 0 && (since >= unseen_ticks_ || newest_edge_age < since)) {
+            unseen_ticks_ = 0;  // Over: also when a newer packet was seen, as only one comes in at a time.
         }
-        return unseen_ ? kQuietToTicks - since : 0;
+        return unseen_ticks_ > 0 ? unseen_ticks_ - since : 0;
     }
 
    private:
-    bool unseen_ = false;
-    uint32_t unseen_since_ = 0;
+    void Note(uint32_t now, uint32_t newest_edge_age, uint32_t line_low_in) {
+        if (newest_edge_age + line_low_in >= kNextEdgeTicks) {
+            unseen_ticks_ = line_low_in + kQuietToTicks;  // From the latest start that stays unseen.
+            noted_at_ = now & kCounterMask;
+        }
+    }
+
+    uint32_t unseen_ticks_ = 0;  // How long an unseen packet can last from noted_at_ on (0: there is none).
+    uint32_t noted_at_ = 0;
 };
