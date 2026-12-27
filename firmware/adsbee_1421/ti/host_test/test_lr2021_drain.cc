@@ -54,7 +54,7 @@ struct Board {
 };
 Board board;
 constexpr uint32_t kUsTicks = LR2021PacketEnd::kTicksPerUs;
-constexpr uint32_t kLineLowAfter = 39 * kUsTicks + kUsTicks / 5;  // The longest clear measured on the bench.
+constexpr uint32_t kLineLowAfter = 40 * kUsTicks;  // The longest clear measured on the bench took 39.7 us.
 
 void StartClear() {
     if (board.sync_line && !board.clearing) {
