@@ -476,5 +476,9 @@ jobs:
       run: |
         python3 firmware/scripts/test_check_static_init.py
         python3 firmware/scripts/check_static_init.py
+    - name: Test the health string decoders
+      run: |
+        python3 firmware/scripts/health_string/test_health_string.py
+        node --test firmware/scripts/health_string/test_health_string.mjs
     - name: Test the RP2040 partition header script
       run: python3 firmware/adsbee_1090/pico/linker_scripts/test_util_crc.py
