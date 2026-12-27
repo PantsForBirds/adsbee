@@ -420,9 +420,8 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
                         )) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetOokDetector");
     }
-    if (df17_mode &&
-        !WriteRegMemMask32(LR2021OokAdsb::kDemodTimingRegAddr, LR2021OokAdsb::kDemodTimingTrackingMask, 0)) {
-        return SequenceStepFailed("LR2021::SetOokADSB", "turning off bit timing tracking");
+    if (!SetOokClockRecovery(df17_mode ? LR2021OokAdsb::kDF17ClockRecovery : LR2021OokAdsb::kModeSClockRecovery)) {
+        return SequenceStepFailed("LR2021::SetOokADSB", "SetOokClockRecovery");
     }
     // Set up the FIFO. The high threshold doubles as the IRQ-paced drain valve: kIrqRxFifo latches
     // (and the DIO6 IRQ line rises) only once 11 whole packets have accumulated, i.e. only when the

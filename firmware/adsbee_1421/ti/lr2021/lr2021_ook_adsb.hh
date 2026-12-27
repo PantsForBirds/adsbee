@@ -158,10 +158,18 @@ static constexpr uint32_t kFrontEndRegAddr = 0xF30150;
 static constexpr uint32_t kFrontEndModeMask = 0x000000FF;
 static constexpr uint8_t kFrontEndModeNoSaturationBlanking = 0x18;
 
-// Undocumented OOK demodulator register (found by bench testing). Bit 31, set by default, turns something on that lower
-// fields of the register tune, probably the tracking of the bit timing during a packet. With the bit cleared more
-// packets survive an overlapping weaker reply, and none are lost elsewhere (-95 to 0 dBm).
-static constexpr uint32_t kDemodTimingRegAddr = 0xF30E20;
-static constexpr uint32_t kDemodTimingTrackingMask = 0x80000000;
+// OOK clock recovery: the receiver follows the sender's bit rate during a packet. Undocumented, measured on the bench:
+//   kOn (the chip's default): follows bit rates up to about 2 % off.
+//   kOff: about 1 dB more sensitivity and fewer false messages. Half of the strong 112-bit replies are lost when the
+//         sender's bit rate is about 2,200 ppm off; the standards allow about 420 ppm.
+// Only a chip reset brings the default back, so the receiver setup always writes the setting.
+enum class OokClockRecovery : bool { kOff = false, kOn = true };
+
+// The setting of each preamble mode.
+static constexpr OokClockRecovery kModeSClockRecovery = OokClockRecovery::kOn;
+static constexpr OokClockRecovery kDF17ClockRecovery = OokClockRecovery::kOff;
+
+static constexpr uint32_t kClockRecoveryRegAddr = 0xF30E20;
+static constexpr uint32_t kClockRecoveryMask = 0x80000000;
 
 }  // namespace LR2021OokAdsb

@@ -1303,6 +1303,13 @@ class LR2021 {
                         OokSfdKind sfd_kind, uint8_t sfd_length);
 
     /**
+     * Turns the OOK clock recovery on or off (undocumented register, see LR2021OokAdsb::OokClockRecovery).
+     * @retval true   Device acknowledged with CMD_OK.
+     * @retval false  Transfer failed or device returned an error status.
+     */
+    bool SetOokClockRecovery(LR2021OokAdsb::OokClockRecovery clock_recovery);
+
+    /**
      * Configures Ook whitening. A polynom of 0 disables whitening.
      */
     bool SetOokWhiteningParams(uint8_t bit_idx, uint16_t polynom, uint16_t init);
