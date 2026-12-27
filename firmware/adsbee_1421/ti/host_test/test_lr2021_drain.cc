@@ -31,7 +31,8 @@ struct Board {
     uint32_t timer_ticks = 0;     // The sweep timer's pending shot (0: none).
     bool nss = true;
     uint32_t nss_rose_at = 0;
-    bool sync_frames = false;  // Frames end at once, and time goes on by 1 us with every look at the newest edge.
+    // Frames end at once, BUSY never shows, and time goes on by 1 us with every look at the newest edge.
+    bool sync_frames = false;
     SPI_CallbackFxn callback = nullptr;
     SPI_Transaction* frame = nullptr;  // On the bus.
     std::function<void()> after_busy_read;  // Interrupts that come just after the next read of the BUSY pin.
@@ -80,7 +81,7 @@ void SPI_transferCancel(SPI_Handle handle) {
 
 unsigned GPIO_read(uint_least8_t index) {
     if (index == kBusy) {
-        const bool level = board.busy;
+        const bool level = board.busy && !board.sync_frames;
         RunOnce(board.after_busy_read);
         return level;
     }
@@ -417,6 +418,7 @@ TEST_F(LR2021Drain, HeldRequestEndsWhenTheSweepIsTurnedOffOrCancelled) {
         if (cancel) {
             EXPECT_EQ(acc.state(), State::kIdle);
             ASSERT_TRUE(lr.StartRxDrain());
+            board.busy = false;
             board.irq_line = true;
             lr.HandleIrqLine();  // No frame is on the bus any more: the chain may take over.
             EXPECT_EQ(acc.state(), State::kChainFifoRead);
