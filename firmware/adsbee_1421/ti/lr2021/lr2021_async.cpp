@@ -206,6 +206,8 @@ bool LR2021::StartRxDrain() {
     level_request_on_busy_fall_ = false;
     level_request_tries_ = 0;
     level_request_holds_ = 0;
+    slow_request_held_ = false;
+    slow_request_holds_ = 0;
     EnterBusyWait(DrainState::kLevelCmdWait);
     HwiP_restore(key);
     if (!mlat_sweep_enabled_) {
@@ -277,6 +279,13 @@ bool LR2021::PostLevelAnswer() {
 void LR2021::TimedLevelRequestDue() {
     // GPT1B HWI, same priority as the GPIO HWIs: no chain or loop-drain transition interleaves. Sends the request, or
     // leaves it to the BUSY-fall interrupt (TryLevelRequest) or, rarely, to the loop.
+    if (slow_request_held_) {
+        slow_request_held_ = false;
+        if (drain_state_ == DrainState::kChainClearFifoWait || drain_state_ == DrainState::kChainIrqCmdWait) {
+            PostChainFrame();  // Checks again: another packet may be coming in.
+        }
+        return;  // The loop drain's: ServiceRxDrain checks on its next pass.
+    }
     if (!level_request_timed_ || drain_state_ != DrainState::kLevelCmdWait) {
         return;
     }
@@ -288,16 +297,58 @@ void LR2021::TimedLevelRequestDue() {
     }
 }
 
+uint32_t LR2021::PacketEndWaitTicks() {
+    return packet_end_.WaitTicks(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+}
+
+void LR2021::NoteSyncLineClear() {
+    if (mlat_capture::PinHigh()) {
+        packet_end_.OnLineCleared(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+    }
+}
+
+void LR2021::ArmMlatClear() {
+    uintptr_t key = HwiP_disable();
+    NoteSyncLineClear();
+    mlat_clear_dma::Arm();
+    HwiP_restore(key);
+}
+
+bool LR2021::HoldSlowRequest() {
+    if (!mlat_sweep_enabled_ || slow_request_holds_ >= kMaxPacketEndHolds) {
+        return false;
+    }
+    // The line high since a packet that is over: whatever came after it is unseen. Clear it, then wait one packet.
+    const bool unseen =
+        mlat_capture::PinHigh() && mlat_capture::NewestCaptureAge() >= LR2021PacketEnd::kPacketTicks;
+    const uint32_t left = unseen ? LR2021PacketEnd::kPacketTicks : PacketEndWaitTicks();
+    if (left == 0) {
+        return false;
+    }
+    if (!mlat_clear_dma::Armed()) {
+        ArmMlatClear();  // The next packet is seen.
+    }
+    slow_request_holds_++;
+    slow_request_held_ = true;
+    mlat_sweep_timer::Fire(left);
+    return true;
+}
+
 bool LR2021::HoldLevelRequest() {
     // The answer comes about 100 us after the request, and the level may count a packet whose sync edge was under
     // MlatPairer::kHereTicks old at the request: the read's edges and packets then differ and none is stamped. The
     // sweep's start only saw the edges of its loop pass; one may come later, or be the latched edge whose clear
     // delays the request. So the newest capture is checked when the request goes, and a young one times the request
     // for when it has aged (GPT1B, TimedLevelRequestDue), the uDMA clear armed meanwhile.
-    if (level_request_holds_ >= kMaxLevelRequestHolds) {
+    if (level_request_holds_ >= kMaxLevelRequestHolds + kMaxPacketEndHolds) {
         return false;
     }
-    const uint32_t left = MlatPairer::RequestHoldTicks(mlat_capture::NewestCaptureAge());
+    // Holds used up: the request still doesn't go while a packet comes in.
+    uint32_t left = PacketEndWaitTicks();
+    if (level_request_holds_ < kMaxLevelRequestHolds) {
+        const uint32_t young = MlatPairer::RequestHoldTicks(mlat_capture::NewestCaptureAge());
+        left = young > left ? young : left;
+    }
     if (left == 0) {
         return false;
     }
@@ -305,7 +356,7 @@ bool LR2021::HoldLevelRequest() {
         if (IsBusy()) {
             return false;  // TryLevelRequest waits for the BUSY fall and checks again.
         }
-        mlat_clear_dma::Arm();
+        ArmMlatClear();
     }
     level_request_holds_++;
     mlat_held_requests = mlat_held_requests + 1;
@@ -339,7 +390,7 @@ bool LR2021::TryLevelRequest() {
     ArmBusyInterrupt();
     if (!IsBusy()) {
         if (mlat_capture::PinHigh()) {
-            mlat_clear_dma::Arm();  // Starts the clear at once; BUSY rises after it.
+            ArmMlatClear();  // Starts the clear at once; BUSY rises after it.
         } else {
             // BUSY fell before the interrupt was armed.
             DisarmBusyInterrupt();
@@ -361,7 +412,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
             if (s == DrainState::kChainFifoWait || s == DrainState::kChainClearFifoWait ||
                 s == DrainState::kChainClearFifoRspWait || s == DrainState::kChainIrqCmdWait ||
                 s == DrainState::kChainIrqRspWait) {
-                if (!IsBusy() && !abort_requested_) {
+                if (!IsBusy() && !abort_requested_ && !slow_request_held_) {
                     uintptr_t key = HwiP_disable();
                     if (drain_state_ == s) {
                         DisarmBusyInterrupt();
@@ -380,6 +431,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 if (claimed) {
                     DisarmBusyInterrupt();
                     EndChainRssiWait();
+                    slow_request_held_ = false;
                     drain_state_ = DrainState::kIdle;
                     if (!abort_requested_) {
                         irq_chain_timeouts = irq_chain_timeouts + 1;
@@ -451,9 +503,13 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 }
                 // An edge came while the sweep held the bus: its clear goes first. Only ahead of a command frame,
                 // never between a command and its response frame (the response answers the frame before it).
-                if (mlat_sweep_enabled_ && (s == DrainState::kLevelCmdWait || s == DrainState::kFifoWait) &&
-                    mlat_clear_dma::ClearPending()) {
-                    break;  // Wait for BUSY again.
+                if (mlat_sweep_enabled_ && (s == DrainState::kLevelCmdWait || s == DrainState::kFifoWait)) {
+                    uintptr_t clear_key = HwiP_disable();
+                    NoteSyncLineClear();
+                    HwiP_restore(clear_key);
+                    if (mlat_clear_dma::ClearPending()) {
+                        break;  // Wait for BUSY again.
+                    }
                 }
                 uintptr_t key = HwiP_disable();
                 if (drain_state_ != s) {  // Stolen by the chain: re-evaluate.
@@ -490,6 +546,10 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         next = DrainState::kFifoRead;
                         break;
                     case DrainState::kClearFifoWait:
+                        if (slow_request_held_ || HoldSlowRequest()) {
+                            HwiP_restore(key);
+                            return DrainResult::kInProgress;
+                        }
                         // Read-and-clear the (sticky) FIFO sub-flags BEFORE the global latch, so
                         // stale sub-flags can't instantly re-latch kIrqRxFifo. The readback (frame 2)
                         // is the only place the FIFO overflow sub-flag is observable.
@@ -502,6 +562,10 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         next = DrainState::kClearFifoRsp;
                         break;
                     case DrainState::kIrqCmdWait:
+                        if (slow_request_held_ || HoldSlowRequest()) {
+                            HwiP_restore(key);
+                            return DrainResult::kInProgress;
+                        }
                         PackU16(tail_tx_buf_, kOpcodeGetAndClearIrq);
                         posted = PostAsyncFrame(tail_tx_buf_, 2, tail_rx_buf_);
                         next = DrainState::kIrqCmd;
@@ -764,6 +828,7 @@ void LR2021::CancelAsync() {
     level_answer_on_busy_fall_ = false;
     level_answer_done_on_busy_fall_ = false;
     level_request_on_busy_fall_ = false;
+    slow_request_held_ = false;
     EndChainRssiWait();
     drain_state_ = DrainState::kIdle;
     HwiP_restore(key);

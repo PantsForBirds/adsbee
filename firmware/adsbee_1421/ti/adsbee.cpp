@@ -143,9 +143,7 @@ bool ADSBee::SetLR2021Enabled(bool enabled) {
 }
 
 void ADSBee::StartMlat() {
-    if (LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_)) {
-        return;
-    }
+    // Every mode needs the sync edges: requests to the LR2021 wait for the end of a packet (lr2021_packet_end.hh).
     if (!lr2021.ConfigMlatSources(true)) {
         CONSOLE_ERROR("ADSBee::StartMlat", "LR2021 refused the MLAT sync event setup; packets stay unstamped.");
         return;
@@ -935,9 +933,12 @@ bool ADSBee::UpdateLR2021() {
             }
             uint64_t stamps[MlatPairer::kMaxReadPackets];
             bool stamped[MlatPairer::kMaxReadPackets];
-            const uint16_t num_stamped =
+            uint16_t num_stamped =
                 mlat_active_ ? PairMlatSweep(lr2021.drain_level() / LR2021::kOokFifoPacketLenBytes, stamps, stamped)
                              : 0;
+            if (LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_)) {
+                num_stamped = 0;  // Its sync edge comes later in the message: no MLAT timestamps in this mode.
+            }
             ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(get_time_since_boot_us()),
                               true, num_stamped > 0 ? stamps : nullptr, num_stamped > 0 ? stamped : nullptr,
                               lr2021.drain_rssi_levels(), lr2021.drain_rssi_num_levels(), lr2021.drain_rssi_count());
@@ -966,7 +967,7 @@ bool ADSBee::UpdateLR2021() {
     }
 
     if (mlat_active_ && !mlat_clear_dma::Armed() && lr2021.MlatClearMayArm(kMlatArmBusyWaitUs)) {
-        mlat_clear_dma::Arm();  // The bus is free until the next SPI user, which disarms first.
+        lr2021.ArmMlatClear();  // The bus is free until the next SPI user, which disarms first.
     }
 
     // RX health ladder. Continuous RX is armed only when the receiver config is applied; if the chip
