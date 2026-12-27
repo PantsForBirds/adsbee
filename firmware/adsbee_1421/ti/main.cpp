@@ -103,7 +103,11 @@ int main(void) {
     NoRTOS_Config cfg;
     NoRTOS_getConfig(&cfg);
     cfg.clockTickPeriod = 100;  // Other values cause crash.
-    NoRTOS_setConfig(&cfg);
+    NoRTOS_setConfig(&cfg);  // Reading the time before this makes the clock run 10 times too fast.
+
+    // Start the watchdog at the default timeout before anything that can hang, so that a hang during boot restarts the
+    // chip. Apply() sets the saved timeout.
+    adsbee.SetWatchdogTimeoutSec(SettingsManager::Settings::kDefaultWatchdogTimeoutSec);
 
     /* Call driver init functions */
     Board_init();
@@ -115,11 +119,6 @@ int main(void) {
 
     // Start NoRTOS AFTER system initialization.
     NoRTOS_start();
-
-    // Arm the watchdog at the default timeout before touching settings, so a hang anywhere in the
-    // load/init/apply path reboots into a visible retry loop instead of wedging the board with no
-    // console. Apply() re-applies the persisted timeout once the settings are known good.
-    adsbee.SetWatchdogTimeoutSec(SettingsManager::Settings::kDefaultWatchdogTimeoutSec);
 
     // Load settings before adsbee.Init() so it can seed the LR2021 interface enable (AT+LR_ENABLE)
     // from the persisted value — a device saved with the bus released must not drive it during boot.
@@ -134,6 +133,12 @@ int main(void) {
     adsbee.FeedWatchdog();
     settings_manager.Apply();
     comms_manager.AnnounceBootRate();  // "UU" at the saved console rate (console_autobaud.hh).
+    if (ADSBee::RestartedByWatchdog()) {
+        // Text right behind the "UU" would keep a host that is still finding the console rate from seeing it.
+        comms_manager.DrainConsoleTx();
+        sleep_ms_blocking(10);
+        CONSOLE_ERROR("main", "Restarted by the watchdog: the main loop had stopped.");
+    }
 
     leds.FlashLED(bsp.k1090LEDPin, 100);  // Flash the LED for 100ms.
     CycleCounter::Enable();  // CPU-cost stats in AT+RX_STATS.

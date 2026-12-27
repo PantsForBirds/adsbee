@@ -20,4 +20,7 @@ class FlashUtils {
 
    private:
     static uint32_t stored_interrupts_;
+#ifndef ON_PICO_BOOTLOADER
+    static bool watchdog_was_running_;
+#endif
 };

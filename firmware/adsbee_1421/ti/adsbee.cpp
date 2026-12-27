@@ -27,6 +27,7 @@
 #include "sub_ghz_radio.hh"
 #include "mlat_time_sync.hh"
 #include "sub_ghz_packet_decoder.hh"
+#include "utils/watchdog_timeout.hh"
 
 ADSBee::ADSBee(ADSBeeConfig config) : lr2021(config.lr2021_config), config_(config) {
     aircraft_dictionary.SetAddressParityCorrection(true);
@@ -58,7 +59,8 @@ static void SyncLineCallback(uint_least8_t /*index*/) {
     }
 }
 
-// Periodic wake so EnterSyncSleep() can feed the watchdog. The wake alone is enough, so the callback is empty.
+// Periodic wake so EnterSyncSleep() can feed the watchdog and look at SYNC. The wake alone is enough, so the callback
+// is empty.
 static ClockP_Struct sync_sleep_wake_clock_struct;
 static void SyncSleepWakeCallback(uintptr_t /*arg*/) {}
 
@@ -329,6 +331,7 @@ bool ADSBee::ApplyReceiverConfigInner() {
             return false;
         }
         lr2021_rssi_levels_.Reanchor();  // The reset zeroed the chip's packet count.
+        lr2021_fifo_align_.Reset();
         if (lr2021.SetOokADSB(r1090_preamble_mode_, r1090_gain_, r1090_rx_boost_)) {
             break;
         }
@@ -433,10 +436,11 @@ void ADSBee::EnterSyncSleep() {
 
     // Re-arm SYNC (DIO_5) as the STANDBY wake source on a FALLING edge (SYNC going low). CC26XX/CC13x4
     // hardware does not support level-triggered GPIO interrupts, so an edge is the only option. The
-    // lost-edge race (host drops SYNC between the GPIO_read below and entering STANDBY) is closed by the
-    // re-check loop: with the interrupt enabled, the edge latches as a pending NVIC interrupt, the
-    // policy's WFI returns immediately, and the loop re-reads LOW and exits. Clear any stale edge first
-    // (setConfig/enableInt don't clear EVFLAGS). SyncPinConfig() picks the pull for the board revision.
+    // lost-edge race (host drops SYNC between the GPIO_read below and entering STANDBY) is closed by
+    // reading SYNC with interrupts masked right before the policy: the edge then stays a pending NVIC
+    // interrupt, the policy's WFI returns immediately, and the loop re-reads LOW and exits. Clear any stale
+    // edge first (setConfig/enableInt don't clear EVFLAGS). SyncPinConfig() picks the pull for the board
+    // revision.
     GPIO_setConfig(bsp.kSyncPin, SyncPinConfig(true));
     GPIO_setCallback(bsp.kSyncPin, SyncLineCallback);
     GPIO_clearInt(bsp.kSyncPin);
@@ -462,19 +466,15 @@ void ADSBee::EnterSyncSleep() {
     bool policy_was_enabled = Power_disablePolicy();
     Power_enablePolicy();
 
-    // The watchdog keeps running in STANDBY, and with no ClockP event pending the policy can stay there for
-    // hours. A watchdog reset with SYNC high starts the ROM bootloader, so wake at half the timeout to feed it.
-    // After AT+WATCHDOG=0 the hardware keeps the old reload value, so use 500 ms.
-    ClockP_Handle wake_clock_handle = nullptr;
-    if (WatchdogRunning()) {
-        uint32_t wake_period_ms = watchdog_timeout_sec_ > 0 ? watchdog_timeout_sec_ * 500 : 500;
-        ClockP_Params wake_clock_params;
-        ClockP_Params_init(&wake_clock_params);
-        wake_clock_params.period = wake_period_ms * 1000 / ClockP_getSystemTickPeriod();
-        wake_clock_params.startFlag = true;
-        wake_clock_handle = ClockP_construct(&sync_sleep_wake_clock_struct, SyncSleepWakeCallback,
-                                             wake_clock_params.period, &wake_clock_params);
-    }
+    // The watchdog stops in STANDBY, but runs in IDLE, where the policy can stay while something holds a power
+    // constraint. A watchdog reset with SYNC high starts the ROM bootloader, so wake at half the timeout to feed it.
+    // With the watchdog off it still wakes every 500 ms, in case a SYNC edge was missed.
+    ClockP_Params wake_clock_params;
+    ClockP_Params_init(&wake_clock_params);
+    wake_clock_params.period = SyncSleepWakePeriodMs(watchdog_timeout_sec_) * 1000 / ClockP_getSystemTickPeriod();
+    wake_clock_params.startFlag = true;
+    ClockP_Handle wake_clock_handle = ClockP_construct(&sync_sleep_wake_clock_struct, SyncSleepWakeCallback,
+                                                       wake_clock_params.period, &wake_clock_params);
 
     // Re-check SYNC in a loop because the policy can return from a plain WFI/IDLE (e.g. a pending ClockP
     // tick) without having reached STANDBY, or while a power constraint is still momentarily held (e.g. a
@@ -517,17 +517,18 @@ void ADSBee::EnterSyncSleep() {
             // it so the next pass measures the real holder instead of confirming its own echo.
             comms_manager.DrainConsoleTx();
         }
-        PowerCC26XX_standbyPolicy();
+        // Unmasked, the interrupt of an edge after this read would run at once and leave nothing to end STANDBY.
+        const uintptr_t key = HwiP_disable();
+        if (GPIO_read(bsp.kSyncPin) == 1) {
+            PowerCC26XX_standbyPolicy();
+        }
+        HwiP_restore(key);
         policy_returns++;
-        // The CC13x4 watchdog keeps counting (on SCLK_LF) through STANDBY, so feed it on every policy
-        // return or a long enough sleep watchdog-resets the MCU mid-sleep.
         FeedWatchdog();
     }
 
-    if (wake_clock_handle != nullptr) {
-        ClockP_stop(wake_clock_handle);
-        ClockP_destruct(&sync_sleep_wake_clock_struct);
-    }
+    ClockP_stop(wake_clock_handle);
+    ClockP_destruct(&sync_sleep_wake_clock_struct);
     if (!policy_was_enabled) {
         Power_disablePolicy();
     }
@@ -562,8 +563,15 @@ void ADSBee::FeedWatchdog() {
     }
 }
 
+void ADSBee::FeedWatchdogInLongPass() {
+    if (get_time_since_boot_ms() - last_update_timestamp_ms_ < kLongPassMaxMs) {
+        FeedWatchdog();
+    }
+}
+
 bool ADSBee::Update() {
     FeedWatchdog();
+    last_update_timestamp_ms_ = get_time_since_boot_ms();
     UpdateLR2021();
     PruneAircraftDictionary();
     UpdateRxPosition();
@@ -670,36 +678,30 @@ void ADSBee::UpdateRxPosition() {
     }
 }
 
-bool ADSBee::SetWatchdogTimeoutSec(uint32_t timeout_sec) {
-    // timeout_sec == 0 means disabled; don't start the watchdog. Note: if the watchdog is already
-    // running it cannot be stopped in hardware, so Update() will continue feeding it via WatchdogRunning().
-    if (timeout_sec == 0) {
-        watchdog_timeout_sec_ = 0;
-        return true;
+void ADSBee::SetWatchdogTimeoutSec(uint32_t timeout_sec) {
+    // Clamp instead of failing, so that a corrupt or too short stored timeout never leaves the watchdog off.
+    watchdog_timeout_sec_ = WatchdogTimeout::Clamp(timeout_sec);
+    if (watchdog_timeout_sec_ != timeout_sec) {
+        CONSOLE_WARNING("ADSBee::SetWatchdogTimeoutSec", "Timeout %lu s out of range; using %lu s.",
+                        (unsigned long)timeout_sec, (unsigned long)watchdog_timeout_sec_);
     }
-
-    // Guard against overflow: max load value is UINT32_MAX ticks at GET_MCU_CLOCK Hz. Clamp rather than
-    // bail out -- returning early here used to leave the watchdog switched off entirely, so a corrupt
-    // persisted timeout would silently remove the one mechanism that turns a boot-path hang into a
-    // visible reset loop instead of a brick.
-    if (timeout_sec > UINT32_MAX / GET_MCU_CLOCK) {
-        CONSOLE_WARNING("ADSBee::SetWatchdogTimeoutSec", "Timeout %lu s out of range; clamping to %lu s.",
-                        (unsigned long)timeout_sec, (unsigned long)kDefaultWatchdogTimeoutSec);
-        timeout_sec = kDefaultWatchdogTimeoutSec;
-    }
-
-    watchdog_timeout_sec_ = timeout_sec;
 
     WatchdogUnlock();
-    WatchdogReloadSet(timeout_sec * GET_MCU_CLOCK);
-    if (!WatchdogRunning()) {
+    if (watchdog_timeout_sec_ == 0) {
+        WatchdogResetDisable();  // A started watchdog counts until the next reset, but no longer causes one.
+    } else {
+        WatchdogReloadSet(WatchdogTimeout::LoadValue(watchdog_timeout_sec_));
+        WatchdogIntClear();     // Forget a first timeout under the old setting.
+        WatchdogStallEnable();  // Stop while a debugger halts the CPU.
         WatchdogResetEnable();
-        WatchdogEnable();
+        if (!WatchdogRunning()) {
+            WatchdogEnable();
+        }
     }
     WatchdogLock();
-
-    return true;
 }
+
+bool ADSBee::RestartedByWatchdog() { return SysCtrlResetSourceGet() == RSTSRC_WARMRESET; }
 
 void ADSBee::Reboot() {
     CONSOLE_INFO("ADSBee::Reboot", "Rebooting.");
@@ -949,15 +951,15 @@ bool ADSBee::UpdateLR2021() {
         chain_read_parsed = true;
     }
 
-    // FIFO tear hazard observed (level read back full, or a Full/Overflow/Underflow sub-flag seen by
-    // either drain tail): the FIFO byte stream may be torn mid-packet, and
-    // because every read pops whole 14-byte packets, the misalignment would persist forever (every
-    // slice failing CRC -- reception looks dead while the chip-side counters keep climbing). Flush the
-    // FIFO to realign, then clear the (possibly re-latched) FIFO sub-flags and the global IRQ latch so
-    // edge generation recovers. LR_IRQ is disarmed around the sequence so a fresh edge can't start a
-    // chain between the commands; each command's bus lock waits for any in-flight drain/chain to
-    // finish first. Already-staged data is still parsed: slices from before the tear are good, the
-    // rest fail CRC harmlessly.
+    // FIFO tear hazard observed (level read back full, a Full/Overflow/Underflow sub-flag seen by
+    // either drain tail, or packets found shifted by ParseLR2021RxFifo()): the FIFO byte stream may
+    // be torn mid-packet, and because every read pops whole 14-byte packets, the misalignment would
+    // persist forever (every slice failing CRC -- reception looks dead while the chip-side counters
+    // keep climbing). Flush the FIFO to realign, then clear the (possibly re-latched) FIFO sub-flags
+    // and the global IRQ latch so edge generation recovers. LR_IRQ is disarmed around the sequence so
+    // a fresh edge can't start a chain between the commands; each command's bus lock waits for any
+    // in-flight drain/chain to finish first. Already-staged data is still parsed: slices from before
+    // the tear are good, the rest fail CRC harmlessly.
     if (lr2021.fifo_overflow_pending) {
         GPIO_disableInt(bsp.kLR2021IrqPin);
         LR2021::GetAndClearIrqRsp irq_rsp;
@@ -972,6 +974,8 @@ bool ADSBee::UpdateLR2021() {
             lr2021.fifo_overflow_pending = false;
             lr2021_fifo_resync_count++;
             lr2021_rssi_levels_.Reanchor();  // Packets were dropped unread.
+            lr2021_frames_since_valid_ = 0;
+            lr2021_fifo_align_.Reset();
         }  // On failure the flag stays set and the resync is retried next pass.
         BreakMlat(0);
         GPIO_clearInt(bsp.kLR2021IrqPin);
@@ -1112,6 +1116,14 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         busy_reads_left_--;
     }
     packet_decoder.receiver_busy = busy_reads_left_ > 0;
+    // Frames that all fail their CRC: have extra bytes in the FIFO shifted the packets? The flush realigns it. Without
+    // this the validity watchdog (UpdateLR2021) would only act after kMaxFramesWithoutValid frames.
+    if (lr2021_frames_since_valid_ < LR2021FifoAlign::kMinFramesWithoutValid || lr2021.fifo_overflow_pending) {
+        lr2021_fifo_align_.Reset();
+    } else if (lr2021_fifo_align_.FindFrameOffset(rx_buf, num_packets * packet_len_bytes, df17_mode) > 0) {
+        lr2021_fifo_shift_count++;
+        lr2021.fifo_overflow_pending = true;
+    }
     if (rssi_levels == nullptr && lr2021.rssi_patch_loaded()) {
         lr2021_rssi_missing_count += num_packets;  // The read's levels did not come (chain aborted, check failed).
     }
