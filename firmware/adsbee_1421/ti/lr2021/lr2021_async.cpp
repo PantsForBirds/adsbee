@@ -881,7 +881,8 @@ void LR2021::CancelAsync() {
     // async_in_flight_. A completion racing the check is harmless: cancelling with nothing queued is a
     // no-op. The critical section keeps the flag reset atomic against a late-landing callback.
     DisarmBusyInterrupt();
-    if (spi_handle_ != nullptr && async_in_flight_) {
+    // Twice: when an LR_IRQ edge had to be skipped, the cancelled frame's callback starts the chain's FIFO read.
+    for (int i = 0; i < 2 && spi_handle_ != nullptr && async_in_flight_; i++) {
         SPI_transferCancel(spi_handle_);
     }
     uintptr_t key = HwiP_disable();

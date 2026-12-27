@@ -565,3 +565,19 @@ TEST_F(LR2021Drain, SynchronousCommandLeavesAWaitingLevelRequestAlone) {
     EXPECT_GE(waits, 20);
     EXPECT_EQ(acc.UnseenTicks(), 0u);
 }
+
+// An LR_IRQ edge that came during a frame waits for that frame's end. When the frame is cancelled, the FIFO read that
+// the chain then starts is cancelled, too: it would run into the receiver's next setup.
+TEST_F(LR2021Drain, CancelLeavesNoFrameOnTheBus) {
+    ASSERT_TRUE(lr.StartRxDrain());
+    ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    ASSERT_EQ(acc.state(), State::kLevelCmd);
+    board.irq_line = true;
+    lr.HandleIrqLine();
+    ASSERT_EQ(lr.irq_drain_skip_busy, 1u);
+    lr.CancelAsync();
+    EXPECT_EQ(lr.irq_drain_count, 1u);  // The read did start.
+    EXPECT_EQ(board.frame, nullptr);
+    EXPECT_TRUE(board.nss);
+    EXPECT_EQ(acc.state(), State::kIdle);
+}
