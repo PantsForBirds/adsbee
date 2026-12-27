@@ -4,6 +4,7 @@
 #include "contact_test.hh"
 #include "bsp.hh"
 #include "lr2021.hh"
+#include "lr2021_fifo_align.hh"
 #include "lr2021_rssi_levels.hh"
 #include "mlat/mlat_clear_dma.hh"
 #include "mlat/mlat_pairing.hh"
@@ -75,10 +76,17 @@ class ADSBee {
     bool SetRxSubGHzEnabled(bool enabled);
     bool RxSubGHzIsEnabled() const;
 
-    bool SetWatchdogTimeoutSec(uint32_t timeout_sec);
+    // 0 turns the watchdog off. Other values are clamped to the range in watchdog_timeout.hh.
+    void SetWatchdogTimeoutSec(uint32_t timeout_sec);
     inline uint32_t GetWatchdogTimeoutSec() const { return watchdog_timeout_sec_; }
-    // Pets the watchdog if it is running. Lets long-running blocking operations (e.g. the CW test) avoid a reset.
+    // Restarts the watchdog's countdown. Call it from the main loop, or between the steps of an operation that blocks
+    // the main loop but surely ends. Never from an interrupt: those still run while the main loop hangs.
     void FeedWatchdog();
+    // FeedWatchdog() for waits inside a main loop pass that can add up (console output at a low baud rate). Stops
+    // feeding kLongPassMaxMs after the pass began, so a pass that never ends still resets the chip.
+    void FeedWatchdogInLongPass();
+    // True if the watchdog caused the last reset.
+    static bool RestartedByWatchdog();
 
     // Mode S receiver sync mode (how the LR2021 triggers reception). Re-applies the receiver config.
     void SetR1090PreambleMode(SettingsManager::R1090PreambleMode mode);
@@ -145,7 +153,8 @@ class ADSBee {
     LR2021RssiLevels& lr2021_rssi_levels() { return lr2021_rssi_levels_; }
     uint32_t lr2021_rssi_missing_count = 0;  // Packets read without a signal level while the patch is loaded.
     uint32_t lr2021_rssi_chain_count = 0;    // Packets of IRQ-paced chain reads that got a signal level.
-    uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an observed overflow.
+    uint32_t lr2021_fifo_resync_count = 0;   // Thread-level FIFO flush/realign after an overflow or a shift.
+    uint32_t lr2021_fifo_shift_count = 0;    // Packets found shifted in the FIFO (lr2021_fifo_align.hh).
     uint32_t lr2021_rx_rearm_count = 0;      // Health ladder: minimal SetRxAdv re-arm (chip left RX).
     uint32_t lr2021_rx_reconfig_count = 0;   // Health ladder: full ApplyReceiverConfig escalation.
     uint32_t lr2021_config_fail_count = 0;   // ApplyReceiverConfig attempts that failed (retried on backoff).
@@ -275,6 +284,8 @@ class ADSBee {
     uint32_t last_rx_position_update_timestamp_ms_ = 0;
 
     uint32_t watchdog_timeout_sec_ = kDefaultWatchdogTimeoutSec;
+    static constexpr uint32_t kLongPassMaxMs = 60'000;
+    uint32_t last_update_timestamp_ms_ = 0;  // Start of the current main loop pass.
 
     // Shortest time between the starts of two loop drain sweeps. The LR2021 can miss a preamble while it serves a
     // command, so polling the FIFO less often receives more packets. A packet waits up to this long in the FIFO;
@@ -284,6 +295,7 @@ class ADSBee {
     // of a loop drain returns that count with the levels of the last packets. This is the count of packets read
     // from the FIFO, which places each packet of a read in that list.
     LR2021RssiLevels lr2021_rssi_levels_;  // Per-packet signal levels of the LR2021 patch.
+    LR2021FifoAlign lr2021_fifo_align_;    // Looks for shifted packets while no frame is valid.
 
     // Timestamp of the last async RX drain's StartRxDrain() call, for lr2021_drain_max_us and the sweep interval.
     uint32_t lr2021_drain_start_us_ = 0;
@@ -332,7 +344,8 @@ class ADSBee {
                rejected_rx_boost_ == r1090_rx_boost_;
     }
     uint32_t last_drain_error_log_ms_ = 0;  // Rate-limits the drain-failure CONSOLE_ERROR (1/s).
-    uint32_t lr2021_frames_since_valid_ = 0;  // Parsed frames since the last CRC-valid decode (watchdog input).
+    // Parsed frames since the last CRC-valid decode: input of the validity watchdog and of the FIFO shift check.
+    uint32_t lr2021_frames_since_valid_ = 0;
     uint16_t busy_reads_left_ = 0;  // FIFO reads with frames until bit error searches resume.
 };
 
