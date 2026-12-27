@@ -39,6 +39,7 @@ struct Board {
     // Frames end at once, BUSY never shows, and time goes on by 1 us with every look at the newest edge.
     bool sync_frames = false;
     std::function<void()> each_age_look;
+    std::function<void()> each_nss_rise;
     SPI_CallbackFxn callback = nullptr;
     SPI_Transaction* frame = nullptr;  // On the bus.
     std::function<void()> after_busy_read;  // Interrupts that come just after the next read of the BUSY pin.
@@ -106,6 +107,9 @@ void GPIO_write(uint_least8_t index, unsigned value) {
         if (value != 0 && !board.nss) {
             board.nss_rose_at = board.now;
             board.nss_rose_masked = board.disabled > 0;
+            if (board.each_nss_rise) {
+                board.each_nss_rise();
+            }
         }
         board.nss = value != 0;
     }
@@ -614,7 +618,44 @@ TEST_F(LR2021Drain, SynchronousCommandLeavesAWaitingLevelRequestAlone) {
     LR2021::FifoLevelRsp level;
     EXPECT_TRUE(lr.GetRxFifoLevel(&level));
     EXPECT_GE(waits, 20);
-    EXPECT_EQ(acc.UnseenTicks(), 0u);
+}
+
+// However a slow request got on the bus: it does not end where a packet that started unseen may end.
+TEST_F(LR2021Drain, SlowRequestDoesNotEndWithAnUnseenPacket) {
+    for (bool console : {false, true}) {
+        for (uint32_t edge_us : {130u, 200u, 900u}) {  // How long the line has been latched when its clear starts.
+            for (uint32_t us : {0u, 1u, 40u, 80u, 120u, 162u, 163u, 300u}) {  // From there until the request ends.
+                lr.SetMlatSweepEnabled(true);
+                if (!console) {
+                    ASSERT_TRUE(lr.StartRxDrain());
+                    ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+                    ASSERT_EQ(acc.state(), State::kLevelCmd);
+                }
+                SyncEdge(edge_us, true);
+                lr.ArmMlatClear();
+                // An unseen packet starts after the latched one is over and before the line is low.
+                const uint32_t earliest = board.newest_edge + LR2021PacketEnd::kNextEdgeTicks;
+                const uint32_t latest = board.now + kLineLowAfter;
+                board.now += us * kUs;
+                uint32_t ended = 0;
+                board.each_nss_rise = [&] { ended = ended == 0 ? board.now : ended; };
+                if (console) {
+                    board.sync_frames = true;
+                    LR2021::FifoLevelRsp level;
+                    EXPECT_TRUE(lr.GetRxFifoLevel(&level));
+                } else {
+                    EndFrame(kStatOk);
+                    if (!board.nss) {
+                        TimerFires();
+                    }
+                }
+                ASSERT_NE(ended, 0u);
+                EXPECT_TRUE(ended < earliest + 85 * kUs || ended > latest + 117 * kUs)
+                    << console << " " << edge_us << " " << us;
+                Restart();
+            }
+        }
+    }
 }
 
 // An LR_IRQ edge that came during a frame waits for that frame's end. Cancelling the frame does not start the chain's

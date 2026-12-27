@@ -1632,7 +1632,7 @@ class LR2021 {
     // No slow request ends when a packet does (lr2021_packet_end.hh). Needs the capture timer (mlat_sweep_enabled_).
     // The sweep timer ends a held request.
     LR2021PacketEnd packet_end_;
-    uint32_t PacketEndTicks() const;  // Ticks until a slow request may end (0: now).
+    uint32_t PacketEndTicks();  // Ticks until a slow request may end (0: now).
     bool SlowRequestInFlight() const;
     bool HoldFrameEnd();              // SPI completion SWI. True: held, the timer calls CompleteFrame().
     void CompleteFrame(SPI_Transaction* transaction);

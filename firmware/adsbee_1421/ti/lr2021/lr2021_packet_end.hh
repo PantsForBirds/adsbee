@@ -29,7 +29,16 @@ class LR2021PacketEnd {
     // Longest wait for a packet that started unseen.
     static constexpr uint32_t kMaxUnseenTicks = kQuietToTicks + kClearTicks;
 
-    // Ticks until a slow request may end, for the age of the newest sync edge (0: now).
+    // Ticks until a slow request may end (0: now): not at the end of the newest packet, nor where one that started
+    // unseen may end.
+    uint32_t EndHoldTicks(uint32_t now, uint32_t newest_edge_age) {
+        const uint32_t seen = HoldTicks(newest_edge_age);
+        const uint32_t unseen = UnseenTicks(now, newest_edge_age);
+        // It may have started any time since the newest packet was over.
+        return unseen > seen && newest_edge_age >= kNextEdgeTicks + kQuietFromTicks ? unseen : seen;
+    }
+
+    // The same for the packet of the newest sync edge alone, by its age.
     static constexpr uint32_t HoldTicks(uint32_t newest_edge_age) {
         return newest_edge_age >= kQuietFromTicks && newest_edge_age < kQuietToTicks ? kQuietToTicks - newest_edge_age
                                                                                     : 0;

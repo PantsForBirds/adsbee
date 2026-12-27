@@ -345,8 +345,9 @@ void LR2021::SetMlatSweepEnabled(bool enabled) {
     HwiP_restore(key);
 }
 
-uint32_t LR2021::PacketEndTicks() const {
-    return mlat_sweep_enabled_ ? LR2021PacketEnd::HoldTicks(mlat_capture::NewestCaptureAge()) : 0;
+uint32_t LR2021::PacketEndTicks() {
+    return mlat_sweep_enabled_ ? packet_end_.EndHoldTicks(mlat_capture::Counter(), mlat_capture::NewestCaptureAge())
+                               : 0;
 }
 
 bool LR2021::SlowRequestInFlight() const {
@@ -375,8 +376,7 @@ void LR2021::DropHeldFrameEnd() {
 
 void LR2021::AwaitPacketEnd() {
     const uint32_t start_cycles = CycleCounter::Now();
-    while ((PacketEndTicks() > 0 || (mlat_sweep_enabled_ && UnseenPacketTicks() > 0)) &&
-           CycleCounter::Since(start_cycles) < LR2021PacketEnd::kMaxUnseenTicks) {
+    while (PacketEndTicks() > 0 && CycleCounter::Since(start_cycles) < LR2021PacketEnd::kMaxUnseenTicks) {
     }
 }
 
