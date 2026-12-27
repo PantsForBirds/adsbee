@@ -631,12 +631,14 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
             static const char* const kRssiPatchStateStrs[] = {"NOT_TRIED", "LOADED", "OFF_OTHER_ROM", "OFF_LOAD_FAILED"};
             CPP_AT_PRINTF(
                 "lr_version=0x%04X,rssi_patch=%s,chain_rssi=%s,rssi_missing=%lu,rssi_chain=%lu,rssi_realigns=%lu,"
-                "mlat_timed_sweeps=%lu,mlat_timed_requests=%lu,mlat_timed_late=%lu,mlat_held_requests=%lu\r\n",
+                "mlat_timed_sweeps=%lu,mlat_timed_requests=%lu,mlat_timed_late=%lu,mlat_held_requests=%lu,"
+                "fifo_shifts=%lu\r\n",
                 adsbee.lr2021.chip_version(), kRssiPatchStateStrs[static_cast<uint8_t>(adsbee.lr2021.rssi_patch_state())],
                 adsbee.lr2021.chain_rssi_ok() ? "OK" : "OFF", (unsigned long)adsbee.lr2021_rssi_missing_count,
                 (unsigned long)adsbee.lr2021_rssi_chain_count, (unsigned long)adsbee.lr2021_rssi_levels().realign_count,
                 (unsigned long)adsbee.mlat_timed_sweeps, (unsigned long)adsbee.lr2021.mlat_timed_requests,
-                (unsigned long)adsbee.lr2021.mlat_timed_late, (unsigned long)adsbee.lr2021.mlat_held_requests);
+                (unsigned long)adsbee.lr2021.mlat_timed_late, (unsigned long)adsbee.lr2021.mlat_held_requests,
+                (unsigned long)adsbee.lr2021_fifo_shift_count);
             CPP_AT_SILENT_SUCCESS();
             break;
         }
@@ -675,6 +677,7 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
             comms_manager.uart_tx_high_water_bytes = 0;
             adsbee.lr2021.fifo_overflow_count = 0;
             adsbee.lr2021_fifo_resync_count = 0;
+            adsbee.lr2021_fifo_shift_count = 0;
             adsbee.lr2021_rx_rearm_count = 0;
             adsbee.lr2021_rx_reconfig_count = 0;
             adsbee.lr2021_config_fail_count = 0;
@@ -1800,7 +1803,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "packet counts lined up again; mlat_timed_sweeps = sweeps started under a young sync edge, with a "
                     "timed level request; mlat_timed_requests / mlat_timed_late = those requests the timer "
                     "sent / left to the main loop; mlat_held_requests = level requests timed again for a sync edge "
-                    "too young when the request was due."
+                    "too young when the request was due; fifo_shifts = times packets were found shifted in the RX "
+                    "FIFO, which was then flushed (counted in fifo_resyncs too)."
                     "\r\n\tAT+RX_STATS=RESET\r\n\t"
                     "Reset all Rx stats counters.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATRxStatsCallback, comms_manager)},
