@@ -33,6 +33,7 @@ struct Board {
     uint32_t nss_rose_at = 0;
     // Frames end at once, BUSY never shows, and time goes on by 1 us with every look at the newest edge.
     bool sync_frames = false;
+    std::function<void()> each_age_look;
     SPI_CallbackFxn callback = nullptr;
     SPI_Transaction* frame = nullptr;  // On the bus.
     std::function<void()> after_busy_read;  // Interrupts that come just after the next read of the BUSY pin.
@@ -113,6 +114,9 @@ namespace mlat_capture {
 uint32_t Counter() { return board.now; }
 bool PinHigh() { return board.sync_line; }
 uint32_t NewestCaptureAge() {
+    if (board.each_age_look) {
+        board.each_age_look();
+    }
     if (board.sync_frames) {
         board.now += kUsTicks;
     }
@@ -142,6 +146,7 @@ class LR2021TestAccessor {
     explicit LR2021TestAccessor(LR2021& lr) : lr_(lr) {}
     void Open() { lr_.spi_handle_ = SPI_open(0, &lr_.spi_params_); }
     LR2021DrainState state() const { return lr_.drain_state_; }
+    uint32_t UnseenTicks() const { return lr_.UnseenPacketTicks(); }
 
    private:
     LR2021& lr_;
@@ -481,4 +486,82 @@ TEST_F(LR2021Drain, SynchronousCommandDoesNotEndWithAPacket) {
         EXPECT_LT(age, 200 * kUs);
         Restart();
     }
+}
+
+// GetAndClearIrq clears the sync line, too. If the packet that had latched it was over, another one may have started
+// unseen: the next drain's level request waits for that one's end.
+TEST_F(LR2021Drain, LevelRequestWaitsForAPacketHiddenByGetAndClearIrq) {
+    for (bool chain : {true, false}) {
+        if (chain) {
+            ChainToFlagsRequest();
+            BusyFalls();
+        } else {
+            SweepToLevelAnswer(0);
+            board.irq_line = true;
+            BusyFalls();
+            ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        }
+        const auto next = [&] {
+            BusyFalls(chain);
+            if (!chain) {
+                EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+            }
+        };
+        ASSERT_EQ(acc.state(), chain ? State::kChainClearFifo : State::kClearFifoCmd);
+        EndFrame(kStatOk);
+        next();
+        EndFrame(kStatData, {0, 0});
+        next();
+        ASSERT_EQ(acc.state(), chain ? State::kChainIrqCmd : State::kIrqCmd);
+        SyncEdge(130);
+        EndFrame(kStatOk);
+        next();
+        board.irq_line = false;
+        EndFrame(kStatData, {0, 0, 0, 0});
+        if (!chain) {
+            BusyFalls(false);
+            lr.ServiceRxDrain();
+            lr.FinishRxDrain();
+        }
+        ASSERT_EQ(acc.state(), State::kIdle);
+
+        board.busy = false;
+        board.now += 20 * kUs;
+        ASSERT_TRUE(lr.StartRxDrain());
+        EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        EXPECT_EQ(acc.state(), State::kLevelCmdWait);
+        EXPECT_EQ(board.timer_ticks, kQuietToTicks - 20 * kUs);
+        TimerFires();
+        EXPECT_EQ(acc.state(), State::kLevelCmd);
+        if (chain) {
+            lr.ReleaseSlot();
+        }
+        Restart();
+    }
+}
+
+// A command from the console waits for the drain. It does not push out a level request that waits for an unseen packet,
+// and it waits for that packet's end itself.
+TEST_F(LR2021Drain, SynchronousCommandLeavesAWaitingLevelRequestAlone) {
+    lr.SetMlatSweepEnabled(true);
+    SyncEdge(200, true);
+    ASSERT_TRUE(lr.StartRxDrain());
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    BusyFalls();
+    ASSERT_EQ(acc.state(), State::kLevelCmdWait);
+    ASSERT_GT(acc.UnseenTicks(), 0u);
+    int waits = 0;
+    board.after_busy_read = nullptr;
+    board.before_disable = nullptr;
+    board.each_age_look = [&] {
+        if (acc.state() == State::kLevelCmdWait && ++waits == 20) {
+            EXPECT_NE(board.timer_ticks, 0u);
+            lr.CancelAsync();  // Enough seen: 20 looks later the request still waits.
+        }
+    };
+    board.sync_frames = true;
+    LR2021::FifoLevelRsp level;
+    EXPECT_TRUE(lr.GetRxFifoLevel(&level));
+    EXPECT_GE(waits, 20);
+    EXPECT_EQ(acc.UnseenTicks(), 0u);
 }

@@ -315,11 +315,11 @@ void LR2021::TimedLevelRequestDue() {
 void LR2021::SetMlatSweepEnabled(bool enabled) {
     uintptr_t key = HwiP_disable();
     mlat_sweep_enabled_ = enabled;
-    if (!enabled) {
-        if (frame_end_held_) {
-            frame_end_held_ = false;
-            CompleteFrame(&async_txn_);
-        }
+    if (enabled) {
+        packet_end_ = LR2021PacketEnd();
+    } else if (frame_end_held_) {
+        frame_end_held_ = false;
+        CompleteFrame(&async_txn_);
     }
     HwiP_restore(key);
 }
@@ -346,7 +346,8 @@ bool LR2021::HoldFrameEnd() {
 
 void LR2021::AwaitPacketEnd() {
     const uint32_t start_cycles = CycleCounter::Now();
-    while (PacketEndTicks() > 0 && CycleCounter::Since(start_cycles) < LR2021PacketEnd::kQuietToTicks) {
+    while ((PacketEndTicks() > 0 || (mlat_sweep_enabled_ && UnseenPacketTicks() > 0)) &&
+           CycleCounter::Since(start_cycles) < LR2021PacketEnd::kQuietToTicks) {
     }
 }
 
@@ -360,6 +361,12 @@ void LR2021::ArmMlatClear() {
     }
     mlat_clear_dma::Arm();
     HwiP_restore(key);
+}
+
+void LR2021::OnIrqsCleared() {
+    if (mlat_sweep_enabled_) {
+        packet_end_.OnLineCleared(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+    }
 }
 
 uint32_t LR2021::UnseenPacketTicks() {
@@ -629,6 +636,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         next = DrainState::kIrqCmd;
                         break;
                     default:  // kIrqRspWait
+                        OnIrqsCleared();
                         posted = PostAsyncFrame(nullptr, 6, tail_rx_buf_);  // 2 (stat) + 4 (irq_flags).
                         next = DrainState::kIrqRsp;
                         break;

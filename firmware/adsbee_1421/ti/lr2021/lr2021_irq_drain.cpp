@@ -149,6 +149,7 @@ bool LR2021::PostChainFrame() {
             next = DrainState::kChainIrqCmd;
             break;
         case DrainState::kChainIrqRspWait:
+            OnIrqsCleared();
             posted = PostAsyncFrame(nullptr, 6, chain_rx_scratch_);  // 2 (stat) + 4 (irq_flags).
             next = DrainState::kChainIrqRsp;
             break;

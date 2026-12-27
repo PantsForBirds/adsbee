@@ -1642,6 +1642,7 @@ class LR2021 {
     bool HoldSlowRequest();
     bool LoopHoldsSlowRequest();  // The loop drain's: does not rely on the timer alone.
     uint32_t UnseenPacketTicks();
+    void OnIrqsCleared();  // GetAndClearIrq was processed: it cleared the sync line, too.
     volatile bool slow_request_held_ = false;
     uint8_t slow_request_holds_ = 0;
     static constexpr uint8_t kMaxSlowRequestHolds = 4;

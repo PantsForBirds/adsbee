@@ -177,7 +177,9 @@ bool LR2021::AcquireBus() {
         if (acquired) {
             return true;
         }
-        level_request_timed_ = false;  // A sweep waiting to send its timed level request sends it now.
+        if (!mlat_sweep_enabled_ || UnseenPacketTicks() == 0) {
+            level_request_timed_ = false;  // A sweep waiting to send its timed level request sends it now.
+        }
         ServiceRxDrain();
     }
 }
