@@ -30,12 +30,15 @@ struct Board {
     bool sync_line = false;       // High from an edge until its clear.
     uint32_t timer_ticks = 0;     // The sweep timer's pending shot (0: none).
     bool nss = true;
+    uint32_t nss_rose_at = 0;
+    bool sync_frames = false;  // Frames end at once, and time goes on by 1 us with every look at the newest edge.
     SPI_CallbackFxn callback = nullptr;
     SPI_Transaction* frame = nullptr;  // On the bus.
     std::function<void()> after_busy_read;  // Interrupts that come just after the next read of the BUSY pin.
     std::function<void()> before_disable;   // Interrupts that come just before the next HwiP_disable().
 };
 Board board;
+constexpr uint32_t kUsTicks = LR2021PacketEnd::kTicksPerUs;
 
 void RunOnce(std::function<void()>& interrupts) {
     std::function<void()> run = std::move(interrupts);
@@ -57,6 +60,14 @@ SPI_Handle SPI_open(uint_least8_t, SPI_Params* params) {
 void SPI_close(SPI_Handle) {}
 bool SPI_transfer(SPI_Handle, SPI_Transaction* transaction) {
     EXPECT_EQ(board.frame, nullptr) << "two frames on the bus";
+    if (board.sync_frames) {
+        if (transaction->rxBuf != nullptr) {
+            memset(transaction->rxBuf, 0x04, transaction->count);  // Stat "processed".
+        }
+        transaction->status = SPI_TRANSFER_COMPLETED;
+        board.callback(nullptr, transaction);
+        return true;
+    }
     board.frame = transaction;
     return true;
 }
@@ -77,6 +88,9 @@ unsigned GPIO_read(uint_least8_t index) {
 }
 void GPIO_write(uint_least8_t index, unsigned value) {
     if (index == kNss) {
+        if (value != 0 && !board.nss) {
+            board.nss_rose_at = board.now;
+        }
         board.nss = value != 0;
     }
 }
@@ -97,7 +111,12 @@ void HwiP_restore(uintptr_t) {}
 namespace mlat_capture {
 uint32_t Counter() { return board.now; }
 bool PinHigh() { return board.sync_line; }
-uint32_t NewestCaptureAge() { return (board.now - board.newest_edge) & kCounterMask; }
+uint32_t NewestCaptureAge() {
+    if (board.sync_frames) {
+        board.now += kUsTicks;
+    }
+    return (board.now - board.newest_edge) & kCounterMask;
+}
 }  // namespace mlat_capture
 
 namespace mlat_clear_dma {
@@ -397,7 +416,10 @@ TEST_F(LR2021Drain, HeldRequestEndsWhenTheSweepIsTurnedOffOrCancelled) {
         lr.TimedLevelRequestDue();  // A late shot does nothing.
         if (cancel) {
             EXPECT_EQ(acc.state(), State::kIdle);
-            EXPECT_TRUE(lr.StartRxDrain());
+            ASSERT_TRUE(lr.StartRxDrain());
+            board.irq_line = true;
+            lr.HandleIrqLine();  // No frame is on the bus any more: the chain may take over.
+            EXPECT_EQ(acc.state(), State::kChainFifoRead);
         }
         Restart();
     }
@@ -442,4 +464,19 @@ TEST_F(LR2021Drain, LostTimerShotDoesNotStopTheLoopDrain) {
     board.now += 12000 * kUs;
     EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
     EXPECT_EQ(acc.state(), State::kClearFifoCmd);
+}
+
+// A command from the console waits in place.
+TEST_F(LR2021Drain, SynchronousCommandDoesNotEndWithAPacket) {
+    for (bool sync_edges : {false, true}) {
+        lr.SetMlatSweepEnabled(sync_edges);
+        board.sync_frames = true;
+        SyncEdge(85);
+        LR2021::FifoLevelRsp level;
+        EXPECT_TRUE(lr.GetRxFifoLevel(&level));
+        const uint32_t age = board.nss_rose_at - board.newest_edge;  // Of its second frame, the answer.
+        EXPECT_EQ(age >= kQuietToTicks, sync_edges);
+        EXPECT_LT(age, 200 * kUs);
+        Restart();
+    }
 }
