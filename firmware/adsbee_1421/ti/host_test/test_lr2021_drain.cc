@@ -40,6 +40,13 @@ struct Board {
     bool sync_frames = false;
     std::function<void()> each_age_look;
     std::function<void()> each_nss_rise;
+    void NssRises() {
+        nss_rose_at = now;
+        nss_rose_masked = disabled > 0;
+        if (each_nss_rise) {
+            each_nss_rise();
+        }
+    }
     SPI_CallbackFxn callback = nullptr;
     SPI_Transaction* frame = nullptr;  // On the bus.
     std::function<void()> after_busy_read;  // Interrupts that come just after the next read of the BUSY pin.
@@ -105,11 +112,7 @@ unsigned GPIO_read(uint_least8_t index) {
 void GPIO_write(uint_least8_t index, unsigned value) {
     if (index == kNss) {
         if (value != 0 && !board.nss) {
-            board.nss_rose_at = board.now;
-            board.nss_rose_masked = board.disabled > 0;
-            if (board.each_nss_rise) {
-                board.each_nss_rise();
-            }
+            board.NssRises();
         }
         board.nss = value != 0;
     }
