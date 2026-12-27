@@ -600,11 +600,13 @@ TEST_F(LR2021Drain, SynchronousCommandLeavesAWaitingLevelRequestAlone) {
     ASSERT_EQ(acc.state(), State::kLevelCmdWait);
     ASSERT_GT(acc.UnseenTicks(), 0u);
     int waits = 0;
+    const uint32_t held = lr.mlat_held_requests;
     board.after_busy_read = nullptr;
     board.before_disable = nullptr;
     board.each_age_look = [&] {
         if (acc.state() == State::kLevelCmdWait && ++waits == 20) {
             EXPECT_NE(board.timer_ticks, 0u);
+            EXPECT_EQ(lr.mlat_held_requests, held);  // Not pushed out and held again.
             lr.CancelAsync();  // Enough seen: 20 looks later the request still waits.
         }
     };
@@ -624,8 +626,9 @@ TEST_F(LR2021Drain, CancelLeavesNoFrameOnTheBus) {
         ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
         ASSERT_EQ(acc.state(), State::kLevelCmd);
         board.irq_line = true;
+        const uint32_t skipped = lr.irq_drain_skip_busy;
         lr.HandleIrqLine();
-        ASSERT_EQ(lr.irq_drain_skip_busy, held ? 2u : 1u);
+        ASSERT_EQ(lr.irq_drain_skip_busy, skipped + 1);
         if (held) {
             SyncEdge(100);
             EndFrame(kStatOk);
@@ -637,6 +640,9 @@ TEST_F(LR2021Drain, CancelLeavesNoFrameOnTheBus) {
                     lr.TimedLevelRequestDue();
                 };
             };
+        } else {
+            // Once the frame is cancelled, the next LR_IRQ edge comes.
+            board.before_disable = [&] { board.before_disable = [&] { lr.HandleIrqLine(); }; };
         }
         lr.CancelAsync();
         EXPECT_EQ(lr.irq_drain_count, 0u);
@@ -765,6 +771,7 @@ TEST_F(LR2021Drain, ChainTimeoutForgetsAHeldRequest) {
     EXPECT_TRUE(board.nss);
     lr.ReleaseSlot();
 
+    BusyFalls(false);
     ASSERT_TRUE(lr.StartRxDrain());
     EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
     ASSERT_NE(board.frame, nullptr);
