@@ -54,7 +54,7 @@ struct Board {
 };
 Board board;
 constexpr uint32_t kUsTicks = LR2021PacketEnd::kTicksPerUs;
-constexpr uint32_t kLineLowAfter = 40 * kUsTicks;  // The longest clear measured on the bench took 39.7 us.
+constexpr uint32_t kLineLowAfter = 41 * kUsTicks;  // The longest clear measured on the bench took 40.4 us.
 
 void StartClear() {
     if (board.sync_line && !board.clearing) {
@@ -124,7 +124,9 @@ int GPIO_setConfig(uint_least8_t, uint32_t) { return 0; }
 int GPIO_resetConfig(uint_least8_t) { return 0; }
 
 uintptr_t HwiP_disable() {
-    RunOnce(board.before_disable);
+    if (board.disabled == 0) {
+        RunOnce(board.before_disable);
+    }
     board.disabled++;
     return 0;
 }
@@ -166,9 +168,11 @@ bool ClearPending() {
     if (board.clear_armed || !mlat_capture::PinHigh()) {
         return false;
     }
+    uintptr_t key = HwiP_disable();
     board.pending_clears++;
     StartClear();
     board.busy = true;
+    HwiP_restore(key);
     return true;
 }
 }  // namespace mlat_clear_dma
@@ -744,6 +748,20 @@ TEST_F(LR2021Drain, NextLevelRequestWaitsAfterAClearOfTheLoop) {
     TimerFires();
     ASSERT_EQ(acc.state(), State::kLevelCmd);
     EXPECT_GT(board.now - (cleared_at - 1), 117 * kUs);
+}
+
+// The wait counts from the start of that clear: no interrupt comes between the two.
+TEST_F(LR2021Drain, ClearOfTheLoopIsNotDelayedAfterItWasNoted) {
+    SweepToLevelAnswer(kPacketLen);
+    SyncEdge(200, true);
+    BusyFalls(false);
+    board.each_age_look = [] { board.before_disable = [] { board.now += 30 * kUs; }; };
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    board.each_age_look = nullptr;
+    board.before_disable = nullptr;
+    ASSERT_EQ(board.pending_clears, 1);
+    const uint32_t cleared_at = board.clear_started_at + kLineLowAfter;
+    EXPECT_GT(board.now + acc.UnseenTicks() - (cleared_at - 1), 117 * kUs);
 }
 
 // The chain's second slow request waits like its first one.

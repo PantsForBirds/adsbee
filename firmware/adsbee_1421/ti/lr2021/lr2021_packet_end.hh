@@ -24,8 +24,8 @@ class LR2021PacketEnd {
     static constexpr uint32_t kQuietToTicks = 118 * kTicksPerUs;
     // The next packet's edge comes later than this: its preamble follows the packet's end.
     static constexpr uint32_t kNextEdgeTicks = 122 * kTicksPerUs;
-    // From the start of a clear until the sync line is low. Measured in dense traffic, 240,000 clears: 23 us, and up to
-    // 39.7 us when the LR2021 is busy with the end of a packet.
+    // From the start of a clear until the sync line is low. Measured in dense traffic, 500,000 clears: 23 to 28 us
+    // mostly, and up to 40.4 us when the LR2021 is busy with the end of a packet.
     static constexpr uint32_t kClearTicks = 45 * kTicksPerUs;
     // Longest wait for a packet that started unseen.
     static constexpr uint32_t kMaxUnseenTicks = kQuietToTicks + kClearTicks;

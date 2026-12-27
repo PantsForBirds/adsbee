@@ -599,10 +599,11 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 // never between a command and its response frame (the response answers the frame before it).
                 if (mlat_sweep_enabled_ && (s == DrainState::kLevelCmdWait || s == DrainState::kFifoWait) &&
                     mlat_capture::PinHigh()) {
-                    uintptr_t clear_key = HwiP_disable();
+                    uintptr_t clear_key = HwiP_disable();  // No interrupt may delay the clear once it is noted.
                     packet_end_.OnClearStarted(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+                    const bool clearing = mlat_clear_dma::ClearPending();
                     HwiP_restore(clear_key);
-                    if (mlat_clear_dma::ClearPending()) {
+                    if (clearing) {
                         break;  // Wait for BUSY again.
                     }
                 }
