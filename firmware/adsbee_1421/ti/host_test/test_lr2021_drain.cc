@@ -317,11 +317,13 @@ TEST_F(LR2021Drain, OverflowFlagOfAStolenDrainCountsOnce) {
     }
 }
 
-// The LR2021 starts to work on a frame when NSS rises: that waits while a packet is about to end, for every frame.
-TEST_F(LR2021Drain, FramesDoNotEndWithAPacket) {
+// The LR2021 starts to work on a frame when NSS rises: after a slow request that waits while a packet is about to end.
+TEST_F(LR2021Drain, SlowRequestsDoNotEndWithAPacket) {
     for (uint32_t edge_us_ago : {0u, 79u, 80u, 100u, 117u, 118u, 300u}) {
-        const bool held = edge_us_ago >= 80 && edge_us_ago < 118;
         const auto end_frame = [&](State during, State after, const uint8_t(&stat)[2], const Bytes& data) {
+            const bool slow =
+                during == State::kLevelCmd || during == State::kChainClearFifo || during == State::kChainIrqCmd;
+            const bool held = slow && edge_us_ago >= 80 && edge_us_ago < 118;
             ASSERT_EQ(acc.state(), during) << edge_us_ago;
             SyncEdge(edge_us_ago);
             EndFrame(stat, data);
@@ -367,8 +369,8 @@ TEST_F(LR2021Drain, FramesDoNotEndWithAPacket) {
     }
 }
 
-// Without the capture timer nothing is known about packets: frames end at once.
-TEST_F(LR2021Drain, FramesEndAtOnceWithoutSyncEdges) {
+// Without the capture timer nothing is known about packets: requests end at once.
+TEST_F(LR2021Drain, SlowRequestsEndAtOnceWithoutSyncEdges) {
     ASSERT_TRUE(lr.StartRxDrain());
     ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
     SyncEdge(100);
@@ -376,7 +378,7 @@ TEST_F(LR2021Drain, FramesEndAtOnceWithoutSyncEdges) {
     EXPECT_TRUE(board.nss);
 }
 
-TEST_F(LR2021Drain, HeldFrameEndsWhenTheSweepIsTurnedOffOrCancelled) {
+TEST_F(LR2021Drain, HeldRequestEndsWhenTheSweepIsTurnedOffOrCancelled) {
     for (bool cancel : {false, true}) {
         lr.SetMlatSweepEnabled(true);
         ASSERT_TRUE(lr.StartRxDrain());
@@ -399,38 +401,6 @@ TEST_F(LR2021Drain, HeldFrameEndsWhenTheSweepIsTurnedOffOrCancelled) {
         }
         Restart();
     }
-}
-
-// An edge came while the sweep held the bus. Its clear is a frame, too, and must not end with that packet.
-TEST_F(LR2021Drain, LateClearDoesNotEndWithAPacket) {
-    SweepToLevelAnswer(kPacketLen);
-    SyncEdge(100, true);
-    BusyFalls();
-    EXPECT_FALSE(board.clear_armed);
-    EXPECT_EQ(board.timer_ticks, 18 * kUs);
-    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);  // The main loop does not take the answer meanwhile.
-    EXPECT_EQ(acc.state(), State::kLevelRsp);
-    TimerFires();
-    EXPECT_TRUE(board.clear_armed);
-    EXPECT_FALSE(board.sync_line);
-    BusyFalls();  // The clear is done: the FIFO read goes.
-    EXPECT_EQ(acc.state(), State::kFifoRead);
-}
-
-// A level request timed for later while the clear waits as well: the timer does both, in order.
-TEST_F(LR2021Drain, LateClearThenTimedLevelRequest) {
-    lr.SetMlatSweepEnabled(true);
-    SyncEdge(100, true);
-    ASSERT_TRUE(lr.StartRxDrain());
-    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
-    EXPECT_FALSE(board.clear_armed);
-    EXPECT_EQ(board.timer_ticks, 18 * kUs);
-    TimerFires();
-    EXPECT_TRUE(board.clear_armed);
-    EXPECT_EQ(board.frame, nullptr);
-    EXPECT_EQ(board.timer_ticks, 27 * kUs);  // 145 us after the edge.
-    TimerFires();
-    EXPECT_EQ(acc.state(), State::kLevelCmd);
 }
 
 // The line latched since a packet that is over: another one may have started unseen during the chain's FIFO read.

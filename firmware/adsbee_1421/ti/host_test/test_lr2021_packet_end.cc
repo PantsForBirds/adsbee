@@ -1,7 +1,5 @@
-// LR2021PacketEnd: on simulated air, no frame that ends when HoldTicks() says 0 keeps the LR2021 busy at a packet's end
-// (the times are the ones measured on the bench, see lr2021_packet_end.hh).
-#include <random>
-
+// LR2021PacketEnd: no request that ends when HoldTicks() says 0 keeps the LR2021 busy at a packet's end (the times are
+// the ones measured on the bench, see lr2021_packet_end.hh).
 #include "gtest/gtest.h"
 #include "lr2021_packet_end.hh"
 
@@ -11,21 +9,21 @@ using PacketEnd = LR2021PacketEnd;
 constexpr uint32_t kUs = PacketEnd::kTicksPerUs;
 constexpr uint32_t kPacketEndUs = 112;     // After its sync edge.
 constexpr uint32_t kLastHarmfulUs = 117;   // Latest NSS edge that still cut the next reply off.
-constexpr uint32_t kSlowestFrameUs = 27;   // The LR2021's work after NSS rises.
+constexpr uint32_t kSlowestRequestUs = 27;   // The LR2021's work after NSS rises.
 
 }  // namespace
 
-TEST(LR2021PacketEnd, FramesDoNotEndWithAPacket) {
+TEST(LR2021PacketEnd, RequestsDoNotEndWithAPacket) {
     for (uint32_t age = 0; age < 400 * kUs; age += 7) {
         const uint32_t end = age + PacketEnd::HoldTicks(age);  // When NSS rises, from the packet's sync edge.
-        EXPECT_TRUE(end + kSlowestFrameUs * kUs < kPacketEndUs * kUs || end > kLastHarmfulUs * kUs) << age;
+        EXPECT_TRUE(end + kSlowestRequestUs * kUs < kPacketEndUs * kUs || end > kLastHarmfulUs * kUs) << age;
         EXPECT_LE(end - age, 38 * kUs);
     }
     EXPECT_EQ(PacketEnd::HoldTicks(0), 0u);
     EXPECT_EQ(PacketEnd::HoldTicks(100 * kUs), 18 * kUs);
     EXPECT_EQ(PacketEnd::HoldTicks(PacketEnd::kCounterMask), 0u);  // No edge yet.
-    // A frame that ends right after the wait is done before the next packet, which starts after 122 us or more, ends.
-    EXPECT_LT(PacketEnd::kQuietToTicks + kSlowestFrameUs * kUs, PacketEnd::kNextEdgeTicks + kPacketEndUs * kUs);
+    // A request that ends right after the wait is done before the next packet, which starts after 122 us or more, ends.
+    EXPECT_LT(PacketEnd::kQuietToTicks + kSlowestRequestUs * kUs, PacketEnd::kNextEdgeTicks + kPacketEndUs * kUs);
 }
 
 TEST(LR2021PacketEnd, UnseenPacket) {
