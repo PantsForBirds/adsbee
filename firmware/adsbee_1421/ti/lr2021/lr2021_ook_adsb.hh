@@ -160,8 +160,8 @@ static constexpr uint8_t kFrontEndModeNoSaturationBlanking = 0x18;
 
 // OOK clock recovery: the receiver follows the sender's bit rate during a packet. Undocumented, measured on the bench:
 //   kOn (the chip's default): follows bit rates up to about 2 % off.
-//   kOff: about 1 dB more sensitivity and fewer false messages. Half of the strong 112-bit replies are lost when the
-//         sender's bit rate is about 2,200 ppm off; the standards allow about 420 ppm.
+//   kOff: about 1 dB more sensitivity. Half of the strong 112-bit replies are lost when the sender's bit rate is about
+//         2,200 ppm off; the standards allow about 420 ppm.
 // Only a chip reset brings the default back, so the receiver setup always writes the setting.
 enum class OokClockRecovery : bool { kOff = false, kOn = true };
 
