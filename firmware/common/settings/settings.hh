@@ -216,7 +216,20 @@ class SettingsManager : public GNSSSettingsOptions {
     // firmware upgrade if the format of the settings struct changes.
     struct alignas(4) Settings {
         static constexpr int kDefaultTLOffsetMV = 600;  // [mV]
-        static constexpr uint32_t kDefaultWatchdogTimeoutSec = 10;
+        // AT+WATCHDOG, in seconds, 0 = off. The RP2040's watchdog can't count longer than 8.39 s. The main loop can go
+        // more than 5 s without feeding it: it waits 5 s for a silent ESP32 before restarting it, for the payload of
+        // an AT+OTA=WRITE, and for a restarted CC1312.
+        static constexpr uint32_t kMinWatchdogTimeoutSec = 7;
+        static constexpr uint32_t kMaxWatchdogTimeoutSec = 8;
+        static constexpr uint32_t kDefaultWatchdogTimeoutSec = kMaxWatchdogTimeoutSec;
+        static constexpr bool WatchdogTimeoutIsValid(uint32_t timeout_sec) {
+            return timeout_sec == 0 || (timeout_sec >= kMinWatchdogTimeoutSec && timeout_sec <= kMaxWatchdogTimeoutSec);
+        }
+        /** The nearest valid timeout. 0 (off) stays 0. */
+        static constexpr uint32_t ClampWatchdogTimeoutSec(uint32_t timeout_sec) {
+            if (WatchdogTimeoutIsValid(timeout_sec)) return timeout_sec;
+            return timeout_sec < kMinWatchdogTimeoutSec ? kMinWatchdogTimeoutSec : kMaxWatchdogTimeoutSec;
+        }
         // AT+FILTER_DISTANCE_NM, in tenths of a nautical mile.
         static constexpr uint32_t kDefaultFilterDistanceDeciNm = 1000;  // 100.0 nm.
         static constexpr uint32_t kMinFilterDistanceDeciNm = 1;         // 0.1 nm.
@@ -956,11 +969,11 @@ class SettingsManager : public GNSSSettingsOptions {
     bool Load();
 
     /**
-     * Repairs values no valid settings blob can contain: clamps enums to their range, normalizes bools to 0/1,
-     * NUL-terminates char arrays, resets a zero UART baud rate to its default, and turns off gnss_enabled with
-     * receiver type NONE. Recomputes the CoreNetworkSettings CRC only if it was valid before. Called on every Load()
-     * path, because an out-of-range enum used as a table index crashes the RP2040 and ESP32 on every boot, and the
-     * settings sector survives a reflash.
+     * Repairs values this firmware can't use: clamps enums to their range, normalizes bools to 0/1, NUL-terminates
+     * char arrays, resets a zero UART baud rate to its default, clamps the watchdog timeout, and turns off
+     * gnss_enabled with receiver type NONE. Recomputes the CoreNetworkSettings CRC only if it was valid before. Called
+     * on every Load() path, because an out-of-range enum used as a table index crashes the RP2040 and ESP32 on every
+     * boot, and the settings sector survives a reflash.
      * @retval True if anything was reset (caller should save), false otherwise.
      */
     bool Sanitize();
