@@ -1642,6 +1642,7 @@ class LR2021 {
     // A packet may have started while the sync line was latched. A slow request of the interrupt chain or of the loop
     // drain waits until that one is over. BUSY low, bus free, interrupts off or HWI. True: held.
     bool HoldSlowRequest();
+    bool LoopHoldsSlowRequest();  // The loop drain's: does not rely on the timer alone.
     uint32_t UnseenPacketTicks();
     volatile bool slow_request_held_ = false;
     uint8_t slow_request_holds_ = 0;

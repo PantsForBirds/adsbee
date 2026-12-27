@@ -189,6 +189,7 @@ LR2021::DrainResult LR2021::AsyncStillInFlight() {
     }
     drain_dma_timeouts = drain_dma_timeouts + 1;
     drain_error_str_ = "DMA completion timeout";
+    frame_end_held_ = false;
     drain_state_ = DrainState::kError;
     HwiP_restore(key);
     if (spi_handle_ != nullptr) {
@@ -358,6 +359,9 @@ void LR2021::AwaitPacketEnd() {
 }
 
 void LR2021::ArmMlatClear() {
+    if (!mlat_sweep_enabled_) {
+        return;  // Being turned off: the capture timer's registers may not be readable any more.
+    }
     uintptr_t key = HwiP_disable();
     clear_held_ = false;
     const uint32_t left = PacketEndTicks();
@@ -404,6 +408,14 @@ bool LR2021::HoldSlowRequest() {
         mlat_sweep_timer::Fire(left);
     }
     return true;
+}
+
+bool LR2021::LoopHoldsSlowRequest() {
+    if (slow_request_held_ && get_time_since_boot_ms() - busy_wait_start_ms_ <= kIrqChainTimeoutMs) {
+        return true;
+    }
+    slow_request_held_ = false;
+    return HoldSlowRequest();
 }
 
 bool LR2021::HoldLevelRequest() {
@@ -620,7 +632,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         next = DrainState::kFifoRead;
                         break;
                     case DrainState::kClearFifoWait:
-                        if (slow_request_held_ || HoldSlowRequest()) {
+                        if (LoopHoldsSlowRequest()) {
                             HwiP_restore(key);
                             return DrainResult::kInProgress;
                         }
@@ -636,7 +648,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         next = DrainState::kClearFifoRsp;
                         break;
                     case DrainState::kIrqCmdWait:
-                        if (slow_request_held_ || HoldSlowRequest()) {
+                        if (LoopHoldsSlowRequest()) {
                             HwiP_restore(key);
                             return DrainResult::kInProgress;
                         }

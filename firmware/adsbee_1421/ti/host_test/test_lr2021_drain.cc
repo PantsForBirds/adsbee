@@ -454,3 +454,22 @@ TEST_F(LR2021Drain, SlowRequestWaitsForAnUnseenPacket) {
         Restart();
     }
 }
+
+// Whatever happens to the timer's shot, the loop drain goes on.
+TEST_F(LR2021Drain, LostTimerShotDoesNotStopTheLoopDrain) {
+    SweepToLevelAnswer(0);
+    board.irq_line = true;
+    SyncEdge(0);
+    BusyFalls();
+    SyncEdge(200, true);
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    ASSERT_EQ(acc.state(), State::kClearFifoWait);
+    ASSERT_NE(board.timer_ticks, 0u);
+    board.timer_ticks = 0;  // Lost.
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    EXPECT_EQ(acc.state(), State::kClearFifoWait);
+    time_since_boot_us += 12000;
+    board.now += 12000 * kUs;
+    EXPECT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    EXPECT_EQ(acc.state(), State::kClearFifoCmd);
+}
