@@ -31,6 +31,8 @@ struct Board {
     uint32_t timer_ticks = 0;     // The sweep timer's pending shot (0: none).
     bool nss = true;
     uint32_t nss_rose_at = 0;
+    int disabled = 0;                       // HwiP_disable() calls not restored yet.
+    bool nss_rose_masked = false;
     // Frames end at once, BUSY never shows, and time goes on by 1 us with every look at the newest edge.
     bool sync_frames = false;
     std::function<void()> each_age_look;
@@ -92,6 +94,7 @@ void GPIO_write(uint_least8_t index, unsigned value) {
     if (index == kNss) {
         if (value != 0 && !board.nss) {
             board.nss_rose_at = board.now;
+            board.nss_rose_masked = board.disabled > 0;
         }
         board.nss = value != 0;
     }
@@ -104,9 +107,10 @@ int GPIO_resetConfig(uint_least8_t) { return 0; }
 
 uintptr_t HwiP_disable() {
     RunOnce(board.before_disable);
+    board.disabled++;
     return 0;
 }
-void HwiP_restore(uintptr_t) {}
+void HwiP_restore(uintptr_t) { board.disabled--; }
 
 // MLAT hardware.
 
@@ -362,6 +366,9 @@ TEST_F(LR2021Drain, SlowRequestsDoNotEndWithAPacket) {
                 TimerFires();
             }
             EXPECT_TRUE(board.nss);
+            if (slow && !held) {
+                EXPECT_TRUE(board.nss_rose_masked);  // An interrupt could delay NSS into the packet's end.
+            }
             EXPECT_EQ(acc.state(), after) << edge_us_ago;
         };
         lr.SetMlatSweepEnabled(true);
