@@ -379,12 +379,12 @@ TEST_F(LR2021Drain, OverflowFlagOfAStolenDrainCountsOnce) {
 
 // The LR2021 starts to work on a frame when NSS rises: after a slow request that waits while a packet is about to end.
 TEST_F(LR2021Drain, SlowRequestsDoNotEndWithAPacket) {
-    for (uint32_t edge_us_ago : {0u, 79u, 80u, 100u, 117u, 118u, 300u}) {
+    for (uint32_t edge_us_ago : {0u, 69u, 70u, 100u, 117u, 118u, 300u}) {
         const auto end_frame = [&](State during, State after, const uint8_t(&stat)[2], const Bytes& data) {
             const bool slow = during == State::kLevelCmd || during == State::kClearFifoCmd ||
                               during == State::kIrqCmd || during == State::kChainClearFifo ||
                               during == State::kChainIrqCmd;
-            const bool held = slow && edge_us_ago >= 80 && edge_us_ago < 118;
+            const bool held = slow && edge_us_ago >= 70 && edge_us_ago < 118;
             ASSERT_EQ(acc.state(), during) << edge_us_ago;
             SyncEdge(edge_us_ago);
             EndFrame(stat, data);

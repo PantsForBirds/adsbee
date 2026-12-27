@@ -10,14 +10,16 @@ constexpr uint32_t kUs = PacketEnd::kTicksPerUs;
 constexpr uint32_t kPacketEndUs = 112;     // After its sync edge.
 constexpr uint32_t kLastHarmfulUs = 117;   // Latest NSS edge that still cut the next reply off.
 constexpr uint32_t kSlowestRequestUs = 27;   // The LR2021's work after NSS rises.
+constexpr uint32_t kLongestWayUs = 14;       // From the look at the newest edge until NSS rises.
 
 }  // namespace
 
 TEST(LR2021PacketEnd, RequestsDoNotEndWithAPacket) {
     for (uint32_t age = 0; age < 400 * kUs; age += 7) {
-        const uint32_t end = age + PacketEnd::HoldTicks(age);  // When NSS rises, from the packet's sync edge.
-        EXPECT_TRUE(end + kSlowestRequestUs * kUs < kPacketEndUs * kUs || end > kLastHarmfulUs * kUs) << age;
-        EXPECT_LE(end - age, 38 * kUs);
+        const uint32_t end = age + PacketEnd::HoldTicks(age);  // When NSS may rise, from the packet's sync edge.
+        EXPECT_TRUE(end + (kLongestWayUs + kSlowestRequestUs) * kUs < kPacketEndUs * kUs || end > kLastHarmfulUs * kUs)
+            << age;
+        EXPECT_LE(end - age, 48 * kUs);
     }
     EXPECT_EQ(PacketEnd::HoldTicks(0), 0u);
     EXPECT_EQ(PacketEnd::HoldTicks(100 * kUs), 18 * kUs);

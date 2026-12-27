@@ -437,9 +437,9 @@ void LR2021::HandleChainFrameComplete() {
     // Advance to the next frame: arm the BUSY falling-edge interrupt BEFORE raising NSS (BUSY cannot
     // rise until NSS does, so the edge is always catchable), then end the frame.
     drain_state_ = next_wait;
-    busy_wait_start_ms_ = get_time_since_boot_ms();
     ArmBusyInterrupt();
     SetNSS(true);
+    busy_wait_start_ms_ = get_time_since_boot_ms();  // After NSS: it takes microseconds (lr2021_packet_end.hh).
 }
 
 LR2021::IrqDrainSlot* LR2021::NextFilledSlot() {

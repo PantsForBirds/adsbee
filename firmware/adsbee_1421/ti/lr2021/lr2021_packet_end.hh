@@ -18,8 +18,9 @@ class LR2021PacketEnd {
    public:
     static constexpr uint32_t kTicksPerUs = 48;
     static constexpr uint32_t kCounterMask = 0x00FFFFFF;
-    // Quiet time, from a packet's sync edge. The slowest request keeps the LR2021 busy for 27 us.
-    static constexpr uint32_t kQuietFromTicks = 80 * kTicksPerUs;
+    // Quiet time, from a packet's sync edge. The slowest request keeps the LR2021 busy for 27 us, and NSS rises up to
+    // 14 us after the look at the newest edge (measured).
+    static constexpr uint32_t kQuietFromTicks = 70 * kTicksPerUs;
     static constexpr uint32_t kQuietToTicks = 118 * kTicksPerUs;
     // The next packet's edge comes later than this: its preamble follows the packet's end.
     static constexpr uint32_t kNextEdgeTicks = 122 * kTicksPerUs;
