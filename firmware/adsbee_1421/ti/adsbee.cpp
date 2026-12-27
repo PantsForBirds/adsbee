@@ -937,7 +937,10 @@ bool ADSBee::UpdateLR2021() {
                 mlat_active_ ? PairMlatSweep(lr2021.drain_level() / LR2021::kOokFifoPacketLenBytes, stamps, stamped)
                              : 0;
             if (LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_)) {
-                num_stamped = 0;  // Its sync edge comes later in the message: no MLAT timestamps in this mode.
+                // This mode's detector takes the first DF bits, so its sync edge comes later in the message than in
+                // MODE_S: no MLAT timestamps. With a detector that takes none, delete this block.
+                static_assert(LR2021::kOokDF17Detector.header_len_bits > 0);
+                num_stamped = 0;
             }
             ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(get_time_since_boot_us()),
                               true, num_stamped > 0 ? stamps : nullptr, num_stamped > 0 ? stamped : nullptr,
