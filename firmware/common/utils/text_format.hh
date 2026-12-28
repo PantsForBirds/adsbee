@@ -7,8 +7,8 @@
 
 /**
  * snprintf() for the report lines, several times faster: the same characters and the same return value. It handles %s,
- * %c, %d, %u, %x, %X (also with 'l' and as %0<width>) and %.<0 to 3>f of values that fit a float. A format with anything
- * else goes to vsnprintf() as a whole.
+ * %c, %d, %u, %x, %X (also with 'l' and as %0<width>) and %.<0 to 3>f of values that fit a float. A format with
+ * anything else goes to vsnprintf() as a whole.
  */
 __attribute__((format(printf, 3, 4))) inline int FormatText(char* buf, size_t buf_len, const char* format, ...) {
     va_list args, all_args;

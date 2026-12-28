@@ -33,7 +33,8 @@ TEST(TextFormat, Integers) {
         ExpectSame(128, "%d,%ld", value, static_cast<long>(value));
         ExpectSame(128, "%u,%lu", bits, static_cast<unsigned long>(bits));
         ExpectSame(128, "%X,%lX,%x", bits, static_cast<unsigned long>(bits), bits);
-        ExpectSame(128, "%06X,%06lx,%04u,%03lu", bits, static_cast<unsigned long>(bits), bits % 10000, static_cast<unsigned long>(bits));
+        ExpectSame(128, "%06X,%06lx,%04u,%03lu", bits, static_cast<unsigned long>(bits), bits % 10000,
+                   static_cast<unsigned long>(bits));
         ExpectSame(128, "%0*lu|%05d", static_cast<int>(rng() % 9), static_cast<unsigned long>(bits), value);
     }
     for (int value : {0, 1, -1, 9, 10, -10, INT_MAX, INT_MIN}) ExpectSame(128, "%d %04d", value, value);
@@ -49,9 +50,11 @@ TEST(TextFormat, FloatsAreRoundedAsPrintfDoes) {
     }
     for (int i = -40000; i <= 40000; i++) {  // Ties and what is next to them.
         const float tie = static_cast<float>(i) / 16.0f;
-        for (float value : {tie, std::nextafter(tie, 1e9f), std::nextafter(tie, -1e9f)}) ExpectSame(128, "%.0f,%.1f,%.2f,%.3f", value, value, value, value);
+        for (float value : {tie, std::nextafter(tie, 1e9f), std::nextafter(tie, -1e9f)})
+            ExpectSame(128, "%.0f,%.1f,%.2f,%.3f", value, value, value, value);
     }
-    for (float value : {0.0f, -0.0f, -0.04f, -0.4f, 359.95f, 359.5f, 1e6f, -1e6f, 3e9f, 1e30f, 1e-30f, INFINITY, -INFINITY, NAN}) {
+    for (float value :
+         {0.0f, -0.0f, -0.04f, -0.4f, 359.95f, 359.5f, 1e6f, -1e6f, 3e9f, 1e30f, 1e-30f, INFINITY, -INFINITY, NAN}) {
         ExpectSame(128, "%.0f,%.1f", value, value);
     }
     ExpectSame(128, "%.1f", 0.1);  // Doubles that aren't floats.

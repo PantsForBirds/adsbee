@@ -1,5 +1,5 @@
-// Aircraft reports on the 1421's console (common/comms/comms_reporting.cpp) with a simulated UART: a round goes out in short
-// passes of the main loop, never waits for the UART and reports every aircraft once.
+// Aircraft reports on the 1421's console (common/comms/comms_reporting.cpp) with a simulated UART: a round goes out in
+// short passes of the main loop, never waits for the UART and reports every aircraft once.
 
 #include <algorithm>
 #include <functional>
@@ -9,8 +9,8 @@
 
 #include "adsbee.hh"
 #include "comms.hh"
-#include "mavlink_utils.hh"
 #include "gtest/gtest.h"
+#include "mavlink_utils.hh"
 
 ADSBee adsbee;
 CommsManager comms_manager;
@@ -24,7 +24,9 @@ constexpr Protocol kProtocols[] = {SettingsManager::kCSBee, SettingsManager::kMA
                                    SettingsManager::kGDL90, SettingsManager::kAircraftJSON, SettingsManager::kASTERIX};
 
 // Addresses without the bytes that GDL90 escapes.
-uint32_t Address(int i) { return 0xA10101 + (static_cast<uint32_t>(i / 100) << 16) + static_cast<uint32_t>(i % 100) * 0x0101; }
+uint32_t Address(int i) {
+    return 0xA10101 + (static_cast<uint32_t>(i / 100) << 16) + static_cast<uint32_t>(i % 100) * 0x0101;
+}
 
 void AddAircraft(int i) {
     ModeSAircraft aircraft(Address(i));
@@ -36,9 +38,9 @@ void AddAircraft(int i) {
     aircraft.direction_deg = static_cast<float>(i % 360);
     aircraft.last_message_timestamp_ms = aircraft.last_position_update_ms = 100000;
     aircraft.last_velocity_update_ms = aircraft.last_track_update_timestamp_ms = 100000;
-    for (ModeSAircraft::BitFlag flag :
-         {ModeSAircraft::kBitFlagIsAirborne, ModeSAircraft::kBitFlagBaroAltitudeValid, ModeSAircraft::kBitFlagPositionValid,
-          ModeSAircraft::kBitFlagDirectionValid, ModeSAircraft::kBitFlagHorizontalSpeedValid}) {
+    for (ModeSAircraft::BitFlag flag : {ModeSAircraft::kBitFlagIsAirborne, ModeSAircraft::kBitFlagBaroAltitudeValid,
+                                        ModeSAircraft::kBitFlagPositionValid, ModeSAircraft::kBitFlagDirectionValid,
+                                        ModeSAircraft::kBitFlagHorizontalSpeedValid}) {
         aircraft.WriteBitFlag(flag, true);
     }
     adsbee.aircraft_dictionary.dict.emplace(aircraft.GetUID(), aircraft);
@@ -51,7 +53,8 @@ void RemoveAircraft(int i) {
 // How often an aircraft is in a report.
 int TimesReported(const std::string& report, Protocol protocol, int i) {
     const uint32_t address = Address(i);
-    const char bytes[] = {static_cast<char>(address >> 16), static_cast<char>(address >> 8), static_cast<char>(address)};
+    const char bytes[] = {static_cast<char>(address >> 16), static_cast<char>(address >> 8),
+                          static_cast<char>(address)};
     std::string key;
     char text[24];
     switch (protocol) {
@@ -113,16 +116,25 @@ void ExpectOneRound(const std::string& report, Protocol protocol) {
     ASSERT_FALSE(kinds.empty());
     int first = -1, last = -1, aircraft = 0;
     switch (protocol) {
-        case SettingsManager::kCSBee: aircraft = 'A', last = 'S'; break;
+        case SettingsManager::kCSBee:
+            aircraft = 'A', last = 'S';
+            break;
         case SettingsManager::kMAVLINK1:
-            first = MAVLINK_MSG_ID_HEARTBEAT, aircraft = MAVLINK_MSG_ID_ADSB_VEHICLE, last = MAVLINK_MSG_ID_REQUEST_DATA_STREAM;
+            first = MAVLINK_MSG_ID_HEARTBEAT, aircraft = MAVLINK_MSG_ID_ADSB_VEHICLE,
+            last = MAVLINK_MSG_ID_REQUEST_DATA_STREAM;
             break;
         case SettingsManager::kMAVLINK2:
-            first = MAVLINK_MSG_ID_HEARTBEAT, aircraft = MAVLINK_MSG_ID_ADSB_VEHICLE, last = MAVLINK_MSG_ID_MESSAGE_INTERVAL;
+            first = MAVLINK_MSG_ID_HEARTBEAT, aircraft = MAVLINK_MSG_ID_ADSB_VEHICLE,
+            last = MAVLINK_MSG_ID_MESSAGE_INTERVAL;
             break;
-        case SettingsManager::kGDL90: first = 0, aircraft = 20; break;
-        case SettingsManager::kASTERIX: first = 23, aircraft = 21; break;
-        default: aircraft = '"';
+        case SettingsManager::kGDL90:
+            first = 0, aircraft = 20;
+            break;
+        case SettingsManager::kASTERIX:
+            first = 23, aircraft = 21;
+            break;
+        default:
+            aircraft = '"';
     }
     if (first >= 0) EXPECT_EQ(kinds.front(), first);
     if (last >= 0) EXPECT_EQ(kinds.back(), last);
@@ -228,7 +240,8 @@ TEST_P(ReportRounds, NeverWaitsAndKeepsPassesShort) {
         // Room for the longest console answers stays free.
         EXPECT_LE(comms_manager.most_queued, ReportPacing::kTxRingBytes / 2) << baud;
         ExpectOneRound(comms_manager.sent, GetParam());
-        for (int i = 0; i < 400; i++) ASSERT_EQ(TimesReported(comms_manager.sent, GetParam(), i), 1) << i << " at " << baud;
+        for (int i = 0; i < 400; i++)
+            ASSERT_EQ(TimesReported(comms_manager.sent, GetParam(), i), 1) << i << " at " << baud;
     }
 }
 
@@ -257,7 +270,9 @@ TEST_P(ReportRounds, OneRoundASecondOrBackToBack) {
             EXPECT_NEAR(static_cast<double>(mean_us), 1e6, 6e4) << baud;
         } else {
             // The line is busy all the time: a round takes as long as its bytes.
-            EXPECT_NEAR(static_cast<double>(mean_us), static_cast<double>(std::max<uint64_t>(line_us, 1000000)), 0.12 * static_cast<double>(line_us)) << baud;
+            EXPECT_NEAR(static_cast<double>(mean_us), static_cast<double>(std::max<uint64_t>(line_us, 1000000)),
+                        0.12 * static_cast<double>(line_us))
+                << baud;
         }
         EXPECT_EQ(comms_manager.waits, 0u);
     }
@@ -274,7 +289,8 @@ TEST_P(ReportRounds, ListChangesDuringARound) {
             RemoveAircraft(i);
             removed.emplace(i, comms_manager.sent.size());
         }
-        if (pass % 5 == 2 && pass < 400 && adsbee.aircraft_dictionary.dict.size() < 390) AddAircraft(300 + (pass / 5) % 100);
+        if (pass % 5 == 2 && pass < 400 && adsbee.aircraft_dictionary.dict.size() < 390)
+            AddAircraft(300 + (pass / 5) % 100);
         if (pass % 5 == 3) {  // Gone and back.
             const int back = (pass * 11) % 300;
             if (!removed.count(back)) {
@@ -289,14 +305,16 @@ TEST_P(ReportRounds, ListChangesDuringARound) {
         const int times = TimesReported(first, GetParam(), i);
         if (removed.count(i)) {
             // ASTERIX aircraft may wait in the block that is being filled.
-            const size_t slack = GetParam() == SettingsManager::kASTERIX ? CommsManager::kASTERIXDataBlockMaxLenBytes : 0;
+            const size_t slack =
+                GetParam() == SettingsManager::kASTERIX ? CommsManager::kASTERIXDataBlockMaxLenBytes : 0;
             EXPECT_LE(times, 1) << i;
             EXPECT_EQ(TimesReported(first.substr(std::min(first.size(), removed[i] + slack)), GetParam(), i), 0) << i;
         } else {
             EXPECT_EQ(times, 1) << i;
         }
     }
-    for (int i = 300; i < 400; i++) EXPECT_EQ(TimesReported(first, GetParam(), i), 0) << "new aircraft wait for the next round";
+    for (int i = 300; i < 400; i++)
+        EXPECT_EQ(TimesReported(first, GetParam(), i), 0) << "new aircraft wait for the next round";
     ExpectOneRound(first, GetParam());
 
     // The next round has exactly the list as it is now.
@@ -311,7 +329,8 @@ TEST_P(ReportRounds, ListChangesDuringARound) {
 
 TEST_P(ReportRounds, ProtocolChangesDuringARound) {
     const std::string whole = WholeReport(120);
-    for (Protocol other : {SettingsManager::kNoReports, SettingsManager::kRaw, SettingsManager::kCSBee, SettingsManager::kASTERIX}) {
+    for (Protocol other :
+         {SettingsManager::kNoReports, SettingsManager::kRaw, SettingsManager::kCSBee, SettingsManager::kASTERIX}) {
         if (other == GetParam()) continue;
         Reset();
         for (int i = 0; i < 120; i++) AddAircraft(i);

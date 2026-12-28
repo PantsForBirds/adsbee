@@ -1,7 +1,7 @@
 #pragma once
 
-// The 1421's CommsManager with the real reporting functions and a simulated console UART: a TX ring that empties at a baud
-// rate. A report that would have to wait for room, as iface_write() does, is counted.
+// The 1421's CommsManager with the real reporting functions and a simulated console UART: a TX ring that empties at a
+// baud rate. A report that would have to wait for room, as iface_write() does, is counted.
 
 #include <cinttypes>
 #include <cstdio>
@@ -19,9 +19,9 @@ class CommsManager {
 
     // Test side.
     std::string sent;
-    uint32_t baud = 0;           // 0: the ring is always empty.
-    uint32_t cost_us = 0;        // Time to write one report.
-    uint32_t waits = 0;          // Reports that found no room.
+    uint32_t baud = 0;     // 0: the ring is always empty.
+    uint32_t cost_us = 0;  // Time to write one report.
+    uint32_t waits = 0;    // Reports that found no room.
     uint32_t sends = 0;
     uint16_t most_queued = 0;
     std::string log;
@@ -51,7 +51,8 @@ class CommsManager {
     }
     void StartOrGoOn(SettingsManager::ReportingProtocol protocol) {
         uint8_t buf[sizeof(CompositeArray::RawPackets::Header)];
-        CompositeArray::RawPackets none = CompositeArray::PackRawPacketsBuffer(buf, sizeof(buf), nullptr, nullptr, nullptr);
+        CompositeArray::RawPackets none =
+            CompositeArray::PackRawPacketsBuffer(buf, sizeof(buf), nullptr, nullptr, nullptr);
         ReportSinkInfo sink = {SettingsManager::kConsole, protocol};
         UpdateReporting(&sink, 1, &none);
     }
@@ -106,13 +107,13 @@ class CommsManager {
 
 extern CommsManager comms_manager;
 
-#define HOST_LOG(tag, format, ...)                                              \
-    do {                                                                        \
-        char line[300];                                                         \
+#define HOST_LOG(tag, format, ...)                                                     \
+    do {                                                                               \
+        char line[300];                                                                \
         snprintf(line, sizeof(line), tag ": " format "\n" __VA_OPT__(, ) __VA_ARGS__); \
-        comms_manager.log += line;                                              \
+        comms_manager.log += line;                                                     \
     } while (0)
-#define CONSOLE_INFO(tag, format, ...) HOST_LOG(tag, format __VA_OPT__(, ) __VA_ARGS__)
+#define CONSOLE_INFO(tag, format, ...)    HOST_LOG(tag, format __VA_OPT__(, ) __VA_ARGS__)
 #define CONSOLE_WARNING(tag, format, ...) HOST_LOG(tag, format __VA_OPT__(, ) __VA_ARGS__)
-#define CONSOLE_ERROR(tag, format, ...) HOST_LOG(tag, format __VA_OPT__(, ) __VA_ARGS__)
-#define CONSOLE_PRINTF(format, ...) printf(format __VA_OPT__(, ) __VA_ARGS__)
+#define CONSOLE_ERROR(tag, format, ...)   HOST_LOG(tag, format __VA_OPT__(, ) __VA_ARGS__)
+#define CONSOLE_PRINTF(format, ...)       printf(format __VA_OPT__(, ) __VA_ARGS__)
