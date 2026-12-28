@@ -11,11 +11,14 @@ static constexpr uint32_t kCSBeeReportingIntervalMs = 1000;
 static constexpr uint32_t kGDL90ReportingIntervalMs = 1000;
 static constexpr uint32_t kAircraftJSONReportingIntervalMs = 1000;
 static constexpr uint32_t kASTERIXReportingIntervalMs = 1000;
-static constexpr uint32_t kCSBeeChunkBudgetMs = 50;        // Max wall time per ReportCSBee invocation.
-static constexpr uint32_t kMAVLINKChunkBudgetMs = 50;      // Max wall time per ReportMAVLINK invocation.
-static constexpr uint32_t kGDL90ChunkBudgetMs = 50;        // Max wall time per ReportGDL90 invocation.
-static constexpr uint32_t kAircraftJSONChunkBudgetMs = 50;  // Max wall time per ReportAircraftJSON invocation.
-static constexpr uint32_t kASTERIXChunkBudgetMs = 50;       // Max wall time per ReportASTERIX invocation.
+// Aircraft reports go out in passes: each Report* call takes the aircraft that fit into this time, and the next call goes
+// on from there.
+#ifdef ON_TI
+// The 1421's main loop also empties the LR2021's receive FIFO, which overflows within about 2 ms in dense traffic.
+static constexpr uint32_t kReportPassBudgetUs = 500;
+#else
+static constexpr uint32_t kReportPassBudgetUs = 50000;
+#endif
 // Largest ASTERIX data block, small enough for one UDP datagram on a tunnel with a reduced MTU.
 static constexpr uint16_t kASTERIXDataBlockMaxLenBytes = 1024;
 // Shared UID snapshot capacity — one array serves all periodic reporting protocols.
@@ -70,6 +73,20 @@ struct ReportFailureTally {
  */
 bool SendBufToSinks(const ReportSink* sinks, uint16_t num_sinks, const char* buf, uint16_t buf_len,
                     ReportFailureTally& tally, uint16_t num_msgs = 1, uint32_t uid = 0);
+
+/**
+ * True if a pass may start. Platforms that drop what an interface can't take never wait. The 1421 waits for room in its
+ * console buffer (HasRoomForReports()): a report the baud rate can't carry within a second takes longer, but is complete.
+ */
+bool ReportPassMayStart() const;
+
+/**
+ * True if a pass must end before its next aircraft. A pass takes at least one, so a round always gets on and its header,
+ * sent before the first aircraft, goes out once.
+ * @param[in] pass_start_us When the pass started.
+ * @param[in] num_aircraft Aircraft it has taken so far.
+ */
+bool ReportPassIsOver(uint64_t pass_start_us, uint16_t num_aircraft) const;
 
 // Reporting Functions
 /**

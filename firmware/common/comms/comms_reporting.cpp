@@ -653,14 +653,28 @@ bool CommsManager::ReportBeast(const ReportSinkInfo* sinks, uint16_t num_sinks,
     return ret;
 }
 
+bool CommsManager::ReportPassMayStart() const {
+#ifdef ON_TI
+    return HasRoomForReports();
+#else
+    return true;
+#endif
+}
+
+bool CommsManager::ReportPassIsOver(uint64_t pass_start_us, uint16_t num_aircraft) const {
+    if (num_aircraft == 0) return false;
+    return get_time_since_boot_us() - pass_start_us >= kReportPassBudgetUs || !ReportPassMayStart();
+}
+
 bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
     bool ret = true;
+    if (!ReportPassMayStart()) return ret;
 
-    // Process aircraft within the time budget.
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = csbee_report_uid_index_;
+    const uint64_t pass_start_us = get_time_since_boot_us();
     while (csbee_report_uid_index_ < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kCSBeeChunkBudgetMs) {
-            return ret;  // Budget exhausted; resume on next UpdateReporting tick.
+        if (ReportPassIsOver(pass_start_us, csbee_report_uid_index_ - first_uid_index)) {
+            return ret;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[csbee_report_uid_index_++];
@@ -759,6 +773,8 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
 #else
     static_assert(MAVLINK_COMM_NUM_BUFFERS >= SettingsManager::kNumSerialInterfaces);
 #endif
+    if (!ReportPassMayStart()) return true;
+
     // Always refresh the protocol version before any send (idempotent).
     for (uint16_t i = 0; i < num_sinks; i++) {
         mavlink_set_proto_version(sinks[i], mavlink_version);
@@ -773,10 +789,11 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
     }
 
     // Send an ADSB_VEHICLE message for each aircraft within the time budget.
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = uid_index;
+    const uint64_t pass_start_us = get_time_since_boot_us();
     while (uid_index < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kMAVLINKChunkBudgetMs) {
-            return true;  // Budget exhausted; resume on next UpdateReporting tick.
+        if (ReportPassIsOver(pass_start_us, uid_index - first_uid_index)) {
+            return true;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[uid_index++];
@@ -839,6 +856,7 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
 
 bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
     bool ret = true;
+    if (!ReportPassMayStart()) return ret;
 
     uint8_t buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
     uint16_t msg_len;
@@ -897,13 +915,11 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
     }
 
     // Send a traffic report for each aircraft within the time budget.
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = gdl90_report_uid_index_;
+    const uint64_t pass_start_us = get_time_since_boot_us();
     while (gdl90_report_uid_index_ < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kGDL90ChunkBudgetMs) {
-            // Not an error: chunking is the normal pacing mechanism. A round that genuinely overruns
-            // the reporting interval is caught once per round by gdl90_overrun_reported_ in
-            // UpdateReporting.
-            return ret;  // Budget exhausted; resume on next UpdateReporting tick.
+        if (ReportPassIsOver(pass_start_us, gdl90_report_uid_index_ - first_uid_index)) {
+            return ret;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[gdl90_report_uid_index_++];
@@ -957,14 +973,13 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
 
 bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
     bool ret = true;
+    if (!ReportPassMayStart()) return ret;
 
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = aircraftjson_report_uid_index_;
+    const uint64_t pass_start_us = get_time_since_boot_us();
     while (aircraftjson_report_uid_index_ < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kAircraftJSONChunkBudgetMs) {
-            // Not an error: chunking is the normal pacing mechanism. A round that genuinely overruns
-            // the reporting interval is caught once per round by aircraftjson_overrun_reported_ in
-            // UpdateReporting.
-            return ret;  // Budget exhausted; resume on next UpdateReporting tick.
+        if (ReportPassIsOver(pass_start_us, aircraftjson_report_uid_index_ - first_uid_index)) {
+            return ret;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[aircraftjson_report_uid_index_++];
@@ -1038,6 +1053,7 @@ static ASTERIXReporter::Clock GetASTERIXClock() {
 
 bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
     bool ret = true;
+    if (!ReportPassMayStart()) return ret;
     uint8_t (&block)[kASTERIXDataBlockMaxLenBytes] = ReportScratch<uint8_t, kASTERIXDataBlockMaxLenBytes>();
     static bool track_numbering_restarted = true;  // Only the first status report after boot says so.
 
@@ -1084,10 +1100,16 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
         track_numbering_restarted = false;
     }
 
-    // CAT021 records batched into blocks. A block goes out when full and before returning, so no record waits for
-    // the next tick.
+    // CAT021 records batched into blocks. A block goes out when full and at the end of the round. Where other sinks may
+    // use the scratch buffer before the next pass, it also goes out at the end of a pass.
+#ifdef ON_TI
+    static_assert(kReportsOnOneSink, "Other sinks would overwrite the block between passes.");
+    static uint16_t block_len, num_records;
+    if (asterix_report_uid_index_ == 0) block_len = num_records = 0;
+#else
     uint16_t block_len = 0;
     uint16_t num_records = 0;
+#endif
     auto flush = [&]() {
         if (num_records > 0) {
             ASTERIXReporter::FinishDataBlock(block, block_len);
@@ -1097,11 +1119,14 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
         num_records = 0;
     };
 
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = asterix_report_uid_index_;
+    const uint64_t pass_start_us = get_time_since_boot_us();
     while (asterix_report_uid_index_ < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kASTERIXChunkBudgetMs) {
+        if (ReportPassIsOver(pass_start_us, asterix_report_uid_index_ - first_uid_index)) {
+#ifndef ON_TI
             flush();
-            return ret;  // Budget exhausted; resume on next UpdateReporting tick.
+#endif
+            return ret;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[asterix_report_uid_index_++];
