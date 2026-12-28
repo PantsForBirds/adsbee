@@ -634,13 +634,13 @@ CPP_AT_CALLBACK(CommsManager::ATRxStatsCallback) {
             CPP_AT_PRINTF(
                 "lr_version=0x%04X,rssi_patch=%s,chain_rssi=%s,rssi_missing=%lu,rssi_chain=%lu,rssi_realigns=%lu,"
                 "mlat_timed_sweeps=%lu,mlat_timed_requests=%lu,mlat_timed_late=%lu,mlat_held_requests=%lu,"
-                "fifo_shifts=%lu\r\n",
+                "fifo_shifts=%lu,frontend_calib=%s\r\n",
                 adsbee.lr2021.chip_version(), kRssiPatchStateStrs[static_cast<uint8_t>(adsbee.lr2021.rssi_patch_state())],
                 adsbee.lr2021.chain_rssi_ok() ? "OK" : "OFF", (unsigned long)adsbee.lr2021_rssi_missing_count,
                 (unsigned long)adsbee.lr2021_rssi_chain_count, (unsigned long)adsbee.lr2021_rssi_levels().realign_count,
                 (unsigned long)adsbee.mlat_timed_sweeps, (unsigned long)adsbee.lr2021.mlat_timed_requests,
                 (unsigned long)adsbee.lr2021.mlat_timed_late, (unsigned long)adsbee.lr2021.mlat_held_requests,
-                (unsigned long)adsbee.lr2021_fifo_shift_count);
+                (unsigned long)adsbee.lr2021_fifo_shift_count, adsbee.lr2021.receiver_calibrated() ? "OK" : "FAILED");
             CPP_AT_SILENT_SUCCESS();
             break;
         }
@@ -1820,7 +1820,9 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "timed level request; mlat_timed_requests / mlat_timed_late = those requests the timer "
                     "sent / left to the main loop; mlat_held_requests = level requests timed again for a sync edge "
                     "too young when the request was due; fifo_shifts = times packets were found shifted in the RX "
-                    "FIFO, which was then flushed (counted in fifo_resyncs too)."
+                    "FIFO, which was then flushed (counted in fifo_resyncs too); frontend_calib = FAILED when the last "
+                    "receiver setup went without the LR2021's front end calibration (strong signals can spoil it): "
+                    "reception still works."
                     "\r\n\tAT+RX_STATS=RESET\r\n\t"
                     "Reset all Rx stats counters.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATRxStatsCallback, comms_manager)},

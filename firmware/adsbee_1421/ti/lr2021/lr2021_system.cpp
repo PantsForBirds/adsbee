@@ -1264,6 +1264,26 @@ bool LR2021::CalibFe(uint16_t freq1, uint16_t freq2, uint16_t freq3) {
     return last_stat_.command_status == CommandStatus::kOk;
 }
 
+bool LR2021::CalibrateReceiver(uint16_t freq) {
+    if (!CalibFe(freq) || !ReadLastCommandStatus("LR2021::CalibrateReceiver")) {
+        return false;
+    }
+    return last_stat_.command_status == CommandStatus::kOk || last_stat_.command_status == CommandStatus::kFail;
+}
+
+bool LR2021::CheckReceiverCalibrated() {
+    ErrorsRsp errors;
+    if (!GetErrors(&errors)) {
+        return false;
+    }
+    receiver_calibrated_ = !(errors.error_flags & kErrorNoFrontEndCalibration);
+    if (!receiver_calibrated_) {
+        CONSOLE_WARNING("LR2021", "Receiving without front end calibration (errors 0x%04x). A strong signal can spoil it.",
+                        errors.error_flags);
+    }
+    return true;
+}
+
 /**
  * SetSleep (opcode 0x0127, 3 bytes)
  *
