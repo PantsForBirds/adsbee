@@ -5,6 +5,7 @@
 #include "cpu_utils.hh"
 #include "gnss_interface.hh"
 #include "hal.hh"
+#include "health_string.hh"
 
 extern CPUMonitor core_0_monitor;
 extern CPUMonitor core_1_monitor;
@@ -54,6 +55,7 @@ bool ESP32::Update() {
     if (esp32.Read(ObjectDictionary::Address::kAddrDeviceStatus, device_status)) {
         // We only update the device_status vars exposed publicly here. Other reads of device_status are for
         // internal use only.
+        health_monitor.AddESP32Status(get_time_since_boot_ms(), device_status);
         num_queued_log_messages = device_status.num_queued_log_messages;
         queued_log_messages_packed_size_bytes = device_status.queued_log_messages_packed_size_bytes;
         num_queued_sc_command_requests = device_status.num_queued_sc_command_requests;

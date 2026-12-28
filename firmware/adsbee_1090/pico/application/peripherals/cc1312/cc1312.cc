@@ -6,6 +6,7 @@
 #include "cpu_utils.hh"
 #include "crc.hh"  // For IEEE 802.3 CRC32 calculation.
 #include "hal.hh"
+#include "health_string.hh"
 
 const CC1312::SPIPeripheralConfig kDefaultSPIPeripheralConfig;  // use defaults
 const CC1312::SPIPeripheralConfig kBootloaderSPIPeripheralConfig = {
@@ -122,6 +123,7 @@ bool CC1312::Update() {
     if (adsbee.subg_radio.Read(ObjectDictionary::Address::kAddrDeviceStatus, device_status)) {
         // We only update the device_status vars exposed publicly here. Other reads of device_status are for
         // internal use only.
+        health_monitor.AddSubGStatus(last_poll_timestamp_ms_, device_status.timestamp_ms);
         num_queued_log_messages = device_status.num_queued_log_messages;
         queued_log_messages_packed_size_bytes = device_status.queued_log_messages_packed_size_bytes;
         num_queued_sc_command_requests = device_status.num_queued_sc_command_requests;

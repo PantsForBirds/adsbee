@@ -5,6 +5,7 @@
 #include "adsbee.hh"
 #include "comms.hh"
 #include "hard_fault.hh"
+#include "health_string.hh"
 #include "core1.hh"  // Functions for runningon core1.
 #include "cpu_utils.hh"
 #include "eeprom.hh"
@@ -69,6 +70,7 @@ ModeSPacketDecoder decoder = ModeSPacketDecoder({.enable_1090_error_correction =
 
 int main() {
     HardFault::Init();  // First: keep the record of a HardFault before this boot.
+    InitHealth();
     RAMMonitor::PaintCore0Stack();
     bi_decl(bi_program_description("ADSBee 1090 ADSB Receiver"));
     adsbee.aircraft_dictionary.SetAddressParityCorrection(kEnable1090ErrorCorrection);
@@ -287,6 +289,7 @@ int main() {
                  get_time_since_boot_ms() - esp32_last_successful_comms_ms > kESP32CommsLostTimeoutMs) {
             CONSOLE_ERROR("main", "ESP32 SPI communication lost for >%ums. Cycling enable pin.",
                           kESP32CommsLostTimeoutMs);
+            health_monitor.AddESP32PowerCycle();
             esp32.SetEnable(false);
             sleep_ms(200);
             esp32.SetEnable(true);

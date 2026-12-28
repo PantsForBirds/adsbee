@@ -438,6 +438,11 @@ class CommsManager {
     void UpdateFeedMetrics();
 
     /**
+     * Updates the network and feed fields of the status that the RP2040 polls, for AT+HS?.
+     */
+    void UpdateHealthStatus();
+
+    /**
      * Adds a WiFi client to the WiFi client list. Takes both an IP and a MAC address because this is when the IP
      * address is assigned, and the MAC address will be needed for removing the client later.
      * @param[in] client_ip IP address of the new client.
@@ -489,6 +494,7 @@ class CommsManager {
     bool wifi_sta_has_ip6_ = false;  // Global or unique local IPv6 address assigned.
     uint32_t wifi_sta_connected_timestamp_ms_ = 0;  // This will loop every 49.7 days or so.
 
+    uint32_t feed_dropped_last_[SettingsManager::Settings::kMaxNumFeeds] = {0};  // At the last UpdateHealthStatus().
     uint16_t feed_mps_counter_[SettingsManager::Settings::kMaxNumFeeds] = {0};
     uint32_t feed_mps_last_update_timestamp_ms_ = 0;
     int feed_sock_[SettingsManager::Settings::kMaxNumFeeds] = {0};
