@@ -425,6 +425,9 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
     if (!SetOokClockRecovery(df17_mode ? LR2021OokAdsb::kDF17ClockRecovery : LR2021OokAdsb::kModeSClockRecovery)) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetOokClockRecovery");
     }
+    if (!SetOokDetectionThreshold(LR2021OokAdsb::kDetectionThresholdDbm)) {
+        return SequenceStepFailed("LR2021::SetOokADSB", "SetOokDetectionThreshold");
+    }
     // Set up the FIFO. The high threshold doubles as the IRQ-paced drain valve: kIrqRxFifo latches
     // (and the DIO6 IRQ line rises) only once 11 whole packets have accumulated, i.e. only when the
     // main loop's routine level-read sweep is falling behind. The loop drain does NOT gate on this

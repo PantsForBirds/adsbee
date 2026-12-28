@@ -1337,6 +1337,14 @@ class LR2021 {
     bool SetOokClockRecovery(LR2021OokAdsb::OokClockRecovery clock_recovery);
 
     /**
+     * Overrides the OOK detection threshold that the chip computes in SetOokModulationParams(), so call it after that.
+     * See LR2021OokAdsb::kDetectionThresholdDbm.
+     * @retval true   Device acknowledged with CMD_OK.
+     * @retval false  Transfer failed or device returned an error status.
+     */
+    bool SetOokDetectionThreshold(int8_t threshold_dbm);
+
+    /**
      * Configures Ook whitening. A polynom of 0 disables whitening.
      */
     bool SetOokWhiteningParams(uint8_t bit_idx, uint16_t polynom, uint16_t init);
