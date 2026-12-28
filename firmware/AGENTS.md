@@ -49,6 +49,8 @@ contents), and the footer's `Document Version` must match the newest revision na
 - The footer's `Firmware Version` names only a stable firmware version (a tag without `-rc`) or the next stable we
   expect to release, never a release candidate: e.g. `0.4.0`, not `0.4.0-rc4`. The same goes for screenshots in a
   datasheet: no RC version may show in them.
+- Put drawings in as PNG (300 dpi or more). LibreOffice, which makes the PDFs, leaves an EMF pasted from Affinity in Word
+  on a Mac blank. `word/check_export.py` checks each exported PDF for lost pictures and text before CI commits it.
 
 ## Project Summary
 
