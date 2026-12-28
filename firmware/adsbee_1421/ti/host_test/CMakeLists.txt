@@ -141,6 +141,14 @@ target_include_directories(lr2021_drain_test PRIVATE
 )
 gtest_discover_tests(lr2021_drain_test DISCOVERY_TIMEOUT 10 PROPERTIES TIMEOUT 30)
 
+# CcfgBootloader (AT+BOOTLOADER_PIN) tests, without googletest.
+add_executable(ccfg_bootloader_test ccfg_bootloader_test.cc)
+target_include_directories(ccfg_bootloader_test PRIVATE ${ADSBEE_1421_TI_DIR}/settings)
+add_test(NAME ccfg_bootloader_test COMMAND ccfg_bootloader_test)
+if(ADSBEE_1421_CCFG_BIN)
+    add_test(NAME ccfg_bootloader_built_image_test COMMAND ccfg_bootloader_test ${ADSBEE_1421_CCFG_BIN})
+endif()
+
 # The console's aircraft reports: the real reporting functions and aircraft dictionary on a simulated UART (report_rounds/).
 set(OPENDRONEID_DIR "${ADSBEE_MODULES_DIR}/opendroneid-core-c/libopendroneid")
 enable_language(C)
@@ -212,11 +220,3 @@ target_include_directories(report_rounds_test PRIVATE
     ${OPENDRONEID_DIR}
 )
 gtest_discover_tests(report_rounds_test DISCOVERY_TIMEOUT 10 PROPERTIES TIMEOUT 60)
-
-# CcfgBootloader (AT+BOOTLOADER_PIN) tests, without googletest.
-add_executable(ccfg_bootloader_test ccfg_bootloader_test.cc)
-target_include_directories(ccfg_bootloader_test PRIVATE ${ADSBEE_1421_TI_DIR}/settings)
-add_test(NAME ccfg_bootloader_test COMMAND ccfg_bootloader_test)
-if(ADSBEE_1421_CCFG_BIN)
-    add_test(NAME ccfg_bootloader_built_image_test COMMAND ccfg_bootloader_test ${ADSBEE_1421_CCFG_BIN})
-endif()
