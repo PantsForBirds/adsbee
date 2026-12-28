@@ -135,6 +135,15 @@ bool SettingsManager::Sanitize() {
     changed |= SanitizeString(settings.swarm_server, sizeof(settings.swarm_server), "swarm_server");
     changed |= SanitizeString(settings.swarm_token, sizeof(settings.swarm_token), "swarm_token");
 
+    // Older firmware stored any watchdog timeout, 10 s by default.
+    uint32_t watchdog_timeout_sec = Settings::ClampWatchdogTimeoutSec(settings.watchdog_timeout_sec);
+    if (watchdog_timeout_sec != settings.watchdog_timeout_sec) {
+        CONSOLE_WARNING("SettingsManager::Sanitize", "Watchdog timeout %lu s out of range, setting it to %lu s.",
+                        (unsigned long)settings.watchdog_timeout_sec, (unsigned long)watchdog_timeout_sec);
+        settings.watchdog_timeout_sec = watchdog_timeout_sec;
+        changed = true;
+    }
+
     // Baud rate 0 is invalid on hardware UARTs (but normal for the USB console).
     if (settings.baud_rates[SerialInterface::kCommsUART] == 0) {
         CONSOLE_ERROR("SettingsManager::Sanitize", "Comms UART baud rate is 0, resetting to %lu.",
