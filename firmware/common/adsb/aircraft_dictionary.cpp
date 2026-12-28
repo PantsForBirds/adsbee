@@ -1444,6 +1444,9 @@ bool UATAircraft::ApplyUATADSBAuxiliaryStateVector(
 
 void AircraftDictionary::Init() {
     dict.clear();  // Remove all aircraft from the unordered map.
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    evicted_addresses_.Clear();
+#endif
 }
 
 uint32_t AircraftDictionary::TakeOverflowEvictionsToLog(uint32_t timestamp_ms) {
@@ -1459,9 +1462,12 @@ uint32_t AircraftDictionary::TakeOverflowEvictionsToLog(uint32_t timestamp_ms) {
 }
 
 void AircraftDictionary::Update(uint32_t timestamp_ms) {
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    evicted_addresses_.RemoveExpired(timestamp_ms);
+#endif
     uint32_t evictions = TakeOverflowEvictionsToLog(timestamp_ms);
     if (evictions > 0) {
-        CONSOLE_ERROR("AircraftDictionary", "Aircraft dictionary full (%u aircraft): removed %u oldest to make room.",
+        CONSOLE_ERROR("AircraftDictionary", "Aircraft dictionary full (%u aircraft): removed %u to make room.",
                       (unsigned)kMaxNumAircraft, (unsigned)evictions);
     }
 
@@ -2029,6 +2035,17 @@ bool AircraftDictionary::IngestDecodedModeSPacket(DecodedModeSPacket& packet) {
     // Check validity and record stats.
     int16_t source = packet.raw.source;
 
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    if (packet.is_address_parity && !packet.is_valid && !ContainsAircraft(packet.icao_address) &&
+        evicted_addresses_.Refresh(packet.icao_address, get_time_since_boot_ms())) {
+        packet.is_valid = true;
+        if (dict.size() >= kMaxNumAircraft) {
+            // Forwarded, but the aircraft doesn't push another one out again.
+            packet.raw.flags |= RawModeSPacket::kFlagSkipAircraftDictionary;
+        }
+    }
+#endif
+
     if (packet.is_valid && packet.num_corrected_bits > 0) {
         if (!AcceptCorrectedExtendedSquitter(packet)) {
             packet.is_valid = false;  // Not forwarded either.
@@ -2376,9 +2393,10 @@ bool AircraftDictionary::IngestModeSADSBPacket(const ModeSADSBPacket& packet) {
             uid = other_uid;
         }
     }
+    last_extended_squitter_timestamp_ms_ = packet.raw.GetTimestampMs();
     ModeSAircraft* aircraft_ptr = GetAircraftPtr<ModeSAircraft>(uid);
     if (aircraft_ptr == nullptr) {
-        // This should never happen, since the aircraft dictionary will automatically remove the oldest aircraft to make
+        // This should never happen, since the aircraft dictionary will automatically remove an aircraft to make
         // space for a new one if full.
         CONSOLE_ERROR("AircraftDictionary::IngestModeSADSBPacket",
                       "Unable to find or create new aircraft with ICAO address 0x%lx in dictionary.\r\n", icao_address);
@@ -2712,20 +2730,33 @@ bool AircraftDictionary::RemoveOldestAircraft() {
     if (dict.empty()) {
         return false;
     }
+    // The lowest rank goes: first by having a position, then by the time of the last message.
+    uint64_t lowest_rank = UINT64_MAX;
+    auto rank = [this, &lowest_rank](const auto& aircraft) -> uint64_t {
+        using T = std::decay_t<decltype(aircraft)>;
+        if (aircraft.last_message_timestamp_ms >= lowest_rank) return lowest_rank;  // Can't be lower.
+        bool has_position = aircraft.HasBitFlag(T::kBitFlagPositionValid);
+        if constexpr (std::is_same_v<T, ModeSAircraft>) {
+            has_position = has_position || aircraft.AwaitsPosition(last_extended_squitter_timestamp_ms_);
+        }
+        return static_cast<uint64_t>(has_position) << 32 | aircraft.last_message_timestamp_ms;
+    };
     auto oldest_it = dict.begin();
-    uint32_t oldest_timestamp = std::visit(
-        [](Aircraft& aircraft) -> uint32_t { return aircraft.last_message_timestamp_ms; }, oldest_it->second);
-    for (auto it = std::next(oldest_it); it != dict.end(); ++it) {
-        uint32_t ts =
-            std::visit([](Aircraft& aircraft) -> uint32_t { return aircraft.last_message_timestamp_ms; }, it->second);
-        if (ts < oldest_timestamp) {
-            oldest_timestamp = ts;
+    for (auto it = dict.begin(); it != dict.end(); ++it) {
+        const uint64_t it_rank = std::visit(rank, it->second);
+        if (it_rank < lowest_rank) {
+            lowest_rank = it_rank;
             oldest_it = it;
         }
     }
     if (lowest_aircraft_entry == &oldest_it->second) {
         lowest_aircraft_entry = nullptr;
     }
+#ifndef AIRCRAFT_DICTIONARY_TRUST_FORWARDED_ADDRESS_PARITY
+    if (oldest_it->first <= 0xFFFFFF) {  // Mode S with an ICAO address: the UID is the address.
+        evicted_addresses_.Add(oldest_it->first, static_cast<uint32_t>(lowest_rank), get_time_since_boot_ms());
+    }
+#endif
     dict.erase(oldest_it);
     return true;
 }
