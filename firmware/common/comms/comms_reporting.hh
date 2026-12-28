@@ -14,7 +14,7 @@ static constexpr uint32_t kASTERIXReportingIntervalMs = 1000;
 // Aircraft reports go out in passes: each Report* call takes the aircraft that fit into this time, and the next call goes
 // on from there.
 #ifdef ON_TI
-// The 1421's main loop also empties the LR2021's receive FIFO, which overflows within about 2 ms in dense traffic.
+// The 1421's main loop also takes in what the LR2021 receives, whose buffers last about 10 ms in dense traffic.
 static constexpr uint32_t kReportPassBudgetUs = 500;
 #else
 static constexpr uint32_t kReportPassBudgetUs = 50000;
