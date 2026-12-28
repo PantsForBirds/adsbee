@@ -36,17 +36,32 @@ add_library(libgtest SHARED IMPORTED)
 set_target_properties(libgtest PROPERTIES IMPORTED_LOCATION ${ADSBEE_MODULES_DIR}/googletest/build/lib/libgtest.so)
 target_link_libraries(host_test PRIVATE libgtest Threads::Threads)
 
+# The LR2021 driver without its receive path, on fake TI drivers.
+set(LR2021_SOURCES
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_common.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_fifo.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_ll.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_ook.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_regmem.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_system.cpp
+)
+
 target_sources(host_test PRIVATE
     ${ADSBEE_1421_TI_DIR}/packet_decoder.cpp  # DecodeOne() only: Update() needs the SDK (left out ON_HOST).
     ${ADSBEE_1421_TI_DIR}/settings/settings_strs.cpp
+    ${LR2021_SOURCES}
     ${ADSBEE_COMMON_DIR}/adsb/decode_utils.cpp
     ${ADSBEE_COMMON_DIR}/adsb/mode_s_packet.cpp
     ${ADSBEE_COMMON_DIR}/utils/buffer_utils.cpp
     ${ADSBEE_COMMON_DIR}/utils/crc/crc.cpp  # crc32_ieee_802_3 for Settings::IsValid(), and the Mode S CRC.
     ${ADSBEE_COMMON_DIR}/gnss/m10_receiver.cc
     ${ADSBEE_COMMON_DIR}/gnss/ubx.cc
+    test_health_string.cc
     test_led_blink_args.cc
+    test_lr2021_commands.cc
     test_lr2021_drain_state.cc
+    test_lr2021_fifo_align.cc
     test_lr2021_ook_adsb.cc
     test_lr2021_rssi_levels.cc
     test_lr2021_status_tracker.cc
@@ -58,17 +73,24 @@ target_sources(host_test PRIVATE
     test_settings_hash.cc
     test_sync_boot.cc
     test_uplink_tx_budget.cc
+    test_console_input.cc
+    test_watchdog_timeout.cc
 )
-target_compile_definitions(host_test PRIVATE ADSBEE_1421_SYSCFG_DIR="${ADSBEE_1421_TI_DIR}/syscfg")
+target_compile_definitions(host_test PRIVATE
+    ADSBEE_1421_SYSCFG_DIR="${ADSBEE_1421_TI_DIR}/syscfg"
+    HEALTH_STRING_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/health_string/vectors.txt")
 
 # mode_s_packet.cpp prints uint32_t with %lX, which warns on 64-bit hosts.
-set_source_files_properties(${ADSBEE_COMMON_DIR}/adsb/mode_s_packet.cpp PROPERTIES COMPILE_OPTIONS -Wno-format)
+set_source_files_properties(${ADSBEE_COMMON_DIR}/adsb/mode_s_packet.cpp ${LR2021_SOURCES}
+    PROPERTIES COMPILE_OPTIONS -Wno-format)
 
 target_include_directories(host_test PRIVATE
+    fake_ti_sdk
     ${ADSBEE_MODULES_DIR}/googletest/googletest/include
     ${ADSBEE_1421_TI_DIR}
     ${ADSBEE_1421_TI_DIR}/lr2021
     ${ADSBEE_1421_TI_DIR}/settings
+    ${ADSBEE_1421_TI_DIR}/utils
     ${ADSBEE_COMMON_DIR}
     ${ADSBEE_COMMON_DIR}/adsb
     ${ADSBEE_COMMON_DIR}/comms/uat_uplink
@@ -88,6 +110,36 @@ gtest_discover_tests(host_test
         TIMEOUT 30
         DISCOVERY_TIMEOUT 10
 )
+
+# The whole LR2021 driver on a simulated board (ti_stubs/), in its own program: its receive path runs for real.
+add_executable(lr2021_drain_test
+    main.cc
+    test_lr2021_drain.cc
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_async.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_common.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_fifo.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_irq_drain.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_ll.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_ook.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_regmem.cpp
+    ${ADSBEE_1421_TI_DIR}/lr2021/lr2021_system.cpp
+)
+target_link_libraries(lr2021_drain_test PRIVATE libgtest Threads::Threads)
+target_include_directories(lr2021_drain_test PRIVATE
+    ti_stubs
+    ${ADSBEE_MODULES_DIR}/googletest/googletest/include
+    ${ADSBEE_1421_TI_DIR}
+    ${ADSBEE_1421_TI_DIR}/lr2021
+    ${ADSBEE_1421_TI_DIR}/settings
+    ${ADSBEE_COMMON_DIR}
+    ${ADSBEE_COMMON_DIR}/adsb
+    ${ADSBEE_COMMON_DIR}/utils
+    ${ADSBEE_COMMON_DIR}/utils/crc
+    ${ADSBEE_COMMON_DIR}/utils/geo
+    .  # comms.hh: console logging for host tests
+)
+gtest_discover_tests(lr2021_drain_test DISCOVERY_TIMEOUT 10 PROPERTIES TIMEOUT 30)
 
 # CcfgBootloader (AT+BOOTLOADER_PIN) tests, without googletest.
 add_executable(ccfg_bootloader_test ccfg_bootloader_test.cc)

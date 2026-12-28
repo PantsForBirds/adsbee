@@ -1332,6 +1332,17 @@ class FirmwareUploader {
     }
 }
 
+// BEGIN RESTORED_COMMAND
+// Settings files from older firmware can hold a watchdog timeout this one refuses (10 s was the default). A refused
+// line would end the restore, so send the nearest one it takes: 0, 7 or 8.
+function restoredCommand(line) {
+    return line.replace(/^AT\+WATCHDOG=(\d+)\s*$/, (_, sec) => {
+        const timeout = Number(sec);
+        return `AT+WATCHDOG=${timeout === 0 ? 0 : Math.min(Math.max(timeout, 7), 8)}`;
+    });
+}
+// END RESTORED_COMMAND
+
 class SettingsManager {
     constructor(adsbeeUrl) {
         this.adsbeeUrl = adsbeeUrl;
@@ -1386,7 +1397,7 @@ class SettingsManager {
 
         for (const command of commands) {
             try {
-                await adsbee.sendCmd(command + '\r\n', 0, true, true);
+                await adsbee.sendCmd(restoredCommand(command) + '\r\n', 0, true, true);
             } catch (error) {
                 throw new Error(`Failed executing command: ${command} - ${error.message}`);
             }

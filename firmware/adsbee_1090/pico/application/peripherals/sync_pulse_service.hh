@@ -110,6 +110,10 @@ class SyncPulseService {
     // The subscriber's status can't be read (link down, coprocessor disabled or resetting): its sync doesn't count.
     void ReportAbsent(Subscriber subscriber) { ReportFlags(subscriber, 0); }
 
+    bool IsSynced(Subscriber subscriber) const {
+        return flags_[subscriber] & ObjectDictionary::kMLATSyncFlagSynced;
+    }
+
    private:
     static constexpr const char* kSubscriberNames[kNumSubscribers] = {"Sub-GHz", "Remote ID"};
 
