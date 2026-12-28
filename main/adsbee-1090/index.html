@@ -944,6 +944,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#health-string" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Health string
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -998,6 +1009,21 @@
 <ul>
 <li><a href="https://adsbee.aero/console/1090">ADSBee 1090 Web Console</a>: terminal, settings, firmware updates and a live map in the browser, over USB (Chrome or Edge) or the network (<a href="https://github.com/PantsForBirds/adsbee/blob/main/software/adsbee_1090_console/README.md">source</a>)</li>
 <li><a href="https://github.com/PantsForBirds/adsbee/blob/main/firmware/README.md">Building the firmware</a></li>
+</ul>
+<h2 id="health-string">Health string<a class="headerlink" href="#health-string" title="Permanent link">&para;</a></h2>
+<p><code>AT+HS?</code> answers with one short line that says how your ADSBee is doing. Paste it into a message when you ask for help: it holds no receiver ID, serial number, position, network name or address.</p>
+<p>Send <code>AT+HS?</code> over USB, a serial port or the <strong>Console</strong> tab of the ADSBee's web page. To read the answer, paste it into <strong>Health String</strong> in the <a href="https://adsbee.aero/console/1090">ADSBee 1090 Web Console</a>, or run <a href="https://github.com/PantsForBirds/adsbee/blob/main/firmware/scripts/health_string/health_string.py"><code>health_string.py</code></a>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>$ python3 health_string.py HS=A2W691CMwiiZhRIIJ0B7f0_NnH08X3H0e0E7LJ8ZG
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>LOOK HERE: The Wi-Fi signal is weak (-86 dBm).
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>LOOK HERE: Feeds not connected: 1, 5.
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>LOOK HERE: Feeds connected, but nothing sent: 6.
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>...
+</code></pre></div>
+<ul>
+<li>It covers reception over the last 30 to 60 seconds, aircraft, trigger level, processor load, the ESP32 and the sub-GHz radio, the network, every feed, Remote ID, GNSS, and the cause of the last start.</li>
+<li><code>LOOK HERE</code> lines name what needs attention. Without any, it says <code>OK</code>.</li>
+<li>It works while the ESP32 doesn't answer (over USB or a serial port), and reading it changes nothing.</li>
+<li>The last character is a check, so a damaged string is refused.</li>
 </ul>
 
 
