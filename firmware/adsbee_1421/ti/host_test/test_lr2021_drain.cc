@@ -998,14 +998,15 @@ TEST_F(LR2021Drain, DrainTimeoutForgetsAHeldRequest) {
     board.now += 101000 * kUs;
     ASSERT_EQ(lr.ServiceRxDrain(), Result::kError);
     EXPECT_TRUE(board.nss);
-    lr.TimedLevelRequestDue();  // A late shot does nothing.
-    EXPECT_EQ(acc.state(), State::kError);
     lr.FinishRxDrain();
     BusyFalls(false);
     ASSERT_TRUE(lr.StartRxDrain());
     board.irq_line = true;
     lr.HandleIrqLine();  // No frame is on the bus any more: the chain may take over.
-    EXPECT_EQ(acc.state(), State::kChainFifoRead);
+    ASSERT_EQ(acc.state(), State::kChainFifoRead);
+    ASSERT_NE(board.frame, nullptr);
+    lr.TimedLevelRequestDue();
+    EXPECT_FALSE(board.nss) << "NSS rose inside a frame";
 }
 
 // The timer's shot was lost and the chain ran into its timeout: the hold is forgotten with it.
