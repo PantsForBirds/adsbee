@@ -327,6 +327,45 @@ TEST_P(ReportRounds, ListChangesDuringARound) {
     }
 }
 
+// The list is full, and every new aircraft pushes one out while a round goes on: those without a position first.
+TEST_P(ReportRounds, FullListDuringARound) {
+    auto& dictionary = adsbee.aircraft_dictionary;
+    constexpr int kWithoutPosition = 100;
+    for (int i = 0; i < 400; i++) {
+        AddAircraft(i);
+        if (i % 4 == 0) {
+            dictionary.GetAircraftPtr<ModeSAircraft>(Address(i), false)
+                ->WriteBitFlag(ModeSAircraft::kBitFlagPositionValid, false);
+        }
+    }
+    ASSERT_EQ(dictionary.dict.size(), 400u);
+    comms_manager.baud = 460800;
+    comms_manager.cost_us = 300;
+    int pushed_out = 0;
+    Round([&](int pass) {
+        if (pass % 3 == 0 && pushed_out < kWithoutPosition) {
+            dictionary.GetAircraftPtr<ModeSAircraft>(0xB00000 + pushed_out++)->last_message_timestamp_ms = 100001;
+            ASSERT_EQ(dictionary.dict.size(), 400u);
+        }
+    });
+    ASSERT_GT(pushed_out, 20);
+    ExpectOneRound(comms_manager.sent, GetParam());
+    const std::string first = comms_manager.sent;
+    int still_listed = 0;
+    for (int i = 0; i < 400; i++) {
+        const bool listed = dictionary.ContainsAircraft(Address(i));
+        still_listed += listed;
+        const int times = TimesReported(first, GetParam(), i);
+        if (i % 4 != 0) {
+            EXPECT_TRUE(listed) << i;
+            EXPECT_EQ(times, 1) << i;
+        } else {
+            EXPECT_LE(times, 1) << i;
+        }
+    }
+    EXPECT_EQ(still_listed, 400 - pushed_out);
+}
+
 TEST_P(ReportRounds, ProtocolChangesDuringARound) {
     const std::string whole = WholeReport(120);
     for (Protocol other :
