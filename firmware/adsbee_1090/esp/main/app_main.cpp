@@ -92,6 +92,7 @@ extern "C" void app_main(void) {
     // without PSRAM; see hardware_capabilities.hh.
     HardwareCapabilities::Detect();
     object_dictionary.device_status.hardware_capabilities = HardwareCapabilities::GetCapabilitiesBitfield();
+    object_dictionary.device_status.reset_reason = static_cast<uint8_t>(esp_reset_reason());
     object_dictionary.device_status.psram_total_kb = HardwareCapabilities::GetPSRAMTotalBytes() / 1024;
     object_dictionary.device_status.psram_free_kb = HardwareCapabilities::GetPSRAMFreeBytes() / 1024;
 

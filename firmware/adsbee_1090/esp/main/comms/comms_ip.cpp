@@ -5,6 +5,7 @@
 #include "hardware_capabilities.hh"  // Internal-RAM heap guards (PSRAM must not mask an internal shortage).
 #include "esp_mac.h"
 #include "esp_netif_net_stack.h"  // esp_netif_get_netif_impl
+#include "esp_wifi.h"
 #include "crc.hh"
 #include "feed_datagram.hh"
 #include "hal.hh"
@@ -1056,6 +1057,32 @@ void CommsManager::UpdateFeedSendBuffers() {
     }
 }
 
+void CommsManager::UpdateHealthStatus() {
+    ObjectDictionary::ESP32DeviceStatus& status = object_dictionary.device_status;
+    int rssi_dbm = 0;
+    if (!wifi_sta_connected_ || esp_wifi_sta_get_rssi(&rssi_dbm) != ESP_OK) rssi_dbm = 0;
+    status.wifi_sta_rssi_dbm = static_cast<int8_t>(rssi_dbm);
+    status.network_flags = static_cast<uint8_t>(
+        (wifi_sta_connected_ ? ObjectDictionary::kNetworkFlagWiFiStationConnected : 0) |
+        (wifi_sta_has_ip_ || wifi_sta_has_ip6_ ? ObjectDictionary::kNetworkFlagWiFiStationHasIP : 0) |
+        (ethernet_connected_ ? ObjectDictionary::kNetworkFlagEthernetConnected : 0) |
+        (ethernet_has_ip_ || ethernet_has_ip6_ ? ObjectDictionary::kNetworkFlagEthernetHasIP : 0));
+    uint16_t connected = 0, sending = 0, dropping = 0;
+    uint32_t dropped = 0;
+    for (uint16_t i = 0; i < SettingsManager::Settings::kMaxNumFeeds; i++) {
+        const uint16_t bit = 1u << i;
+        if (feed_sock_is_connected_[i]) connected |= bit;
+        if (feed_mps[i] > 0) sending |= bit;
+        if (feed_dropped[i] != feed_dropped_last_[i]) dropping |= bit;
+        feed_dropped_last_[i] = feed_dropped[i];
+        dropped += feed_dropped[i];
+    }
+    status.feeds_connected = connected;
+    status.feeds_sending = sending;
+    status.feeds_dropping = dropping;
+    status.feed_messages_dropped = dropped;
+}
+
 void CommsManager::UpdateFeedMetrics() {
     // Update feed statistics once per second and print them. Put this before the queue receive so that it runs even
     // if no packets are received.
@@ -1067,6 +1094,7 @@ void CommsManager::UpdateFeedMetrics() {
             feed_mps_counter_[i] = 0;
         }
         feed_mps_last_update_timestamp_ms_ = timestamp_ms;
+        UpdateHealthStatus();
 
         char feeds_metrics_message[kStatsMessageMaxLen] = {'\0'};
 

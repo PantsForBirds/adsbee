@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include <ti/devices/cc13x4_cc26x4/driverlib/aon_batmon.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/ccfgread.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/osc.h>
 #include <ti/devices/cc13x4_cc26x4/driverlib/sys_ctrl.h>
@@ -18,6 +19,7 @@
 #include "gnss/gnss_rx_position.hh"
 #include "gnss_receiver.hh"
 #include "led.hh"
+#include "object_dictionary.hh"
 #include "sync_policy.hh"
 #include "mlat/mlat_capture.hh"
 #include "mlat/mlat_clear_dma.hh"
@@ -25,6 +27,7 @@
 #include "sub_ghz_radio.hh"
 #include "mlat_time_sync.hh"
 #include "sub_ghz_packet_decoder.hh"
+#include "utils/watchdog_timeout.hh"
 
 ADSBee::ADSBee(ADSBeeConfig config) : lr2021(config.lr2021_config), config_(config) {
     aircraft_dictionary.SetAddressParityCorrection(true);
@@ -56,7 +59,8 @@ static void SyncLineCallback(uint_least8_t /*index*/) {
     }
 }
 
-// Periodic wake so EnterSyncSleep() can feed the watchdog. The wake alone is enough, so the callback is empty.
+// Periodic wake so EnterSyncSleep() can feed the watchdog and look at SYNC. The wake alone is enough, so the callback
+// is empty.
 static ClockP_Struct sync_sleep_wake_clock_struct;
 static void SyncSleepWakeCallback(uintptr_t /*arg*/) {}
 
@@ -269,6 +273,8 @@ bool ADSBee::ApplyReceiverConfig() {
     receiver_config_ok_ = success;
     if (!success) {
         lr2021_config_fail_count++;
+    } else {
+        receiver_start_temperature_c_ = static_cast<int16_t>(AONBatMonTemperatureGetDegC());
     }
     // Restart the RX-health clocks on BOTH outcomes so retries are paced by the recovery backoff (a
     // failed bring-up self-heals via the health ladder in UpdateLR2021 instead of dying silently).
@@ -428,10 +434,11 @@ void ADSBee::EnterSyncSleep() {
 
     // Re-arm SYNC (DIO_5) as the STANDBY wake source on a FALLING edge (SYNC going low). CC26XX/CC13x4
     // hardware does not support level-triggered GPIO interrupts, so an edge is the only option. The
-    // lost-edge race (host drops SYNC between the GPIO_read below and entering STANDBY) is closed by the
-    // re-check loop: with the interrupt enabled, the edge latches as a pending NVIC interrupt, the
-    // policy's WFI returns immediately, and the loop re-reads LOW and exits. Clear any stale edge first
-    // (setConfig/enableInt don't clear EVFLAGS). SyncPinConfig() picks the pull for the board revision.
+    // lost-edge race (host drops SYNC between the GPIO_read below and entering STANDBY) is closed by
+    // reading SYNC with interrupts masked right before the policy: the edge then stays a pending NVIC
+    // interrupt, the policy's WFI returns immediately, and the loop re-reads LOW and exits. Clear any stale
+    // edge first (setConfig/enableInt don't clear EVFLAGS). SyncPinConfig() picks the pull for the board
+    // revision.
     GPIO_setConfig(bsp.kSyncPin, SyncPinConfig(true));
     GPIO_setCallback(bsp.kSyncPin, SyncLineCallback);
     GPIO_clearInt(bsp.kSyncPin);
@@ -457,19 +464,15 @@ void ADSBee::EnterSyncSleep() {
     bool policy_was_enabled = Power_disablePolicy();
     Power_enablePolicy();
 
-    // The watchdog keeps running in STANDBY, and with no ClockP event pending the policy can stay there for
-    // hours. A watchdog reset with SYNC high starts the ROM bootloader, so wake at half the timeout to feed it.
-    // After AT+WATCHDOG=0 the hardware keeps the old reload value, so use 500 ms.
-    ClockP_Handle wake_clock_handle = nullptr;
-    if (WatchdogRunning()) {
-        uint32_t wake_period_ms = watchdog_timeout_sec_ > 0 ? watchdog_timeout_sec_ * 500 : 500;
-        ClockP_Params wake_clock_params;
-        ClockP_Params_init(&wake_clock_params);
-        wake_clock_params.period = wake_period_ms * 1000 / ClockP_getSystemTickPeriod();
-        wake_clock_params.startFlag = true;
-        wake_clock_handle = ClockP_construct(&sync_sleep_wake_clock_struct, SyncSleepWakeCallback,
-                                             wake_clock_params.period, &wake_clock_params);
-    }
+    // The watchdog stops in STANDBY, but runs in IDLE, where the policy can stay while something holds a power
+    // constraint. A watchdog reset with SYNC high starts the ROM bootloader, so wake at half the timeout to feed it.
+    // With the watchdog off it still wakes every 500 ms, in case a SYNC edge was missed.
+    ClockP_Params wake_clock_params;
+    ClockP_Params_init(&wake_clock_params);
+    wake_clock_params.period = SyncSleepWakePeriodMs(watchdog_timeout_sec_) * 1000 / ClockP_getSystemTickPeriod();
+    wake_clock_params.startFlag = true;
+    ClockP_Handle wake_clock_handle = ClockP_construct(&sync_sleep_wake_clock_struct, SyncSleepWakeCallback,
+                                                       wake_clock_params.period, &wake_clock_params);
 
     // Re-check SYNC in a loop because the policy can return from a plain WFI/IDLE (e.g. a pending ClockP
     // tick) without having reached STANDBY, or while a power constraint is still momentarily held (e.g. a
@@ -512,17 +515,18 @@ void ADSBee::EnterSyncSleep() {
             // it so the next pass measures the real holder instead of confirming its own echo.
             comms_manager.DrainConsoleTx();
         }
-        PowerCC26XX_standbyPolicy();
+        // Unmasked, the interrupt of an edge after this read would run at once and leave nothing to end STANDBY.
+        const uintptr_t key = HwiP_disable();
+        if (GPIO_read(bsp.kSyncPin) == 1) {
+            PowerCC26XX_standbyPolicy();
+        }
+        HwiP_restore(key);
         policy_returns++;
-        // The CC13x4 watchdog keeps counting (on SCLK_LF) through STANDBY, so feed it on every policy
-        // return or a long enough sleep watchdog-resets the MCU mid-sleep.
         FeedWatchdog();
     }
 
-    if (wake_clock_handle != nullptr) {
-        ClockP_stop(wake_clock_handle);
-        ClockP_destruct(&sync_sleep_wake_clock_struct);
-    }
+    ClockP_stop(wake_clock_handle);
+    ClockP_destruct(&sync_sleep_wake_clock_struct);
     if (!policy_was_enabled) {
         Power_disablePolicy();
     }
@@ -557,8 +561,15 @@ void ADSBee::FeedWatchdog() {
     }
 }
 
+void ADSBee::FeedWatchdogInLongPass() {
+    if (get_time_since_boot_ms() - last_update_timestamp_ms_ < kLongPassMaxMs) {
+        FeedWatchdog();
+    }
+}
+
 bool ADSBee::Update() {
     FeedWatchdog();
+    last_update_timestamp_ms_ = get_time_since_boot_ms();
     UpdateLR2021();
     PruneAircraftDictionary();
     UpdateRxPosition();
@@ -665,36 +676,30 @@ void ADSBee::UpdateRxPosition() {
     }
 }
 
-bool ADSBee::SetWatchdogTimeoutSec(uint32_t timeout_sec) {
-    // timeout_sec == 0 means disabled; don't start the watchdog. Note: if the watchdog is already
-    // running it cannot be stopped in hardware, so Update() will continue feeding it via WatchdogRunning().
-    if (timeout_sec == 0) {
-        watchdog_timeout_sec_ = 0;
-        return true;
+void ADSBee::SetWatchdogTimeoutSec(uint32_t timeout_sec) {
+    // Clamp instead of failing, so that a corrupt or too short stored timeout never leaves the watchdog off.
+    watchdog_timeout_sec_ = WatchdogTimeout::Clamp(timeout_sec);
+    if (watchdog_timeout_sec_ != timeout_sec) {
+        CONSOLE_WARNING("ADSBee::SetWatchdogTimeoutSec", "Timeout %lu s out of range; using %lu s.",
+                        (unsigned long)timeout_sec, (unsigned long)watchdog_timeout_sec_);
     }
-
-    // Guard against overflow: max load value is UINT32_MAX ticks at GET_MCU_CLOCK Hz. Clamp rather than
-    // bail out -- returning early here used to leave the watchdog switched off entirely, so a corrupt
-    // persisted timeout would silently remove the one mechanism that turns a boot-path hang into a
-    // visible reset loop instead of a brick.
-    if (timeout_sec > UINT32_MAX / GET_MCU_CLOCK) {
-        CONSOLE_WARNING("ADSBee::SetWatchdogTimeoutSec", "Timeout %lu s out of range; clamping to %lu s.",
-                        (unsigned long)timeout_sec, (unsigned long)kDefaultWatchdogTimeoutSec);
-        timeout_sec = kDefaultWatchdogTimeoutSec;
-    }
-
-    watchdog_timeout_sec_ = timeout_sec;
 
     WatchdogUnlock();
-    WatchdogReloadSet(timeout_sec * GET_MCU_CLOCK);
-    if (!WatchdogRunning()) {
+    if (watchdog_timeout_sec_ == 0) {
+        WatchdogResetDisable();  // A started watchdog counts until the next reset, but no longer causes one.
+    } else {
+        WatchdogReloadSet(WatchdogTimeout::LoadValue(watchdog_timeout_sec_));
+        WatchdogIntClear();     // Forget a first timeout under the old setting.
+        WatchdogStallEnable();  // Stop while a debugger halts the CPU.
         WatchdogResetEnable();
-        WatchdogEnable();
+        if (!WatchdogRunning()) {
+            WatchdogEnable();
+        }
     }
     WatchdogLock();
-
-    return true;
 }
+
+bool ADSBee::RestartedByWatchdog() { return SysCtrlResetSourceGet() == RSTSRC_WARMRESET; }
 
 void ADSBee::Reboot() {
     CONSOLE_INFO("ADSBee::Reboot", "Rebooting.");
@@ -738,6 +743,7 @@ void ADSBee::IngestAndForwardPackets() {
         // dictionary didn't know what to do with them.
         if (decoded_packet.is_valid) {
             lr2021_frames_since_valid_ = 0;  // Healthy stream: reset the validity watchdog.
+            health.AddValidPacket(decoded_packet.downlink_format, decoded_packet.raw.sigs_dbm);
             // Counted, not logged: at high packet rates a per-packet CONSOLE_ERROR here floods the UART
             // TX ring and stalls the main loop -- the very thing that makes the queue overflow.
             if (comms_manager.mode_s_packet_reporting_queue.IsFull()) {
@@ -827,7 +833,70 @@ void ADSBee::PruneAircraftDictionary() {
         }
 
         last_aircraft_dictionary_update_timestamp_ms_ = timestamp_ms;
+        UpdateHealth(timestamp_ms);
     }
+}
+
+void ADSBee::UpdateHealth(uint32_t timestamp_ms) {
+    const uint32_t totals[HealthMonitor::kNumCounters] = {
+        lr2021.fifo_overflow_count + lr2021_fifo_full_count + packet_decoder.raw_queue_overflow_count,
+        lr2021_rx_rearm_count + lr2021_rx_reconfig_count + lr2021_validity_reconfig_count + lr2021_config_fail_count,
+        comms_manager.uart_tx_drop_count + comms_manager.mode_s_report_queue_ovf_count,
+        subg_radio.rx_error_restart_count,
+    };
+    const uint32_t receiver_config = lr2021_enabled_ << 16 | rx_1090_enabled_ << 15 | r1090_preamble_mode_ << 8 |
+                                     r1090_gain_ << 4 | r1090_rx_boost_;
+    const AircraftDictionary::Metrics& metrics = aircraft_dictionary.metrics;
+    health.Update(timestamp_ms, receiver_config, totals, metrics.raw_extended_squitter_frames,
+                  metrics.valid_squitter_frames + metrics.valid_extended_squitter_frames,
+                  metrics.valid_uat_adsb_frames + metrics.valid_uat_uplink_frames + metrics.valid_adsl_frames,
+                  aircraft_dictionary.GetNumAircraft() >= AircraftDictionary::kMaxNumAircraft,
+                  static_cast<uint16_t>(AONBatMonBatteryVoltageGet() * 1000 >> 8));  // 1/256 V.
+}
+
+HealthReport ADSBee::GetHealthReport() {
+    HealthReport report;
+    health.Fill(report);
+    report.version_major = object_dictionary.kFirmwareVersionMajor;
+    report.version_minor = object_dictionary.kFirmwareVersionMinor;
+    report.version_patch = object_dictionary.kFirmwareVersionPatch;
+    report.version_rc = object_dictionary.kFirmwareVersionReleaseCandidate;
+    const uint32_t now_ms = get_time_since_boot_ms();
+    if (!lr2021_enabled_ || receiver_released_for_sync_) {
+        report.receiver = HealthReport::kReleased;
+    } else if (!rx_1090_enabled_) {
+        report.receiver = HealthReport::kOff;
+    } else if (!receiver_config_ok_ || now_ms - lr2021_last_rx_ok_ms_ > kRxHealthTimeoutMs) {
+        report.receiver = HealthReport::kFault;
+    } else {
+        report.receiver = r1090_preamble_mode_ == SettingsManager::kR1090PreambleModeDF17 ? HealthReport::kDF17
+                                                                                         : HealthReport::kModeS;
+        // Lowest of a few readings: the level between packets.
+        for (uint8_t i = 0; i < kNoiseReadings; i++) {
+            LR2021::RssiInstRsp rsp;
+            if (!lr2021.GetRssiInst(&rsp)) break;
+            const int16_t dbm = static_cast<int16_t>(-static_cast<int16_t>(rsp.rssi / 2));
+            if (report.noise_dbm == HealthReport::kNoLevel || dbm < report.noise_dbm) report.noise_dbm = dbm;
+        }
+    }
+    report.rx_boost = r1090_rx_boost_;
+    report.gain = r1090_gain_;
+    if (gnss_receiver.IsActive()) {
+        report.gnss = gnss_receiver.HasValidFix()              ? HealthReport::kGNSSFix
+                      : gnss_receiver.fix().utc_timestamp_ms != 0 ? HealthReport::kGNSSNoFix
+                                                                  : HealthReport::kGNSSNoData;
+    }
+    report.reset_cause = static_cast<uint8_t>(SysCtrlResetSourceGet());
+    if (subg_radio.RxIsEnabled()) report.subg_mode = 1 + subg_radio.GetMode();
+    report.uptime_s = now_ms / 1000;
+    report.aircraft = aircraft_dictionary.GetNumAircraft();
+    for (const auto& [uid, aircraft] : aircraft_dictionary.dict) {
+        report.aircraft_with_position += std::visit(
+            [](const auto& a) { return a.HasBitFlag(std::decay_t<decltype(a)>::kBitFlagPositionValid); }, aircraft);
+    }
+    report.temperature_c = static_cast<int16_t>(AONBatMonTemperatureGetDegC());
+    report.receiver_start_temperature_c = receiver_start_temperature_c_;
+    return report;
 }
 
 bool ADSBee::UpdateLR2021() {
@@ -933,15 +1002,9 @@ bool ADSBee::UpdateLR2021() {
             }
             uint64_t stamps[MlatPairer::kMaxReadPackets];
             bool stamped[MlatPairer::kMaxReadPackets];
-            uint16_t num_stamped =
+            const uint16_t num_stamped =
                 mlat_active_ ? PairMlatSweep(lr2021.drain_level() / LR2021::kOokFifoPacketLenBytes, stamps, stamped)
                              : 0;
-            if (LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_)) {
-                // This mode's detector takes the first DF bits, so its sync edge comes later in the message than in
-                // MODE_S: no MLAT timestamps. With a detector that takes none, delete this block.
-                static_assert(LR2021::kOokDF17Detector.header_len_bits > 0);
-                num_stamped = 0;
-            }
             ParseLR2021RxFifo(lr2021.drain_payload(), lr2021.drain_level(), CoarseCounts(get_time_since_boot_us()),
                               true, num_stamped > 0 ? stamps : nullptr, num_stamped > 0 ? stamped : nullptr,
                               lr2021.drain_rssi_levels(), lr2021.drain_rssi_num_levels(), lr2021.drain_rssi_count());
@@ -1039,8 +1102,6 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
                                bool no_mlat_timestamp, const uint64_t* stamps, const bool* stamped,
                                const uint8_t* rssi_levels, uint8_t rssi_num_levels, uint8_t rssi_count,
                                bool rssi_count_after_read) {
-    // The FIFO packet length depends on the preamble mode: DF17 mode captures a shorter
-    // remainder because the detector consumed the preamble + DF17 header bits.
     const bool df17_mode = LR2021::IsOokDF17PreambleMode(r1090_preamble_mode_);
     const uint16_t packet_len_bytes = LR2021::GetOokRxPacketLenBytes(r1090_preamble_mode_);
     uint16_t num_packets = packet_len_bytes ? (rx_len_bytes / packet_len_bytes) : 0;
@@ -1069,9 +1130,7 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
 
         uint32_t rx_word_buf[RawModeSPacket::kMaxPacketLenWords32] = {0};
         if (df17_mode) {
-            // Reconstruct the full 112-bit frame by prepending the known DF=17 header bits
-            // (which the detector consumed) in front of the captured remainder, so the decoder +
-            // software CRC validate the whole frame.
+            // Put the header bits that the sync word used up back in front of the capture.
             LR2021OokAdsb::ReconstructDF17Frame(packet_start, packet_len_bytes, rx_word_buf,
                                                 RawModeSPacket::kMaxPacketLenWords32);
         } else {
@@ -1081,13 +1140,13 @@ void ADSBee::ParseLR2021RxFifo(const uint8_t* rx_buf, uint16_t rx_len_bytes, uin
         raw_packet.mlat_48mhz_64bit_counts = mlat_48mhz_64bit_counts;
         raw_packet.flags = no_mlat_timestamp ? RawModeSPacket::kFlagNoMlatTimestamp : 0;
         if (stamps != nullptr && i < MlatPairer::kMaxReadPackets && stamped[i]) {
-            raw_packet.mlat_48mhz_64bit_counts = stamps[i];
+            raw_packet.mlat_48mhz_64bit_counts = LR2021OokAdsb::MessageStartTicks(stamps[i], df17_mode);
             raw_packet.flags &= ~RawModeSPacket::kFlagNoMlatTimestamp;
         }
         if (rssi_levels != nullptr) {
             uint8_t level_byte;
             if (lr2021_rssi_levels_.Level(i, &level_byte)) {
-                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte, df17_mode);
+                LR2021RssiLevels::SetSignalLevel(raw_packet, level_byte);
                 if (rssi_count_after_read) lr2021_rssi_chain_count++;
             } else {
                 lr2021_rssi_missing_count++;

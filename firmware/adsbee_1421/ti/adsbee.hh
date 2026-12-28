@@ -2,6 +2,7 @@
 
 #include "aircraft_dictionary.hh"
 #include "bsp.hh"
+#include "health_string.hh"
 #include "lr2021.hh"
 #include "lr2021_fifo_align.hh"
 #include "lr2021_rssi_levels.hh"
@@ -75,15 +76,22 @@ class ADSBee {
     bool SetRxSubGHzEnabled(bool enabled);
     bool RxSubGHzIsEnabled() const;
 
-    bool SetWatchdogTimeoutSec(uint32_t timeout_sec);
+    // 0 turns the watchdog off. Other values are clamped to the range in watchdog_timeout.hh.
+    void SetWatchdogTimeoutSec(uint32_t timeout_sec);
     inline uint32_t GetWatchdogTimeoutSec() const { return watchdog_timeout_sec_; }
-    // Pets the watchdog if it is running. Lets long-running blocking operations (e.g. the CW test) avoid a reset.
+    // Restarts the watchdog's countdown. Call it from the main loop, or between the steps of an operation that blocks
+    // the main loop but surely ends. Never from an interrupt: those still run while the main loop hangs.
     void FeedWatchdog();
+    // FeedWatchdog() for waits inside a main loop pass that can add up (console output at a low baud rate). Stops
+    // feeding kLongPassMaxMs after the pass began, so a pass that never ends still resets the chip.
+    void FeedWatchdogInLongPass();
+    // True if the watchdog caused the last reset.
+    static bool RestartedByWatchdog();
 
     // Mode S receiver sync mode (how the LR2021 triggers reception). Re-applies the receiver config.
     void SetR1090PreambleMode(SettingsManager::R1090PreambleMode mode);
     SettingsManager::R1090PreambleMode GetR1090PreambleMode() const { return r1090_preamble_mode_; }
-    // LF-frontend AGC gain (0 = auto, 1..15 manual; 13 = max). Re-applies the receiver config.
+    // LF-frontend gain step (0 = default, step 13; 1..15 manual; 13 = max). Re-applies the receiver config.
     void SetR1090Gain(uint8_t gain_step);
     uint8_t GetR1090Gain() const { return r1090_gain_; }
     // LF RX path boost (0 = off .. 7 = max). Re-applies the receiver config.
@@ -176,6 +184,9 @@ class ADSBee {
     // Reported and reset via AT+RX_STATS.
     uint32_t lr2021_drain_max_us = 0;
 
+    HealthMonitor health;
+    HealthReport GetHealthReport();  // AT+HS?
+
     SettingsManager::RxPosition rx_position;
     bool rx_position_available = false;
 
@@ -185,6 +196,8 @@ class ADSBee {
 #endif
     void IngestAndForwardPackets();
     void PruneAircraftDictionary();
+    static constexpr uint8_t kNoiseReadings = 8;
+    void UpdateHealth(uint32_t timestamp_ms);  // After each dictionary update.
     // Periodically refreshes rx_position / rx_position_available from the configured source (e.g. the
     // lowest airborne aircraft) and pushes the result into the aircraft dictionary's reference position,
     // which gates Mode S surface position decoding. Ported from the ADSBee 1090.
@@ -229,8 +242,7 @@ class ADSBee {
     bool receiver_released_for_sync_ = false;
 
     // MLAT timestamps. mlat_active_: the capture timer and the uDMA clear run, and the loop drain sweep is paired.
-    // Not active: receiver down, or DF17 preamble mode (its sync event is not at a fixed place in the frame); every
-    // packet is then marked kFlagNoMlatTimestamp.
+    // Not active: receiver down; every packet is then marked kFlagNoMlatTimestamp.
     bool mlat_active_ = false;
     // Shortest time between sweep starts while MLAT is active. Edges that arrive while a sweep holds the bus wait
     // for their clear, and a sync event in that wait makes a packet without an edge, which leaves its read
@@ -275,6 +287,8 @@ class ADSBee {
     uint32_t last_rx_position_update_timestamp_ms_ = 0;
 
     uint32_t watchdog_timeout_sec_ = kDefaultWatchdogTimeoutSec;
+    static constexpr uint32_t kLongPassMaxMs = 60'000;
+    uint32_t last_update_timestamp_ms_ = 0;  // Start of the current main loop pass.
 
     // Shortest time between the starts of two loop drain sweeps. The LR2021 can miss a preamble while it serves a
     // command, so polling the FIFO less often receives more packets. A packet waits up to this long in the FIFO;
@@ -315,6 +329,7 @@ class ADSBee {
     uint32_t lr2021_last_recovery_ms_ = 0;  // Last recovery attempt (re-arm or reconfig), for backoff.
     uint8_t lr2021_rearm_attempts_ = 0;     // Consecutive minimal re-arms without a confirmed kRx.
     bool receiver_config_ok_ = false;       // Last ApplyReceiverConfig attempt succeeded end-to-end.
+    int16_t receiver_start_temperature_c_ = 0;  // The LR2021 calibrates only in ApplyReceiverConfig().
     // Every retry of the current config got CMD_PERR; the receiver is held in reset. Cleared when a config applies.
     bool receiver_config_rejected_ = false;
     uint32_t config_rejected_backoff_ms_ = 0;  // Health-ladder backoff while rejected (doubles per failed try).

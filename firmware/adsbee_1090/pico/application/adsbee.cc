@@ -5,6 +5,7 @@
 
 #include "capture.pio.h"
 #include "hal.hh"
+#include "health_string.hh"
 #include "hardware/adc.h"
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
@@ -260,16 +261,19 @@ bool ADSBee::Update() {
 
     if (r1090_packet_queue_overflowed_) {
         CONSOLE_ERROR("ADSBee::Update", "Mode S decoder input queue overflowed.");
+        health_monitor.AddPacketLoss();
         r1090_packet_queue_overflowed_ = false;
     }
 
     if (r1090_capture_queue_overflowed_) {
         CONSOLE_ERROR("ADSBee::Update", "Mode S capture queue overflowed.");
+        health_monitor.AddPacketLoss();
         r1090_capture_queue_overflowed_ = false;
     }
 
     if (decoder.decoded_mode_s_packet_out_queue_overflowed_) {
         CONSOLE_ERROR("ADSBee::Update", "Mode S decoder output queue overflowed.");
+        health_monitor.AddPacketLoss();
         decoder.decoded_mode_s_packet_out_queue_overflowed_ = false;
     }
 
@@ -837,6 +841,7 @@ void ADSBee::IngestAndForwardPackets() {
         // dictionary didn't know what to do with them. Raw packets are never filtered: Raw, Beast, MLAT and the ESP32's
         // feeds carry every packet. AT+FILTER_DISTANCE_NM and AT+FILTER_ALTITUDE_FT only gate aircraft reports.
         if (decoded_packet.is_valid) {
+            health_monitor.AddValidPacket(decoded_packet.downlink_format, decoded_packet.raw.sigs_dbm);
             if (comms_manager.mode_s_packet_reporting_queue.IsFull()) {
                 comms_manager.ForceFlushRawPackets();
             }
@@ -1058,6 +1063,7 @@ void ADSBee::PruneAircraftDictionary() {
                         true);  // require ACK.
         }
         UpdateTLLearning();
+        UpdateHealth(timestamp_ms);
         last_aircraft_dictionary_update_timestamp_ms_ = timestamp_ms;
 
 #ifdef DEBUG_ISR_TIMING
