@@ -15,7 +15,7 @@ static constexpr uint32_t kASTERIXReportingIntervalMs = 1000;
 // on from there.
 #ifdef ON_TI
 // The 1421's main loop also takes in what the LR2021 receives, whose buffers last about 10 ms in dense traffic.
-static constexpr uint32_t kReportPassBudgetUs = 500;
+static constexpr uint32_t kReportPassBudgetUs = 300;
 #else
 static constexpr uint32_t kReportPassBudgetUs = 50000;
 #endif
