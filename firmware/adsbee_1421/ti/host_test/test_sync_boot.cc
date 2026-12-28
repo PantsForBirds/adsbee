@@ -6,6 +6,7 @@
 
 #include "gtest/gtest.h"
 #include "sync_policy.hh"
+#include "utils/watchdog_timeout.hh"
 
 using A = LR2021BusAction;
 
@@ -38,6 +39,16 @@ TEST(SyncBoot, InternalPullDownOnlyBeforeRevD) {
     EXPECT_FALSE(BoardHasSyncPullDown(WithPartCode("")));
     EXPECT_FALSE(BoardHasSyncPullDown(WithPartCode("\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF")));
     EXPECT_FALSE(BoardHasSyncPullDown(WithPartCode("010260001D-20260101-000001")));
+}
+
+// The sleep needs a wake even with the watchdog off: a SYNC edge missed on the way into STANDBY would leave the module
+// asleep until the next one.
+TEST(SyncSleep, AlwaysWakesPeriodically) {
+    EXPECT_EQ(SyncSleepWakePeriodMs(0), 500u);
+    for (uint32_t sec : {WatchdogTimeout::kMinSec, 10u, 60u, WatchdogTimeout::kMaxSec}) {
+        EXPECT_EQ(SyncSleepWakePeriodMs(sec), sec * 1000 / 2);  // Fed twice per timeout.
+        EXPECT_LE(static_cast<uint64_t>(SyncSleepWakePeriodMs(sec)) * 1000, UINT32_MAX);  // Set in microseconds.
+    }
 }
 
 // Board_init() applies gpioPinConfigs[] before main() can read SYNC: every LR2021 bus pin must be an input there.

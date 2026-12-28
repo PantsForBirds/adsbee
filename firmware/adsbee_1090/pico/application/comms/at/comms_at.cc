@@ -11,6 +11,7 @@
 #include "geo_utils.hh"
 #include "gnss/gnss_at.hh"
 #include "hard_fault.hh"
+#include "health_string.hh"
 #include "core1.hh"  // For turning multiprocessor on / off during firmware flashing.
 #include "cpu_utils.hh"
 #include "eeprom.hh"
@@ -1362,6 +1363,14 @@ CPP_AT_CALLBACK(CommsManager::ATSwarmCallback) {
     CPP_AT_ERROR("Operator '%c' not supported.", op);
 }
 
+CPP_AT_CALLBACK(CommsManager::ATHealthStringCallback) {
+    if (op != '?') CPP_AT_ERROR("Operator '%c' not supported.", op);
+    char health[HealthReport::kNumChars + 1];
+    GetHealthReport().Encode(health);
+    CPP_AT_CMD_PRINTF("=%s", health);
+    CPP_AT_SILENT_SUCCESS();
+}
+
 CPP_AT_CALLBACK(CommsManager::ATHostnameCallback) {
     SettingsManager::Settings::CoreNetworkSettings& cns = settings_manager.settings.core_network_settings;
     switch (op) {
@@ -2514,7 +2523,9 @@ CPP_AT_CALLBACK(CommsManager::ATWatchdogCallback) {
                     uint32_t watchdog_timeout_sec = 0;
                     CPP_AT_TRY_ARG2NUM(0, watchdog_timeout_sec);
                     if (!adsbee.SetWatchdogTimeoutSec(watchdog_timeout_sec)) {
-                        CPP_AT_ERROR("Setting watchdog timeout to %d seconds failed.");
+                        CPP_AT_ERROR("Watchdog timeout must be 0 (off) or %lu to %lu seconds.",
+                                     (unsigned long)SettingsManager::Settings::kMinWatchdogTimeoutSec,
+                                     (unsigned long)SettingsManager::Settings::kMaxWatchdogTimeoutSec);
                     }
                 }
             }
@@ -2865,6 +2876,13 @@ const CppAT::ATCommandDef_t at_command_list[] = {
                     "(1: UTC timestamps available), MLAT clock rate vs GNSS time in ppm, last PPS residual in ns and "
                     "its RMS in ns.",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATGNSSFixCallback, comms_manager)},
+    {.command = "HS",
+     .min_args = 0,
+     .max_args = 0,
+     .help_string = "AT+HS?\r\n\tHealth in 41 characters: reception over the last minute, aircraft, ESP32, sub-GHz radio, "
+                    "network, feeds. Read it with the ADSBee 1090 Web Console or health_string.py. Holds no receiver "
+                    "ID, position or network name. Changes nothing.",
+     .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATHealthStringCallback, comms_manager)},
     {.command = "HOSTNAME",
      .min_args = 0,
      .max_args = 1,
@@ -3069,8 +3087,8 @@ const CppAT::ATCommandDef_t at_command_list[] = {
     {.command = "WATCHDOG",
      .min_args = 0,
      .max_args = 1,
-     .help_string = "Set the watchdog timeout, in seconds, 0-65535. 0 = watchdog disabled, 65535 = "
-                    "18.2hrs.\r\n\tAT+WATCHDOG=<timeout_sec>\r\n\tTest watchdog by blocking for timeout_sec+1 "
+     .help_string = "Set the watchdog timeout, in seconds: 7 or 8 (default), 0 = watchdog disabled."
+                    "\r\n\tAT+WATCHDOG=<timeout_sec>\r\n\tTest watchdog by blocking for timeout_sec+1 "
                     "seconds.\r\n\tAT+WATCHDOG=TEST",
      .callback = CPP_AT_BIND_MEMBER_CALLBACK(CommsManager::ATWatchdogCallback, comms_manager)},
     {.command = "WIFI_AP",

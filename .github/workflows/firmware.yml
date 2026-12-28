@@ -122,7 +122,7 @@ jobs:
         node-version: '22'
     - name: Run web UI tests
       working-directory: firmware/adsbee_1090/esp/main/server/web
-      run: node --test test/ota_updater.test.js test/settings.test.js test/settings_drift.test.js test/whereplane_link.test.js test/terminal_paste.test.js test/firmware_release.test.js test/firmware_release_drift.test.js test/fisb.test.js test/fisb_ingest.test.js test/fisb_drift.test.js test/feed_tip.test.js test/feed_transport.test.js test/feed_receiver_id.test.js test/aircraft_store.test.js test/receiver_metrics.test.js test/console_first_load.test.js test/label_hostname.test.js test/device_page.test.js test/pack_web.test.js
+      run: node --test test/ota_updater.test.js test/settings.test.js test/settings_drift.test.js test/whereplane_link.test.js test/terminal_paste.test.js test/firmware_release.test.js test/firmware_release_drift.test.js test/fisb.test.js test/fisb_ingest.test.js test/fisb_drift.test.js test/feed_tip.test.js test/feed_transport.test.js test/feed_receiver_id.test.js test/aircraft_store.test.js test/receiver_metrics.test.js test/console_first_load.test.js test/label_hostname.test.js test/device_page.test.js test/pack_web.test.js test/restore_settings.test.js
 
   esp_target_build:
     runs-on: ubuntu-latest
@@ -472,5 +472,13 @@ jobs:
       run: bash firmware/scripts/test_check_version_sync.sh
     - name: Test the firmware hashes script
       run: python3 firmware/scripts/test_firmware_hashes.py
+    - name: Check that no global reads another file's global at start-up
+      run: |
+        python3 firmware/scripts/test_check_static_init.py
+        python3 firmware/scripts/check_static_init.py
+    - name: Test the health string decoders
+      run: |
+        python3 firmware/scripts/health_string/test_health_string.py
+        node --test firmware/scripts/health_string/test_health_string.mjs
     - name: Test the RP2040 partition header script
       run: python3 firmware/adsbee_1090/pico/linker_scripts/test_util_crc.py

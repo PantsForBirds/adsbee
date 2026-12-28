@@ -70,8 +70,8 @@ TEST(SettingsHash, SameSettingsSameHashWhateverThePadding) {
 TEST(SettingsHash, DefaultSettingsHashIsPinned) {
     // Host defaults (no device info, access point channel 1). Changes only with the Settings struct or its defaults.
     Settings settings;
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0x4300672Bu);
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xA6C1B07Bu);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFleet), 0xC37E4F1Au);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0xF39F0FAFu);
 }
 
 TEST(SettingsHash, FixedPositionHashIsPinned) {
@@ -80,7 +80,7 @@ TEST(SettingsHash, FixedPositionHashIsPinned) {
     settings.rx_position.source = SettingsManager::RxPosition::kPositionSourceFixed;
     settings.rx_position.latitude_awb = 0x1A987654u;   // 37.4 deg.
     settings.rx_position.longitude_awb = 0xA92C5F93u;  // -122.1 deg.
-    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x105CED2Au);
+    EXPECT_EQ(SettingsHash::Compute(settings, kScopeFull), 0x897AAD95u);
 }
 
 TEST(SettingsHash, StoredCRCDoesNotCount) {

@@ -59,8 +59,8 @@ class UbloxMAXM10 : public GNSSReceiver {
 
     // Overall wall-clock budget for the blocking config pass (SyncConfigDefaults). Bounds the ~371-key
     // read-modify-write so a module that answers the probe but then stops responding cannot stall init
-    // past the ~10 s watchdog window. Sized with margin below it; the per-key watchdog poke keeps the
-    // watchdog fed within the budget, and exceeding it aborts the pass and marks the receiver unhealthy.
+    // for minutes. The per-key watchdog poke keeps the watchdog fed within the budget, and exceeding it aborts
+    // the pass and marks the receiver unhealthy.
     static constexpr uint32_t kInitConfigBudgetMs = 10000;
 
     // UBX protocol constants.

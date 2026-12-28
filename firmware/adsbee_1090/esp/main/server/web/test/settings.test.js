@@ -307,15 +307,38 @@ test('a save whose re-read fails still reports the save', async () => {
     let saved = false;
     const t = makeTransport((cmd) => {
         if (cmd === 'AT+SETTINGS?JSON') { if (saved) timeout(cmd); return [DUMP]; }
-        if (cmd === 'AT+WATCHDOG=11') return [];
+        if (cmd === 'AT+WATCHDOG=7') return [];
         if (cmd === 'AT+SETTINGS=SAVE') { saved = true; return []; }
         throw new Error(`unexpected ${cmd}`);
     });
     const engine = makeEngine(t);
     await engine.refresh();
-    input('WATCHDOG', 'timeout').value = '11';
+    input('WATCHDOG', 'timeout').value = '7';
     await engine.save();
     assert.match(engine.statusEl.textContent, /^Saved 1 setting\. Could not read settings: Timeout/);
+});
+
+test('watchdog timeouts the device would refuse are caught before anything is written', async () => {
+    const t = makeTransport((cmd) => {
+        if (cmd === 'AT+SETTINGS?JSON') return [DUMP];
+        if (/^AT\+WATCHDOG=[078]$/.test(cmd) || cmd === 'AT+SETTINGS=SAVE') return [];
+        throw new Error(`unexpected ${cmd}`);
+    });
+    const engine = makeEngine(t);
+    const err = () => document.getElementById('settings-error-WATCHDOG-timeout').textContent;
+    for (const bad of ['1', '6', '9', '4295']) {
+        await engine.refresh();
+        input('WATCHDOG', 'timeout').value = bad;
+        await engine.save();
+        assert.notEqual(err(), '', bad);
+    }
+    assert.ok(!t.sent.some(cmd => cmd.startsWith('AT+WATCHDOG')), t.sent.join(' | '));
+    for (const good of ['0', '7', '8']) {
+        await engine.refresh();
+        input('WATCHDOG', 'timeout').value = good;
+        await engine.save();
+        assert.ok(t.sent.includes(`AT+WATCHDOG=${good}`), t.sent.join(' | '));
+    }
 });
 
 test('WiFi passwords the device would reject are caught before anything is written', async () => {

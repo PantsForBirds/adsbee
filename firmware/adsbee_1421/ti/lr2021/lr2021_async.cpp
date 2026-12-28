@@ -22,8 +22,9 @@
 // Torn-packet guard: every FIFO read pops a multiple of kOokFifoPacketLenBytes so the FIFO front
 // stays packet-aligned, without exception (256 % 14 != 0, so a "full flush" would itself misalign
 // the stream). When a tear must be assumed (FIFO read back full, or any of the Full/Overflow/
-// Underflow sub-flags observed in a drain tail), fifo_overflow_pending schedules the thread-level
-// ClearRxFifo flush in ADSBee::UpdateLR2021 -- the one true realignment mechanism.
+// Underflow sub-flags observed in a drain tail), or packets are found shifted (lr2021_fifo_align.hh),
+// fifo_overflow_pending schedules the thread-level ClearRxFifo flush in ADSBee::UpdateLR2021 -- the
+// one true realignment mechanism.
 //
 // Concurrency: the IRQ-paced chain (lr2021_irq_drain.cpp) may STEAL a parked loop drain from a GPIO
 // HWI whenever no DMA is in flight and the drain is not in a terminal state (LR2021ChainStealCheck). Every
@@ -554,6 +555,11 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 if (!async_done_) {
                     return AsyncStillInFlight();
                 }
+                if (drain_state_ != s) {
+                    // An interrupt took the drain on since the snapshot: async_rx_buf_ can hold the packets of the
+                    // FIFO read it posted (FifoReadFromLevelAnswer) instead of the level.
+                    break;
+                }
                 if (!async_ok_) {
                     return EnterDrainError(s, "GetRxFifoLevel response frame failed");
                 }
@@ -662,15 +668,15 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                     last_stat_.command_status != CommandStatus::kOk) {
                     return EnterDrainError(s, "GetAndClearFifoIrqFlags bad command status");
                 }
-                if (tail_rx_buf_[2] & kFifoIrqFlagsResyncMask) {
-                    // Full/Overflow/Underflow may have torn the stream, leaving every subsequent
-                    // 14-byte slice misaligned: flag for the thread-level FIFO flush/realign in
-                    // ADSBee::UpdateLR2021.
-                    fifo_overflow_count = fifo_overflow_count + 1;
-                    fifo_overflow_pending = true;
-                }
                 uintptr_t key = HwiP_disable();
-                if (drain_state_ == s) {
+                if (drain_state_ == s) {  // A chain that stole the drain has checked the flags (HandleIrqLine).
+                    if (tail_rx_buf_[2] & kFifoIrqFlagsResyncMask) {
+                        // Full/Overflow/Underflow may have torn the stream, leaving every subsequent
+                        // 14-byte slice misaligned: flag for the thread-level FIFO flush/realign in
+                        // ADSBee::UpdateLR2021.
+                        fifo_overflow_count = fifo_overflow_count + 1;
+                        fifo_overflow_pending = true;
+                    }
                     EnterBusyWait(DrainState::kIrqCmdWait);
                 }
                 HwiP_restore(key);

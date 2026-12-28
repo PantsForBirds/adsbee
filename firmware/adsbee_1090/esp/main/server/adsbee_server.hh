@@ -162,8 +162,16 @@ class ADSBeeServer {
         PFBQueue<RawUATUplinkPacket>({.buf_len_num_elements = kMaxNumUATUplinkPackets,
                                       .buffer = raw_uat_uplink_packet_in_queue_buffer_.data()});
 
-    // 41 KB, in PSRAM if the module has it (psram_alloc.hh). Used by the main, SPI and web server tasks only.
-    AircraftDictionary& aircraft_dictionary = PSRAMAlloc::NewStaticOrAbort<AircraftDictionary>();
+    /**
+     * The aircraft dictionary: 41 KB, in PSRAM if the module has it (psram_alloc.hh). Used by the main, SPI, web server
+     * and IP WAN tasks only. Built on first use: globals in other files (comms_reporting.cpp) refer to it and can be
+     * initialized before adsbee_server.
+     */
+    static AircraftDictionary& GetAircraftDictionary() {
+        static AircraftDictionary& dictionary = PSRAMAlloc::NewStaticOrAbort<AircraftDictionary>();
+        return dictionary;
+    }
+    AircraftDictionary& aircraft_dictionary = GetAircraftDictionary();
 
     httpd_handle_t server = nullptr;
     // Used on the web server task only.
