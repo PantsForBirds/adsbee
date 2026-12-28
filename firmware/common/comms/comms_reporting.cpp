@@ -652,6 +652,15 @@ bool CommsManager::ReportBeast(const ReportSinkInfo* sinks, uint16_t num_sinks,
     return ret;
 }
 
+// The longer passes of the other platforms are measured in milliseconds.
+static uint32_t ReportPassClockUs() {
+#ifdef ON_TI
+    return static_cast<uint32_t>(get_time_since_boot_us());
+#else
+    return get_time_since_boot_ms() * 1000u;
+#endif
+}
+
 bool CommsManager::ReportPassMayStart() const {
 #ifdef ON_TI
     return HasRoomForReports();
@@ -660,9 +669,9 @@ bool CommsManager::ReportPassMayStart() const {
 #endif
 }
 
-bool CommsManager::ReportPassIsOver(uint64_t pass_start_us, uint16_t num_aircraft) const {
+bool CommsManager::ReportPassIsOver(uint32_t pass_start_us, uint16_t num_aircraft) const {
     if (num_aircraft == 0) return false;
-    return get_time_since_boot_us() - pass_start_us >= kReportPassBudgetUs || !ReportPassMayStart();
+    return ReportPassClockUs() - pass_start_us >= kReportPassBudgetUs || !ReportPassMayStart();
 }
 
 bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
@@ -670,7 +679,7 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
     if (!ReportPassMayStart()) return ret;
 
     const uint16_t first_uid_index = csbee_report_uid_index_;
-    const uint64_t pass_start_us = get_time_since_boot_us();
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (csbee_report_uid_index_ < report_uids_count_) {
         if (ReportPassIsOver(pass_start_us, csbee_report_uid_index_ - first_uid_index)) {
             return ret;  // The next call goes on from here.
@@ -789,7 +798,7 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
 
     // Send an ADSB_VEHICLE message for each aircraft within the time budget.
     const uint16_t first_uid_index = uid_index;
-    const uint64_t pass_start_us = get_time_since_boot_us();
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (uid_index < report_uids_count_) {
         if (ReportPassIsOver(pass_start_us, uid_index - first_uid_index)) {
             return true;  // The next call goes on from here.
@@ -915,7 +924,7 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
 
     // Send a traffic report for each aircraft within the time budget.
     const uint16_t first_uid_index = gdl90_report_uid_index_;
-    const uint64_t pass_start_us = get_time_since_boot_us();
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (gdl90_report_uid_index_ < report_uids_count_) {
         if (ReportPassIsOver(pass_start_us, gdl90_report_uid_index_ - first_uid_index)) {
             return ret;  // The next call goes on from here.
@@ -975,7 +984,7 @@ bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
     if (!ReportPassMayStart()) return ret;
 
     const uint16_t first_uid_index = aircraftjson_report_uid_index_;
-    const uint64_t pass_start_us = get_time_since_boot_us();
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (aircraftjson_report_uid_index_ < report_uids_count_) {
         if (ReportPassIsOver(pass_start_us, aircraftjson_report_uid_index_ - first_uid_index)) {
             return ret;  // The next call goes on from here.
@@ -1119,7 +1128,7 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
     };
 
     const uint16_t first_uid_index = asterix_report_uid_index_;
-    const uint64_t pass_start_us = get_time_since_boot_us();
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (asterix_report_uid_index_ < report_uids_count_) {
         if (ReportPassIsOver(pass_start_us, asterix_report_uid_index_ - first_uid_index)) {
 #ifndef ON_TI

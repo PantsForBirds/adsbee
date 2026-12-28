@@ -89,10 +89,10 @@ bool ReportPassMayStart() const;
 /**
  * True if a pass must end before its next aircraft. A pass takes at least one, so a round always gets on and its header,
  * sent before the first aircraft, goes out once.
- * @param[in] pass_start_us When the pass started.
+ * @param[in] pass_start_us When the pass started (ReportPassClockUs() in comms_reporting.cpp).
  * @param[in] num_aircraft Aircraft it has taken so far.
  */
-bool ReportPassIsOver(uint64_t pass_start_us, uint16_t num_aircraft) const;
+bool ReportPassIsOver(uint32_t pass_start_us, uint16_t num_aircraft) const;
 
 // Reporting Functions
 /**
