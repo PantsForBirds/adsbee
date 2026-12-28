@@ -37,8 +37,8 @@ TEST(Settings, R1090PreambleModeNamesSelectTheirModes) {
 }
 
 TEST(Settings, VersionNumberingModesIsCurrent) {
-    // Version 5 numbers R1090PreambleMode as above; versions 6 to 9 keep that numbering.
-    EXPECT_EQ(kSettingsVersion, 9u);
+    // Version 5 numbers R1090PreambleMode as above; versions 6 to 10 keep that numbering.
+    EXPECT_EQ(kSettingsVersion, 10u);
     SM::Settings settings;
     settings.Stamp();
     EXPECT_TRUE(settings.IsValid());
@@ -214,6 +214,36 @@ TEST(Settings, Version8BlobMigratesWithGNSSOff) {
     EXPECT_EQ(SM::MigrateFromOlderVersion(blob, out), 0u);
 }
 
+TEST(Settings, Version9BlobMigratesWithStrictUATTimingOff) {
+    // 0.4.0-rc5 and 0.4.0-rc6 settings.
+    SM::Settings current;
+    current.rx_position.source = SM::RxPosition::kPositionSourceFixed;
+    current.rx_position.latitude_awb = FloatDegToAWB(47.5f);
+    current.led_enabled = false;
+    current.gnss_enabled = true;
+    current.gnss_receiver_type = SM::kGNSSReceiverUBXMIA;
+    current.gnss_uart_baud_rate = 9600;
+    uint8_t blob[sizeof(SM::Settings)];
+    memset(blob, 0xFF, sizeof(blob));
+    memcpy(blob, static_cast<const void*>(&current), SM::kVersion9SettingsSize - sizeof(uint32_t));
+    const uint32_t version = 9;
+    memcpy(blob + offsetof(SM::Settings, settings_version), &version, sizeof(version));
+    const uint32_t crc = crc32_ieee_802_3(blob, SM::kVersion9SettingsSize - sizeof(uint32_t));
+    memcpy(blob + SM::kVersion9SettingsSize - sizeof(uint32_t), &crc, sizeof(crc));
+
+    SM::Settings out;
+    out.uat_strict_timing = true;  // Stale: must not survive.
+    ASSERT_EQ(SM::MigrateFromOlderVersion(blob, out), 9u);
+    EXPECT_TRUE(out.IsValid());
+    EXPECT_FALSE(out.uat_strict_timing);
+    SM::Settings expected = current;
+    expected.Stamp();
+    EXPECT_EQ(memcmp(&out, &expected, sizeof(out)), 0);
+
+    blob[SM::kVersion9SettingsSize - 5] ^= 1;
+    EXPECT_EQ(SM::MigrateFromOlderVersion(blob, out), 0u);
+}
+
 TEST(Settings, GNSSDefaultsOff) {
     SM::Settings settings;
     EXPECT_FALSE(settings.gnss_enabled);
@@ -233,8 +263,8 @@ TEST(Settings, CurrentOrUnknownBlobsAreNotMigrated) {
 }
 
 TEST(Settings, CurrentBlobIsRejectedByOlderFirmware) {
-    // rc10 (version 6), 0.4.0-rc3 (version 7) and 0.4.0-rc4 (version 8) check magic, their version and the CRC, so a
-    // version 9 blob fails their check and they reset to defaults on a downgrade.
+    // rc10 (version 6), 0.4.0-rc3 (version 7), 0.4.0-rc4 (version 8) and 0.4.0-rc6 (version 9) check magic, their version and
+    // the CRC, so a version 10 blob fails their check and they reset to defaults on a downgrade.
     SM::Settings current;
     current.Stamp();
     uint32_t version;
@@ -243,6 +273,7 @@ TEST(Settings, CurrentBlobIsRejectedByOlderFirmware) {
     EXPECT_NE(version, 6u);
     EXPECT_NE(version, 7u);
     EXPECT_NE(version, 8u);
+    EXPECT_NE(version, 9u);
 }
 
 TEST(Settings, LEDsEnabledByDefault) { EXPECT_TRUE(SM::Settings().led_enabled); }
@@ -263,5 +294,5 @@ TEST(Settings, ASTERIXDataSourceDefaultsToZero) {
     SM::Settings settings;
     EXPECT_EQ(settings.asterix_sac, 0);
     EXPECT_EQ(settings.asterix_sic, 0);
-    EXPECT_EQ(sizeof(SM::Settings), 86u);
+    EXPECT_EQ(sizeof(SM::Settings), 87u);
 }

@@ -11,7 +11,7 @@
  * The RP2040 (settings master) stores Settings as a single raw byte blob. When it boots on new firmware and the stored
  * `settings_version` is older than kSettingsVersion, SettingsManager::Load() calls Migrate() to field-copy the old blob
  * forward into the current live struct, preserving user settings instead of wiping to defaults. Migration supports each
- * version a tagged release or RC shipped, from 12 on (12, 14, 15, 17, 18, 19, 20, 21). Older/unshipped/unknown/short
+ * version a tagged release or RC shipped, from 12 on (12, 14, 15, 17, 18, 19, 20, 21, 22). Older/unshipped/unknown/short
  * blobs are rejected (Load() then falls back to reset + CoreNetworkSettings preservation).
  *
  * The migration is a pure function of bytes (no flash/EEPROM/globals) so it is fully host-testable.
@@ -43,9 +43,9 @@ class SettingsMigrator {
     // the next shipped one, spanning versions no tag shipped (v13, v16). Steps that land on a frozen version write that
     // frozen struct; only the final step (the one that reaches the current version) writes the live
     // SettingsManager::Settings. Bump kSettingsVersion only when the current version shipped in a tag (see
-    // firmware/AGENTS.md). To add v23: freeze v22 in settings_versions.hh, change MigrateV21ToV22 to emit
-    // settings_v22::Settings, add MigrateV22ToV23 emitting the live struct, and extend Migrate()'s dispatch with a
-    // `case 22:`. While the current version is unreleased, change MigrateV21ToV22 in place instead.
+    // firmware/AGENTS.md). To add v24: freeze v23 in settings_versions.hh, change MigrateV22ToV23 to emit
+    // settings_v23::Settings, add MigrateV23ToV24 emitting the live struct, and extend Migrate()'s dispatch with a
+    // `case 23:`. While the current version is unreleased, change MigrateV22ToV23 in place instead.
     static void MigrateV12ToV14(const settings_v12::Settings& in, settings_v14::Settings& out);
     static void MigrateV14ToV15(const settings_v14::Settings& in, settings_v15::Settings& out);
     static void MigrateV15ToV17(const settings_v15::Settings& in, settings_v17::Settings& out);
@@ -53,5 +53,6 @@ class SettingsMigrator {
     static void MigrateV18ToV19(const settings_v18::Settings& in, settings_v19::Settings& out);
     static void MigrateV19ToV20(const settings_v19::Settings& in, settings_v20::Settings& out);
     static void MigrateV20ToV21(const settings_v20::Settings& in, settings_v21::Settings& out);
-    static void MigrateV21ToV22(const settings_v21::Settings& in, SettingsManager::Settings& out);
+    static void MigrateV21ToV22(const settings_v21::Settings& in, settings_v22::Settings& out);
+    static void MigrateV22ToV23(const settings_v22::Settings& in, SettingsManager::Settings& out);
 };
