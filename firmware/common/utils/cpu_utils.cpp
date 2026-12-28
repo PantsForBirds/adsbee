@@ -35,51 +35,20 @@ void CPUMonitor::Init() {
 
 #ifdef ON_ESP32
 void CPUMonitor::ReadCPUUsage(uint8_t& core_0_usage_percent, uint8_t& core_1_usage_percent) {
-    // Total number of tasks currently existing in the system
-    UBaseType_t uxArraySize = uxTaskGetNumberOfTasks();
+    // The time spent in a core's IDLE task is the time that core was *not* busy. Don't use uxTaskGetSystemState() for
+    // this: it holds the kernel lock while it scans the stack of every task, 1.5 ms and more. The SPI slave interrupt
+    // needs that lock before it can arm the next receive, and the RP2040 sends its next packet 2 ms after the last one.
+    uint32_t total_run_time = portGET_RUN_TIME_COUNTER_VALUE();
+    uint32_t idle_run_time_core_0 = ulTaskGetIdleRunTimeCounterForCore(0);
+    uint32_t idle_run_time_core_1 = ulTaskGetIdleRunTimeCounterForCore(1);
 
-    // Allocate memory to hold task status information for all tasks
-    TaskStatus_t* pxTaskStatusArray = (TaskStatus_t*)pvPortMalloc(uxArraySize * sizeof(TaskStatus_t));
-
-    if (pxTaskStatusArray == NULL) {
-        CONSOLE_ERROR("CPUMonitor::ReadCPUUsage", "Failed to allocate memory for task status array.");
-        return;
-    }
-
-    // Get the task status for all tasks. ulTotalRunTime is also calculated.
-    uint32_t ulTotalRunTime;
-    uxArraySize = uxTaskGetSystemState(pxTaskStatusArray, uxArraySize, &ulTotalRunTime);
-
-    // Check for a non-zero total run time to prevent division by zero
-    if (ulTotalRunTime > 0) {
-        // The time spent in the IDLE tasks is the time the core was *not* busy.
-        uint32_t idle_runtime_core0 = 0;
-        uint32_t idle_runtime_core1 = 0;
-
-        // 1. Find the run time for the IDLE tasks (IDLE0 and IDLE1)
-        for (UBaseType_t x = 0; x < uxArraySize; x++) {
-            // Note: The task name length is defined by configMAX_TASK_NAME_LEN
-            if (strcmp(pxTaskStatusArray[x].pcTaskName, "IDLE0") == 0) {
-                idle_runtime_core0 = pxTaskStatusArray[x].ulRunTimeCounter;
-            } else if (strcmp(pxTaskStatusArray[x].pcTaskName, "IDLE1") == 0) {
-                idle_runtime_core1 = pxTaskStatusArray[x].ulRunTimeCounter;
-            }
-        }
-
-        // 2. Calculate each core's utilization since the last call. The counters are cumulative 32-bit values that
-        // wrap, so use unsigned deltas.
-        uint32_t total_delta = ulTotalRunTime - last_total_run_time_;
-        core_0_usage_percent =
-            UsagePercentFromIdleDelta(idle_runtime_core0 - last_idle_run_time_core_0_, total_delta);
-        core_1_usage_percent =
-            UsagePercentFromIdleDelta(idle_runtime_core1 - last_idle_run_time_core_1_, total_delta);
-        last_total_run_time_ = ulTotalRunTime;
-        last_idle_run_time_core_0_ = idle_runtime_core0;
-        last_idle_run_time_core_1_ = idle_runtime_core1;
-    }
-
-    // Free the dynamically allocated array
-    vPortFree(pxTaskStatusArray);
+    // Utilization since the last call. The counters are cumulative 32-bit values that wrap, so use unsigned deltas.
+    uint32_t total_delta = total_run_time - last_total_run_time_;
+    core_0_usage_percent = UsagePercentFromIdleDelta(idle_run_time_core_0 - last_idle_run_time_core_0_, total_delta);
+    core_1_usage_percent = UsagePercentFromIdleDelta(idle_run_time_core_1 - last_idle_run_time_core_1_, total_delta);
+    last_total_run_time_ = total_run_time;
+    last_idle_run_time_core_0_ = idle_run_time_core_0;
+    last_idle_run_time_core_1_ = idle_run_time_core_1;
 }
 #else
 bool CPUMonitor::Update() {

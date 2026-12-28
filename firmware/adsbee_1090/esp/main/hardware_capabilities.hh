@@ -43,6 +43,15 @@ class HardwareCapabilities {
     static size_t GetInternalFreeBytes() { return heap_caps_get_free_size(kInternalHeapCaps); }
 
     /**
+     * Largest free block of the internal heap, up to kLargestFreeBlockMaxAgeMs old. Finding it walks through all blocks
+     * of the heap with interrupts off: about 0.15 ms at 480 blocks, 0.9 ms at 3400. If two tasks do it at once, one waits
+     * for the other with its interrupts off too. The SPI slave interrupt can't wait longer than 2 ms (the RP2040 sends
+     * its next packet then), so the callers that ask once a second share one walk.
+     */
+    static size_t GetInternalLargestFreeBlockBytes();
+    static constexpr uint32_t kLargestFreeBlockMaxAgeMs = 900;
+
+    /**
      * Bitfield for ObjectDictionary::ESP32DeviceStatus::hardware_capabilities.
      */
     static uint8_t GetCapabilitiesBitfield();
