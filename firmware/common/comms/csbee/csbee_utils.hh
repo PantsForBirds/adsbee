@@ -1,7 +1,7 @@
 #pragma once
 #include "aircraft_dictionary.hh"
 #include "macros.hh"
-#include "stdio.h"
+#include "text_format.hh"
 
 // CSBee protocol version reported in #S; the datasheets' "CSBee Protocol Version History" lists what each one changed.
 // 3: is_non_transponder (#A), UAT address qualifier (#U), is_utc_coupled (#U), ADS-L Message (#L), Remote ID Message
@@ -25,7 +25,7 @@ inline int16_t WriteCSBeeModeSAircraftMessageStr(char message_buf[], const ModeS
     // Build up squawk string.
     char squawk_str[5] = "?";  // Squawk is 4 digits, so 4 characters plus null terminator.
     if (aircraft.squawk != ADSBTypes::kSquawkCodeNotYetReceived) {
-        snprintf(squawk_str, sizeof(squawk_str), "%04u", static_cast<unsigned>(aircraft.squawk % 10000));
+        FormatText(squawk_str, sizeof(squawk_str), "%04u", static_cast<unsigned>(aircraft.squawk % 10000));
     }
 
     // Build up NICNAC bitfield.
@@ -49,7 +49,7 @@ inline int16_t WriteCSBeeModeSAircraftMessageStr(char message_buf[], const ModeS
     FormatAWBDeg(lon_str, sizeof(lon_str), aircraft.longitude_awb, 5);
 
     int16_t num_chars =  // Print everything except CRC into string buffer.
-        snprintf(message_buf, kCSBeeMessageStrMaxLen - kCRCMaxNumChars - 1,
+        FormatText(message_buf, kCSBeeMessageStrMaxLen - kCRCMaxNumChars - 1,
 #if defined(ON_PICO) || defined(ON_HOST)
                  "#A:%06X,"  // ICAO, e.g. 3C65AC
                  "%X,"       // FLAGS, e.g. 123F35648
@@ -119,7 +119,7 @@ inline int16_t WriteCSBeeModeSAircraftMessageStr(char message_buf[], const ModeS
 
     // Append a CRC.
     uint16_t crc = CalculateCRC16((uint8_t*)message_buf, num_chars);
-    uint16_t crc_num_chars = snprintf(message_buf + num_chars, kCRCMaxNumChars + kEOLNumChars + 1, "%X\r\n",
+    uint16_t crc_num_chars = FormatText(message_buf + num_chars, kCRCMaxNumChars + kEOLNumChars + 1, "%X\r\n",
                                       crc);  // Add CRC to the message buffer.
 
     return num_chars + crc_num_chars;
@@ -138,7 +138,7 @@ inline int16_t WriteCSBeeUATAircraftMessageStr(char message_buf[], const UATAirc
     // Build squawk string.
     char squawk_str[5] = "?";  // Default to "????" if squawk code hasn't been received yet.
     if (aircraft.squawk != ADSBTypes::kSquawkCodeNotYetReceived) {
-        snprintf(squawk_str, sizeof(squawk_str), "%04u", static_cast<unsigned>(aircraft.squawk % 10000));
+        FormatText(squawk_str, sizeof(squawk_str), "%04u", static_cast<unsigned>(aircraft.squawk % 10000));
     }
 
     // Build up NICNAC bitfield.
@@ -162,7 +162,7 @@ inline int16_t WriteCSBeeUATAircraftMessageStr(char message_buf[], const UATAirc
     FormatAWBDeg(lon_str, sizeof(lon_str), aircraft.longitude_awb, 5);
 
     int16_t num_chars =  // Print everything except CRC into string buffer.
-        snprintf(message_buf, kCSBeeMessageStrMaxLen - kCRCMaxNumChars - 1,
+        FormatText(message_buf, kCSBeeMessageStrMaxLen - kCRCMaxNumChars - 1,
 #if defined(ON_PICO) || defined(ON_HOST)
                  "#U:%06X,"  // ICAO, e.g. 3C65AC
                  "%X,"       // UAT_FLAGS, e.g. 123F35648
@@ -232,7 +232,7 @@ inline int16_t WriteCSBeeUATAircraftMessageStr(char message_buf[], const UATAirc
 
     // Append a CRC.
     uint16_t crc = CalculateCRC16((uint8_t*)message_buf, num_chars);
-    uint16_t crc_num_chars = snprintf(message_buf + num_chars, kCRCMaxNumChars + kEOLNumChars + 1, "%X\r\n",
+    uint16_t crc_num_chars = FormatText(message_buf + num_chars, kCRCMaxNumChars + kEOLNumChars + 1, "%X\r\n",
                                       crc);  // Add CRC to the message buffer.
 
     return num_chars + crc_num_chars;
@@ -262,7 +262,7 @@ inline int16_t AppendCSBeeCRC(char message_buf[], int num_chars) {
     if (num_chars < 0) return num_chars;
     if (num_chars >= kCSBeeMessageStrMaxLen - kCRCMaxNumChars - kEOLNumChars - 1) return kCSBeeMessageStrMaxLen;
     uint16_t crc = CalculateCRC16((uint8_t*)message_buf, num_chars);
-    return num_chars + snprintf(message_buf + num_chars, kCRCMaxNumChars + kEOLNumChars + 1, "%X\r\n", crc);
+    return num_chars + FormatText(message_buf + num_chars, kCRCMaxNumChars + kEOLNumChars + 1, "%X\r\n", crc);
 }
 
 /**
@@ -281,7 +281,7 @@ inline int16_t WriteCSBeeADSLAircraftMessageStr(char message_buf[], const ADSLAi
     FormatAWBDeg(lat_str, sizeof(lat_str), aircraft.latitude_awb, 5);
     FormatAWBDeg(lon_str, sizeof(lon_str), aircraft.longitude_awb, 5);
 
-    int num_chars = snprintf(message_buf, kCSBeeMessageStrMaxLen,
+    int num_chars = FormatText(message_buf, kCSBeeMessageStrMaxLen,
                              "#L:%06lX,%u,%lX,%u,%d,%s,%s,%ld,%.0f,%ld,%ld,%u,%u,%X,%u,%d,%d,%u,",
                              (unsigned long)(aircraft.address & 0xFFFFFF),  // ADDR
                              aircraft.address_mapping,                      // ADDR_TYPE
@@ -321,7 +321,7 @@ inline int16_t WriteCSBeeRemoteIDAircraftMessageStr(char message_buf[], const Re
     FormatAWBDeg(op_lat_str, sizeof(op_lat_str), aircraft.operator_latitude_awb, 5);
     FormatAWBDeg(op_lon_str, sizeof(op_lon_str), aircraft.operator_longitude_awb, 5);
 
-    int num_chars = snprintf(message_buf, kCSBeeMessageStrMaxLen,
+    int num_chars = FormatText(message_buf, kCSBeeMessageStrMaxLen,
                              "#R:%06lX,%lX,%s,%u,%u,%s,%s,%ld,%ld,%u,%.0f,%ld,%ld,%u,%s,%s,%s,%ld,%d,%u,",
                              (unsigned long)(aircraft.address & 0xFFFFFF),  // ADDR
                              (unsigned long)aircraft.flags,                 // FLAGS
@@ -348,7 +348,7 @@ inline int16_t WriteCSBeeStatisticsMessageStr(char message_buf[], uint16_t sdps,
                                               uint16_t raw_esfps, uint16_t esfps, uint16_t raw_uatfps, uint16_t uatfps,
                                               uint16_t num_aircraft, uint32_t tscal, uint32_t uptime) {
     int16_t num_chars =  // Print everything except for CRC into string buffer.
-        snprintf(message_buf, kCSBeeMessageStrMaxLen - kCRCMaxNumChars - 1,
+        FormatText(message_buf, kCSBeeMessageStrMaxLen - kCRCMaxNumChars - 1,
 #if defined(ON_PICO) || defined(ON_HOST)
                  "#S:%d,"  // CSBee Protocol Version
                  "%d,"     // SDPS, e.g. 106
@@ -381,7 +381,7 @@ inline int16_t WriteCSBeeStatisticsMessageStr(char message_buf[], uint16_t sdps,
 
     // Append a CRC.
     uint16_t crc = CalculateCRC16((uint8_t*)message_buf, num_chars);
-    uint16_t crc_num_chars = snprintf(message_buf + num_chars, kCRCMaxNumChars + kEOLNumChars + 1, "%X\r\n",
+    uint16_t crc_num_chars = FormatText(message_buf + num_chars, kCRCMaxNumChars + kEOLNumChars + 1, "%X\r\n",
                                       crc);  // Add CRC to the message buffer.
 
     return num_chars + crc_num_chars;

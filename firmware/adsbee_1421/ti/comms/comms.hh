@@ -16,6 +16,7 @@ extern "C" {
 #include "console_autobaud.hh"
 #include "console_baud.hh"
 #include "cpp_at.hh"
+#include "report_pacing.hh"
 #include "settings.hh"
 
 class CommsManager {
@@ -39,11 +40,13 @@ class CommsManager {
     static constexpr uint16_t kPrintfBufferMaxSize = 1000;
     // Software TX ring behind the console UART, so bursts of output don't block the main loop. A full ring drains in
     // ~80 ms at 1 Mbaud. Must be a power of two.
-    static constexpr uint16_t kUartTxRingBytes = 8192;
+    static constexpr uint16_t kUartTxRingBytes = ReportPacing::kTxRingBytes;
     static_assert((kUartTxRingBytes & (kUartTxRingBytes - 1)) == 0, "kUartTxRingBytes must be a power of two.");
     // Largest piece of the ring handed to one UART2_write. Ring space is freed only when a write completes, so small
     // pieces free it steadily and keep the bounded wait for space accurate (256 B = 2.6 ms at 1 Mbaud).
     static constexpr uint16_t kUartTxSegmentMaxBytes = 256;
+    // The console is the only sink: what a report leaves in the shared scratch buffer is still there in its next pass.
+    static constexpr bool kReportsOnOneSink = true;
 
     struct CommsManagerConfig {
         uint8_t uart_index = bsp.kSubGUARTIndex;
@@ -108,6 +111,7 @@ class CommsManager {
         return static_cast<uint16_t>((uart_tx_tail_ - uart_tx_head_) & (kUartTxRingBytes - 1));
     }
     inline uint16_t TxRingFreeBytes() const { return kUartTxRingBytes - 1 - TxRingUsedBytes(); }
+    inline bool HasRoomForReports() const { return ReportPacing::HasRoom(TxRingUsedBytes()); }
 
     // TX ring statistics, surfaced via AT+RX_STATS. Cleared by AT+RX_STATS=RESET.
     uint32_t uart_tx_stall_count = 0;      // Writes that had to wait for ring space (link oversubscribed).
