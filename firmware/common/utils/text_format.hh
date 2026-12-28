@@ -6,9 +6,9 @@
 #include <type_traits>
 
 /**
- * snprintf() for the report lines, several times faster: the same characters and the same return value. It handles %s, %c,
- * %d, %u, %x, %X (also with 'l' and as %0<width>) and %.<0 to 3>f of values that fit a float. A format with anything else goes
- * to vsnprintf() as a whole.
+ * snprintf() for the report lines, several times faster: the same characters and the same return value. It handles %s,
+ * %c, %d, %u, %x, %X (also with 'l' and as %0<width>) and %.<0 to 3>f of values that fit a float. A format with anything
+ * else goes to vsnprintf() as a whole.
  */
 __attribute__((format(printf, 3, 4))) inline int FormatText(char* buf, size_t buf_len, const char* format, ...) {
     va_list args, all_args;
@@ -79,7 +79,8 @@ __attribute__((format(printf, 3, 4))) inline int FormatText(char* buf, size_t bu
             case 'x':
             case 'X': {
                 const unsigned long value = is_long ? va_arg(args, unsigned long) : va_arg(args, unsigned int);
-                put_integer(value, *p == 'u' ? 10 : 16, *p == 'x' ? "0123456789abcdef" : "0123456789ABCDEF", false, width);
+                put_integer(value, *p == 'u' ? 10 : 16, *p == 'x' ? "0123456789abcdef" : "0123456789ABCDEF", false,
+                            width);
                 break;
             }
             case 's': {
@@ -97,7 +98,8 @@ __attribute__((format(printf, 3, 4))) inline int FormatText(char* buf, size_t bu
                 const double value = decimals >= 0 ? va_arg(args, double) : 0.0;
                 const float as_float = static_cast<float>(value);
                 // A float times the scale is exact in a double, so the rounding is, too. Not for NaN.
-                supported = decimals >= 0 && static_cast<double>(as_float) == value && as_float > -1e6f && as_float < 1e6f;
+                supported =
+                    decimals >= 0 && static_cast<double>(as_float) == value && as_float > -1e6f && as_float < 1e6f;
                 if (!supported) break;
                 const bool negative = __builtin_signbit(as_float);
                 const double scaled = (negative ? -value : value) * kScales[decimals];

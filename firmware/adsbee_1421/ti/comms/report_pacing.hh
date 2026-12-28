@@ -6,8 +6,8 @@
 namespace ReportPacing {
 
 static constexpr uint16_t kTxRingBytes = 8192;
-// Reports are added while no more than this is queued. The line stays busy between main loop passes, and most of the ring
-// stays free, so console answers find room and come soon.
+// Reports are added while no more than this is queued. The line stays busy between main loop passes, and most of the
+// ring stays free, so console answers find room and come soon.
 static constexpr uint16_t kMaxQueuedTxBytes = kTxRingBytes / 4;
 
 constexpr bool HasRoom(uint16_t queued_bytes) { return queued_bytes <= kMaxQueuedTxBytes; }

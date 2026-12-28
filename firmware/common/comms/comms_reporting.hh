@@ -11,11 +11,11 @@ static constexpr uint32_t kCSBeeReportingIntervalMs = 1000;
 static constexpr uint32_t kGDL90ReportingIntervalMs = 1000;
 static constexpr uint32_t kAircraftJSONReportingIntervalMs = 1000;
 static constexpr uint32_t kASTERIXReportingIntervalMs = 1000;
-// Aircraft reports go out in passes: each Report* call takes the aircraft that fit into this time, and the next call goes
-// on from there.
+// Aircraft reports go out in passes: each Report* call takes the aircraft that fit into this time, and the next call
+// goes on from there.
 #ifdef ON_TI
-// The 1421's main loop also reads the LR2021: packets that wait there for a millisecond or so get no MLAT timestamp. One
-// or two aircraft a pass are enough for 400 a second.
+// The 1421's main loop also reads the LR2021: packets that wait there for a millisecond or so get no MLAT timestamp.
+// One or two aircraft a pass are enough for 400 a second.
 static constexpr uint32_t kReportPassBudgetUs = 100;
 #else
 static constexpr uint32_t kReportPassBudgetUs = 50000;
@@ -82,14 +82,15 @@ bool ReportRoundActive() const {
 }
 
 /**
- * True if a pass may start. Platforms that drop what an interface can't take never wait. The 1421 waits for room in its
- * console buffer (HasRoomForReports()): a report the baud rate can't carry within a second takes longer, but is complete.
+ * True if a pass may start. Platforms that drop what an interface can't take always go on. On the 1421 a pass comes
+ * later if the console buffer is still too full (HasRoomForReports()): a report the baud rate can't carry within a
+ * second takes longer, but is complete.
  */
 bool ReportPassMayStart() const;
 
 /**
- * True if a pass must end before its next aircraft. A pass takes at least one, so a round always gets on and its header,
- * sent before the first aircraft, goes out once.
+ * True if a pass must end before its next aircraft. A pass takes at least one, so a round always gets on and its
+ * header, sent before the first aircraft, goes out once.
  * @param[in] pass_start_us When the pass started (ReportPassClockUs() in comms_reporting.cpp).
  * @param[in] num_aircraft Aircraft it has taken so far.
  */

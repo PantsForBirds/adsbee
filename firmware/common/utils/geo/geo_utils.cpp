@@ -365,7 +365,7 @@ int FormatAWBDeg(char* buf, size_t len, uint32_t awb, uint8_t decimals) {
         return FormatText(buf, len, "%s%lu", sign, static_cast<unsigned long>(units));
     }
     return FormatText(buf, len, "%s%lu.%0*lu", sign, static_cast<unsigned long>(units / kPowersOf10[decimals]),
-                    static_cast<int>(decimals), static_cast<unsigned long>(units % kPowersOf10[decimals]));
+                      static_cast<int>(decimals), static_cast<unsigned long>(units % kPowersOf10[decimals]));
 }
 
 bool ParseDegE7(std::string_view text, int32_t& deg_e7) {
