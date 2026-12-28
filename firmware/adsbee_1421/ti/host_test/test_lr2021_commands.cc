@@ -155,7 +155,7 @@ TEST(LR2021Commands, CalibrationTriedAgain) {
     failing_calibrations = 1;
     answers = {{kGetErrors, {0x04, 0x00, 0x20, 0x00}}};  // The first try leaves an error, but not the one that counts.
     EXPECT_EQ(SetupFrames(lr2021, SettingsManager::kR1090PreambleModeModeS), ModeSFramesWithTries(2));
-    EXPECT_TRUE(lr2021.receiver_calibrated());
+    EXPECT_EQ(lr2021.receiver_calibration(), LR2021::ReceiverCalibration::kOk);
     answers.clear();
 }
 
@@ -166,12 +166,12 @@ TEST(LR2021Commands, FailedCalibration) {
     answers = {{kGetErrors, {0x04, 0x00, 0x22, 0x00}}};
     EXPECT_EQ(SetupFrames(lr2021, SettingsManager::kR1090PreambleModeModeS),
               ModeSFramesWithTries(LR2021::kMaxCalibrationTries));
-    EXPECT_FALSE(lr2021.receiver_calibrated());
+    EXPECT_EQ(lr2021.receiver_calibration(), LR2021::ReceiverCalibration::kFailed);
 
     // The next setup sends the same again, and the calibration works.
     answers.clear();
     EXPECT_EQ(SetupFrames(lr2021, SettingsManager::kR1090PreambleModeModeS), kModeSFrames);
-    EXPECT_TRUE(lr2021.receiver_calibrated());
+    EXPECT_EQ(lr2021.receiver_calibration(), LR2021::ReceiverCalibration::kOk);
 }
 
 // Other errors of the chip don't count as a missing calibration.
@@ -179,7 +179,7 @@ TEST(LR2021Commands, OtherErrors) {
     LR2021 lr2021({});
     answers = {{kGetErrors, {0x04, 0x00, 0xFD, 0xFF}}};
     SetupFrames(lr2021, SettingsManager::kR1090PreambleModeModeS);
-    EXPECT_TRUE(lr2021.receiver_calibrated());
+    EXPECT_EQ(lr2021.receiver_calibration(), LR2021::ReceiverCalibration::kOk);
     answers.clear();
 }
 
@@ -193,7 +193,7 @@ TEST(LR2021Commands, SetupStops) {
         answers = {{frame, Status(status)}};
         EXPECT_FALSE(lr2021.SetOokADSB(SettingsManager::kR1090PreambleModeModeS, 0));
         EXPECT_EQ(lr2021.last_stat().command_status, status);
-        EXPECT_FALSE(lr2021.receiver_calibrated());
+        EXPECT_EQ(lr2021.receiver_calibration(), LR2021::ReceiverCalibration::kNotTried);
     }
     answers.clear();
 }
@@ -210,7 +210,7 @@ TEST(LR2021Commands, RssiScanCalibrates) {
         ASSERT_GT(frames.size(), 4u);
         EXPECT_EQ(frames[2], kModeSFrames[2]);
         EXPECT_EQ(frames[3], calib_fe);
-        EXPECT_TRUE(lr2021.receiver_calibrated());
+        EXPECT_EQ(lr2021.receiver_calibration(), LR2021::ReceiverCalibration::kOk);
     }
     answers.clear();
 }

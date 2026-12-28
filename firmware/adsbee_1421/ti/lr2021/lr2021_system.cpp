@@ -1281,8 +1281,9 @@ bool LR2021::CheckReceiverCalibrated() {
     if (!GetErrors(&errors)) {
         return false;
     }
-    receiver_calibrated_ = !(errors.error_flags & kErrorNoFrontEndCalibration);
-    if (!receiver_calibrated_) {
+    receiver_calibration_ = errors.error_flags & kErrorNoFrontEndCalibration ? ReceiverCalibration::kFailed
+                                                                             : ReceiverCalibration::kOk;
+    if (receiver_calibration_ == ReceiverCalibration::kFailed) {
         CONSOLE_WARNING("LR2021", "Receiving without front end calibration (errors 0x%04x). A strong signal can spoil it.",
                         errors.error_flags);
     }

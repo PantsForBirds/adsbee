@@ -688,8 +688,9 @@ class LR2021 {
      */
     bool CheckReceiverCalibrated();
 
-    /** False when the last receiver setup had to go without a front end calibration. */
-    bool receiver_calibrated() const { return receiver_calibrated_; }
+    /** The front end calibration of the last receiver setup. kNotTried: none was finished since the last reset. */
+    enum class ReceiverCalibration : uint8_t { kNotTried, kOk, kFailed };
+    ReceiverCalibration receiver_calibration() const { return receiver_calibration_; }
 
     /** Measures and returns the VBAT voltage. */
     bool GetVBat(VbatFormat vbat_format, AdcRes adc_res, VBatRsp* rsp_out);
@@ -1593,7 +1594,7 @@ class LR2021 {
     SPI_Handle spi_handle_ = nullptr;
     // Set from the SYNC ISR via RequestAbort(); checked in WaitUntilReady(); cleared in Init().
     volatile bool abort_requested_ = false;
-    bool receiver_calibrated_ = false;
+    ReceiverCalibration receiver_calibration_ = ReceiverCalibration::kNotTried;
     Stat last_stat_;
     LR2021StatusTracker status_tracker_;  // Which command each Stat word reports on (status_command_opcode()).
 

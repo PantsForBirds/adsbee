@@ -46,7 +46,7 @@ bool LR2021::Init() {
     sync_done_ = false;
     fifo_overflow_pending = false;  // Init reboots the chip below, which clears the FIFO anyway.
     rssi_patch_loaded_ = false;     // The reset drops the patch RAM.
-    receiver_calibrated_ = false;   // It drops the front end calibration too.
+    receiver_calibration_ = ReceiverCalibration::kNotTried;  // It drops the front end calibration too.
     drain_rssi_valid_ = false;
     memset(async_tx_buf_, 0, sizeof(async_tx_buf_));  // [2..] must clock zeros during FIFO reads.
     // IRQ chain TX buffers: static contents, pre-packed once so the ISR-side chain never packs bytes.
