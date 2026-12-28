@@ -1303,7 +1303,7 @@ class LR2021 {
                         OokSfdKind sfd_kind, uint8_t sfd_length);
 
     /**
-     * Turns the OOK clock recovery on or off (undocumented register, see LR2021OokAdsb::OokClockRecovery).
+     * Sets the OOK clock recovery (undocumented register, see LR2021OokAdsb::OokClockRecovery).
      * @retval true   Device acknowledged with CMD_OK.
      * @retval false  Transfer failed or device returned an error status.
      */
