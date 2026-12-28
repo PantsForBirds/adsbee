@@ -82,6 +82,16 @@ jobs:
           name: docx-export-pdfs
           path: ${{ runner.temp }}/pdfs
 
+      # LibreOffice leaves out what it can't draw without an error. Before the commit: such a PDF stays out of the repo.
+      - name: Check that no picture or text got lost
+        if: steps.select.outputs.docs != ''
+        env:
+          DOCS: ${{ steps.select.outputs.docs }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/check"
+          "$RUNNER_TEMP/check/bin/pip" install -q pymupdf==2.3
+          "$RUNNER_TEMP/check/bin/python" word/check_export.py word/exports $DOCS
+
       - name: Commit PDFs
         if: steps.select.outputs.docs != '' && env.PUSH == 'true'
         run: |
