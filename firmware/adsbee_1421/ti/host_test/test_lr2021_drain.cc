@@ -540,7 +540,7 @@ TEST_F(LR2021Drain, SlowRequestsDoNotEndWithAPacket) {
                 TimerFires();
             }
             EXPECT_TRUE(board.nss);
-            if (slow && !held) {
+            if (slow) {
                 EXPECT_TRUE(board.nss_rose_masked);  // An interrupt could delay NSS into the packet's end.
             }
             EXPECT_EQ(acc.state(), after) << edge_us_ago;
@@ -899,6 +899,19 @@ TEST_F(LR2021Drain, ClearOfTheLoopIsNotDelayedAfterItWasNoted) {
     EXPECT_GT(board.now + acc.UnseenTicks() - (cleared_at - 1), 117 * kUs);
 }
 
+// The same for the uDMA clear, which starts when it is armed.
+TEST_F(LR2021Drain, UdmaClearIsNotDelayedAfterItWasNoted) {
+    lr.SetMlatSweepEnabled(true);
+    SyncEdge(200, true);
+    board.each_age_look = [] { board.before_disable = [] { board.now += 30 * kUs; }; };
+    lr.ArmMlatClear();
+    board.each_age_look = nullptr;
+    board.before_disable = nullptr;
+    ASSERT_TRUE(board.clearing);
+    const uint32_t cleared_at = board.clear_started_at + kLineLowAfter;
+    EXPECT_GT(board.now + acc.UnseenTicks() - (cleared_at - 1), 117 * kUs);
+}
+
 // The chain's second slow request waits like its first one.
 TEST_F(LR2021Drain, GetAndClearIrqOfTheChainWaitsForAnUnseenPacket) {
     ChainToFlagsRequest();
@@ -951,6 +964,48 @@ TEST_F(LR2021Drain, EarlyTimerInterruptDoesNotEndAHold) {
     EXPECT_TRUE(board.nss);
     EXPECT_EQ(acc.state(), State::kChainClearFifoRspWait);
     lr.ReleaseSlot();
+}
+
+// A newer packet's edge is 65 us old when the timer looks: NSS may still rise, but not after another interrupt.
+TEST_F(LR2021Drain, NoInterruptComesBetweenTheTimersCheckAndNss) {
+    ChainToFlagsRequest();
+    BusyFalls();
+    SyncEdge(100);
+    EndFrame(kStatOk);
+    ASSERT_FALSE(board.nss);
+    board.now += std::exchange(board.timer_ticks, 0);
+    SyncEdge(65);
+    board.each_age_look = [] { board.before_disable = [] { board.now += 10 * kUs; }; };
+    lr.TimedLevelRequestDue();
+    board.each_age_look = nullptr;
+    board.before_disable = nullptr;
+    EXPECT_TRUE(board.nss);
+    EXPECT_TRUE(board.nss_rose_masked);
+    EXPECT_LT(board.nss_rose_at - board.newest_edge, LR2021PacketEnd::kQuietFromTicks);
+    lr.ReleaseSlot();
+}
+
+// The loop drain's request was held and the timer's shot lost: after the timeout nothing of the frame is left.
+TEST_F(LR2021Drain, DrainTimeoutForgetsAHeldRequest) {
+    lr.SetMlatSweepEnabled(true);
+    ASSERT_TRUE(lr.StartRxDrain());
+    ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+    SyncEdge(100);
+    EndFrame(kStatOk);
+    ASSERT_FALSE(board.nss);
+    board.timer_ticks = 0;  // Lost.
+    time_since_boot_us += 101000;
+    board.now += 101000 * kUs;
+    ASSERT_EQ(lr.ServiceRxDrain(), Result::kError);
+    EXPECT_TRUE(board.nss);
+    lr.TimedLevelRequestDue();  // A late shot does nothing.
+    EXPECT_EQ(acc.state(), State::kError);
+    lr.FinishRxDrain();
+    BusyFalls(false);
+    ASSERT_TRUE(lr.StartRxDrain());
+    board.irq_line = true;
+    lr.HandleIrqLine();  // No frame is on the bus any more: the chain may take over.
+    EXPECT_EQ(acc.state(), State::kChainFifoRead);
 }
 
 // The timer's shot was lost and the chain ran into its timeout: the hold is forgotten with it.

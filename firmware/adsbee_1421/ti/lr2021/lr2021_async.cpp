@@ -307,13 +307,14 @@ void LR2021::TimedLevelRequestDue() {
     // GPT1B HWI, same priority as the GPIO HWIs: no chain or loop-drain transition interleaves. Sends the request, or
     // leaves it to the BUSY-fall interrupt (TryLevelRequest) or, rarely, to the loop.
     if (frame_end_held_) {
-        const uint32_t left = PacketEndTicks();
-        if (left > 0) {
-            mlat_sweep_timer::Fire(left);  // Too early: not the shot this hold waits for.
-            return;
+        // As in SPICallback: no interrupt between the look at the newest packet and NSS. Those of the RF core and the SPI
+        // have a higher priority than this one.
+        uintptr_t key = HwiP_disable();
+        if (!HoldFrameEnd()) {  // Too early if it is not the shot this hold waits for.
+            frame_end_held_ = false;
+            CompleteFrame(&async_txn_);
         }
-        frame_end_held_ = false;
-        CompleteFrame(&async_txn_);
+        HwiP_restore(key);
         return;
     }
     if (slow_request_held_) {
