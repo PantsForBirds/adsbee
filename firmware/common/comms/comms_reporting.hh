@@ -74,6 +74,12 @@ struct ReportFailureTally {
 bool SendBufToSinks(const ReportSink* sinks, uint16_t num_sinks, const char* buf, uint16_t buf_len,
                     ReportFailureTally& tally, uint16_t num_msgs = 1, uint32_t uid = 0);
 
+// True while a round of aircraft reports isn't finished.
+bool ReportRoundActive() const {
+    return csbee_round_active_ || mavlink1_round_active_ || mavlink2_round_active_ || gdl90_round_active_ ||
+           aircraftjson_round_active_ || asterix_round_active_;
+}
+
 /**
  * True if a pass may start. Platforms that drop what an interface can't take never wait. The 1421 waits for room in its
  * console buffer (HasRoomForReports()): a report the baud rate can't carry within a second takes longer, but is complete.

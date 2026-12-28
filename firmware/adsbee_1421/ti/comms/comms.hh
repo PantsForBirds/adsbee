@@ -16,6 +16,7 @@ extern "C" {
 #include "console_autobaud.hh"
 #include "console_baud.hh"
 #include "cpp_at.hh"
+#include "report_pacing.hh"
 #include "settings.hh"
 
 class CommsManager {
@@ -39,14 +40,11 @@ class CommsManager {
     static constexpr uint16_t kPrintfBufferMaxSize = 1000;
     // Software TX ring behind the console UART, so bursts of output don't block the main loop. A full ring drains in
     // ~80 ms at 1 Mbaud. Must be a power of two.
-    static constexpr uint16_t kUartTxRingBytes = 8192;
+    static constexpr uint16_t kUartTxRingBytes = ReportPacing::kTxRingBytes;
     static_assert((kUartTxRingBytes & (kUartTxRingBytes - 1)) == 0, "kUartTxRingBytes must be a power of two.");
     // Largest piece of the ring handed to one UART2_write. Ring space is freed only when a write completes, so small
     // pieces free it steadily and keep the bounded wait for space accurate (256 B = 2.6 ms at 1 Mbaud).
     static constexpr uint16_t kUartTxSegmentMaxBytes = 256;
-    // Aircraft reports are added while no more than this is queued. The line stays busy between main loop passes, and most
-    // of the ring stays free, so that console answers find room and come soon.
-    static constexpr uint16_t kReportMaxQueuedTxBytes = kUartTxRingBytes / 4;
     // The console is the only sink: what a report leaves in the shared scratch buffer is still there in its next pass.
     static constexpr bool kReportsOnOneSink = true;
 
@@ -113,7 +111,7 @@ class CommsManager {
         return static_cast<uint16_t>((uart_tx_tail_ - uart_tx_head_) & (kUartTxRingBytes - 1));
     }
     inline uint16_t TxRingFreeBytes() const { return kUartTxRingBytes - 1 - TxRingUsedBytes(); }
-    inline bool HasRoomForReports() const { return TxRingUsedBytes() <= kReportMaxQueuedTxBytes; }
+    inline bool HasRoomForReports() const { return ReportPacing::HasRoom(TxRingUsedBytes()); }
 
     // TX ring statistics, surfaced via AT+RX_STATS. Cleared by AT+RX_STATS=RESET.
     uint32_t uart_tx_stall_count = 0;      // Writes that had to wait for ring space (link oversubscribed).
@@ -270,12 +268,6 @@ class CommsManager {
 
     // True if a reporting sink uses a protocol that sends raw packets.
     bool ReportsRawPackets() const;
-
-    // True while a round of aircraft reports isn't finished.
-    bool ReportRoundActive() const {
-        return csbee_round_active_ || mavlink1_round_active_ || mavlink2_round_active_ || gdl90_round_active_ ||
-               aircraftjson_round_active_ || asterix_round_active_;
-    }
 
     // Opens the console UART at the given baud rate and enables RX. Used by Init() and SetBaudRate().
     bool OpenUART(uint32_t baud);

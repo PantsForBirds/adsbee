@@ -284,8 +284,7 @@ bool CommsManager::UpdateReporting(const ReportSinkInfo* sinks, uint16_t num_sin
     if (aircraftjson_round_active_ && num_aircraftjson_sinks == 0) aircraftjson_round_active_ = false;
     if (asterix_round_active_ && num_asterix_sinks == 0) asterix_round_active_ = false;
 
-    bool all_locally_decoded_done = !csbee_round_active_ && !mavlink1_round_active_ && !mavlink2_round_active_ &&
-                                    !gdl90_round_active_ && !aircraftjson_round_active_ && !asterix_round_active_;
+    bool all_locally_decoded_done = !ReportRoundActive();
     bool any_locally_decoded_active = (num_csbee_sinks > 0 || num_mavlink1_sinks > 0 || num_mavlink2_sinks > 0 ||
                                        num_gdl90_all_sinks > 0 || num_aircraftjson_sinks > 0 ||
                                        num_asterix_sinks > 0);
