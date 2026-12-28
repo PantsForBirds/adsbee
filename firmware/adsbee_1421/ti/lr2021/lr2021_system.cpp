@@ -1265,10 +1265,15 @@ bool LR2021::CalibFe(uint16_t freq1, uint16_t freq2, uint16_t freq3) {
 }
 
 bool LR2021::CalibrateReceiver(uint16_t freq) {
-    if (!CalibFe(freq) || !ReadLastCommandStatus("LR2021::CalibrateReceiver")) {
-        return false;
+    for (uint8_t i = 0; i < kMaxCalibrationTries; i++) {
+        if (!CalibFe(freq) || !ReadLastCommandStatus("LR2021::CalibrateReceiver")) {
+            return false;
+        }
+        if (last_stat_.command_status != CommandStatus::kFail) {
+            return last_stat_.command_status == CommandStatus::kOk;
+        }
     }
-    return last_stat_.command_status == CommandStatus::kOk || last_stat_.command_status == CommandStatus::kFail;
+    return true;
 }
 
 bool LR2021::CheckReceiverCalibrated() {

@@ -16,6 +16,7 @@ static std::vector<Frame> frames;  // What the LR2021 got, one entry per chip se
 
 // Answers other than "command OK, then zeros", by the frame they follow.
 static std::map<Frame, Frame> answers;
+static int failing_calibrations = 0;  // This many CalibFe commands fail.
 static Frame Status(LR2021::CommandStatus status) { return {static_cast<uint8_t>(static_cast<uint8_t>(status) << 1)}; }
 
 SPI_Handle SPI_open(uint_least8_t, SPI_Params* params) { return reinterpret_cast<SPI_Handle>(params); }
@@ -29,6 +30,9 @@ bool SPI_transfer(SPI_Handle handle, SPI_Transaction* transaction) {
         Frame answer = Status(LR2021::CommandStatus::kOk);
         if (frames.size() > 1 && answers.count(frames[frames.size() - 2])) {
             answer = answers[frames[frames.size() - 2]];
+        } else if (frames.size() > 1 && failing_calibrations > 0 && frames[frames.size() - 2][1] == 0x23) {
+            failing_calibrations--;
+            answer = Status(LR2021::CommandStatus::kFail);
         }
         memcpy(rx, answer.data(), std::min<size_t>(answer.size(), transaction->count));
     }
@@ -136,11 +140,32 @@ TEST(LR2021Commands, CalibFeFreq) {
     EXPECT_EQ(LR2021::CalibFeFreq(2450000000, LR2021::RxPath::kHfPath), 0x8265);
 }
 
-// A strong signal can spoil the front end calibration: the receiver starts all the same, and says so.
+// The setup with the calibration sent more than once.
+static std::vector<Frame> ModeSFramesWithTries(int tries) {
+    std::vector<Frame> expected = kModeSFrames;
+    for (int i = 1; i < tries; i++) {
+        expected.insert(expected.begin() + 3, {kCalibFe, kModeSFrames[4]});
+    }
+    return expected;
+}
+
+// A strong signal can spoil the front end calibration: it is tried again.
+TEST(LR2021Commands, CalibrationTriedAgain) {
+    LR2021 lr2021({});
+    failing_calibrations = 1;
+    answers = {{kGetErrors, {0x04, 0x00, 0x20, 0x00}}};  // The first try leaves an error, but not the one that counts.
+    EXPECT_EQ(SetupFrames(lr2021, SettingsManager::kR1090PreambleModeModeS), ModeSFramesWithTries(2));
+    EXPECT_TRUE(lr2021.receiver_calibrated());
+    answers.clear();
+}
+
+// When every try fails, the receiver starts all the same, and says so.
 TEST(LR2021Commands, FailedCalibration) {
     LR2021 lr2021({});
-    answers = {{kCalibFe, Status(LR2021::CommandStatus::kFail)}, {kGetErrors, {0x04, 0x00, 0x22, 0x00}}};
-    EXPECT_EQ(SetupFrames(lr2021, SettingsManager::kR1090PreambleModeModeS), kModeSFrames);
+    failing_calibrations = LR2021::kMaxCalibrationTries;
+    answers = {{kGetErrors, {0x04, 0x00, 0x22, 0x00}}};
+    EXPECT_EQ(SetupFrames(lr2021, SettingsManager::kR1090PreambleModeModeS),
+              ModeSFramesWithTries(LR2021::kMaxCalibrationTries));
     EXPECT_FALSE(lr2021.receiver_calibrated());
 
     // The next setup sends the same again, and the calibration works.

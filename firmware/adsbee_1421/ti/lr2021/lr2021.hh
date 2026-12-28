@@ -47,6 +47,7 @@ class LR2021 {
     // tick early.
     static constexpr uint32_t kResetPulseUs = 300;
     static const uint32_t kBusyTimeoutMs = 100;
+    static constexpr uint8_t kMaxCalibrationTries = 3;  // See CalibrateReceiver().
     static constexpr uint16_t kRxFifoMaxDepthBytes = 256;
 
     static constexpr uint16_t kOokADSBPacketRxLenBytes = 11;  // 88-bit payload (DF .. end of data).
@@ -674,7 +675,8 @@ class LR2021 {
 
     /**
      * Calibrates the front end for receiving; about 9 ms. Call in standby after SetPacketType(). A strong signal can
-     * spoil the calibration. That is no error here, since the chip receives without it: see CheckReceiverCalibrated().
+     * spoil the calibration, so it is tried up to kMaxCalibrationTries times. Failing all of them is no error here,
+     * since the chip receives without it: see CheckReceiverCalibrated().
      * @retval false  The chip didn't answer or didn't accept the command.
      */
     bool CalibrateReceiver(uint16_t freq);
