@@ -164,26 +164,55 @@ static constexpr uint8_t kFrontEndModeNoSaturationBlanking = 0x18;
 //   kGentle: nothing lost up to 3,000 ppm, sensitivity within 0.2 dB of kOff. Not for DF17 mode: the LR2021 checks the
 //            sync word before this setting has settled, and drops packets.
 //   kOff: the best sensitivity, but half of the strong 112-bit replies are lost at about 2,200 ppm.
-// SetPacketType brings back the chip's default gains, so the receiver setup writes the setting after it.
+// SetPacketType undoes kGentle, so the receiver setup writes the setting after it.
 enum class OokClockRecovery : uint8_t { kOff, kGentle, kChipDefault };
 
 // The setting of each preamble mode.
 static constexpr OokClockRecovery kModeSClockRecovery = OokClockRecovery::kGentle;
 static constexpr OokClockRecovery kDF17ClockRecovery = OokClockRecovery::kOff;
 
-// Bit 31 turns the clock recovery on, the lower half sets its gains.
+// The clock recovery register. Semtech doesn't document it. This is what we measured on the bench, changing
+// one bit of the default at a time:
+//
+//   Bits    Default   kGentle   What it does
+//   31      1         1         1 = follow the sender's bit rate, 0 = don't (kOff).
+//   30:16   0         0         Unknown. A written 1 isn't kept, so we leave these bits alone.
+//   15:12   0100      0100      Probably how strongly it follows. 0000 = same as bit 31 off; 0001, 0010 still follow.
+//   11      0         1         1 = calmer: noise pulls the bit clock around less, so weak packets are received better.
+//   10      1         1         0 = weak packets are received worse.
+//   9:8     00        00        No clear effect.
+//   7       0         1         1 = calmer, like bit 11. Both together are better than either one.
+//   6:5     00        00        1 = calmer too. Not needed with bits 11 and 7 on.
+//   4       1         1         0 = weak packets are received worse.
+//   3       0         0         1 = weak packets are received much worse.
+//   2:0     101       101       No clear effect.
+//
+// The effects are measured. How the chip works inside, and which bits belong together as one number, is not known.
+// "Default" is the value after SetPacketType(OOK).
 static constexpr uint32_t kClockRecoveryRegAddr = 0xF30E20;
-static constexpr uint32_t kClockRecoveryMask = 0x8000FFFF;
+static constexpr uint32_t kClockRecoveryEnable = 1u << 31;
+static constexpr uint32_t kClockRecoveryStrengthDefault = 0b0100u << 12;
+static constexpr uint32_t kClockRecoveryCalmBit11 = 1u << 11;
+static constexpr uint32_t kClockRecoveryCalmBit7 = 1u << 7;
+static constexpr uint32_t kClockRecoveryOtherBitsDefault = 1u << 10 | 1u << 4 | 0b101u;
+
+// The bits we write: 31 and 15:0.
+static constexpr uint32_t kClockRecoveryMask = kClockRecoveryEnable | 0x0000FFFFu;
+
 constexpr uint32_t ClockRecoveryReg(OokClockRecovery clock_recovery) {
+    constexpr uint32_t kDefaultBits = kClockRecoveryStrengthDefault | kClockRecoveryOtherBitsDefault;
     switch (clock_recovery) {
         case OokClockRecovery::kOff:
-            return 0x00004415;
+            return kDefaultBits;  // Bit 31 off, the rest as in the chip's default.
         case OokClockRecovery::kGentle:
-            return 0x80004C95;
+            return kClockRecoveryEnable | kDefaultBits | kClockRecoveryCalmBit11 | kClockRecoveryCalmBit7;
         case OokClockRecovery::kChipDefault:
             break;
     }
-    return 0x80004415;
+    return kClockRecoveryEnable | kDefaultBits;
 }
+static_assert(ClockRecoveryReg(OokClockRecovery::kOff) == 0x00004415);
+static_assert(ClockRecoveryReg(OokClockRecovery::kGentle) == 0x80004C95);
+static_assert(ClockRecoveryReg(OokClockRecovery::kChipDefault) == 0x80004415);
 
 }  // namespace LR2021OokAdsb
