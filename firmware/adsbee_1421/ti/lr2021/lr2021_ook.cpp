@@ -301,6 +301,11 @@ bool LR2021::SetOokClockRecovery(LR2021OokAdsb::OokClockRecovery clock_recovery)
                              LR2021OokAdsb::ClockRecoveryReg(clock_recovery));
 }
 
+bool LR2021::SetOokDetectionThreshold(int8_t threshold_dbm) {
+    return WriteRegMemMask32(LR2021OokAdsb::kDetectionThresholdRegAddr, LR2021OokAdsb::kDetectionThresholdMask,
+                             LR2021OokAdsb::DetectionThresholdReg(threshold_dbm));
+}
+
 /**
  * SetOokWhiteningParams (opcode 0x0289, 6 bytes)
  *

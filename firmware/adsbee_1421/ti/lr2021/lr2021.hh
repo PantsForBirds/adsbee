@@ -48,6 +48,7 @@ class LR2021 {
     // tick early.
     static constexpr uint32_t kResetPulseUs = 300;
     static const uint32_t kBusyTimeoutMs = 100;
+    static constexpr uint8_t kMaxCalibrationTries = 3;  // See CalibrateReceiver().
     static constexpr uint16_t kRxFifoMaxDepthBytes = 256;
 
     static constexpr uint16_t kOokADSBPacketRxLenBytes = 11;  // 88-bit payload (DF .. end of data).
@@ -555,6 +556,8 @@ class LR2021 {
     struct ErrorsRsp {
         uint16_t error_flags;
     };
+    // Receiving on a frequency without a front end calibration: never made, or failed.
+    static constexpr uint16_t kErrorNoFrontEndCalibration = 1 << 9;
 
     struct GetAndClearIrqRsp {
         uint32_t irq_flags;
@@ -664,14 +667,33 @@ class LR2021 {
 
     /**
      * Runs front-end calibration (ADC offset, PPF, image) at up to three frequencies.
-     * If no frequency is given, frontend is calibrated for the current RF frequency, truncated to a 4MHz multiple
-     * (always lower), saving calibration values in the first slot (freq1).
-     * @param[in] freq1 First frequency in increments of 4MHz. MSb sets path; 0 = LF, 1 = HF.
+     * A frequency of 0 is skipped: with zeros only, nothing is calibrated and the device still answers CMD_OK.
+     * Works in standby only.
+     * @param[in] freq1 First frequency in increments of 4MHz. MSb sets path; 0 = LF, 1 = HF. See CalibFeFreq().
      * @param[in] freq2 Second frequency in increments of 4MHz. MSb sets path; 0 = LF, 1 = HF. If not used, set to 0.
      * @param[in] freq3 Third frequency in increments of 4MHz. MSb sets path; 0 = LF, 1 = HF. If not used, set to 0.
      * @retval true if Device ackowledged with CMD_OK.
      */
-    bool CalibFe(uint16_t freq1 = 0, uint16_t freq2 = 0, uint16_t freq3 = 0);
+    bool CalibFe(uint16_t freq1, uint16_t freq2 = 0, uint16_t freq3 = 0);
+
+    /**
+     * Calibrates the front end for receiving; about 9 ms. Call in standby after SetPacketType(). A strong signal can
+     * spoil the calibration, so it is tried up to kMaxCalibrationTries times. Failing all of them is no error here,
+     * since the chip receives without it: see CheckReceiverCalibrated().
+     * @retval false  The chip didn't answer or didn't accept the command.
+     */
+    bool CalibrateReceiver(uint16_t freq);
+
+    /**
+     * Call right after SetRx: asks the chip whether it has a front end calibration for the frequency it receives on, and
+     * logs if not.
+     * @retval false  The chip didn't answer.
+     */
+    bool CheckReceiverCalibrated();
+
+    /** The front end calibration of the last receiver setup. kNotTried: none was finished since the last reset. */
+    enum class ReceiverCalibration : uint8_t { kNotTried, kOk, kFailed };
+    ReceiverCalibration receiver_calibration() const { return receiver_calibration_; }
 
     /** Measures and returns the VBAT voltage. */
     bool GetVBat(VbatFormat vbat_format, AdcRes adc_res, VBatRsp* rsp_out);
@@ -727,6 +749,11 @@ class LR2021 {
         kLfPath = 0,
         kHfPath = 1,
     };
+
+    // CalibFe() frequency: 4 MHz steps, rounded up, with the RX path in the top bit.
+    static constexpr uint16_t CalibFeFreq(uint32_t freq_hz, RxPath rx_path) {
+        return static_cast<uint16_t>((freq_hz + 3999999u) / 4000000u | (rx_path == RxPath::kHfPath ? 0x8000u : 0u));
+    }
 
     enum RxBoost : uint8_t {
         kBoostOff = 0,
@@ -1313,6 +1340,14 @@ class LR2021 {
     bool SetOokClockRecovery(LR2021OokAdsb::OokClockRecovery clock_recovery);
 
     /**
+     * Overrides the OOK detection threshold that the chip computes in SetOokModulationParams(), so call it after that.
+     * See LR2021OokAdsb::kDetectionThresholdDbm.
+     * @retval true   Device acknowledged with CMD_OK.
+     * @retval false  Transfer failed or device returned an error status.
+     */
+    bool SetOokDetectionThreshold(int8_t threshold_dbm);
+
+    /**
      * Configures Ook whitening. A polynom of 0 disables whitening.
      */
     bool SetOokWhiteningParams(uint8_t bit_idx, uint16_t polynom, uint16_t init);
@@ -1441,6 +1476,9 @@ class LR2021 {
      */
     bool WaitUntilReady(uint32_t timeout_ms = kBusyTimeoutMs);
 
+    // Clocks a GetStatus frame: last_stat() then has the status of the command before it. False if the chip can't answer.
+    bool ReadLastCommandStatus(const char* observer);
+
     /**
      * Waits until ready, then drives NSS low to begin a SPI frame.
      *
@@ -1567,6 +1605,7 @@ class LR2021 {
     SPI_Handle spi_handle_ = nullptr;
     // Set from the SYNC ISR via RequestAbort(); checked in WaitUntilReady(); cleared in Init().
     volatile bool abort_requested_ = false;
+    ReceiverCalibration receiver_calibration_ = ReceiverCalibration::kNotTried;
     Stat last_stat_;
     LR2021StatusTracker status_tracker_;  // Which command each Stat word reports on (status_command_opcode()).
 

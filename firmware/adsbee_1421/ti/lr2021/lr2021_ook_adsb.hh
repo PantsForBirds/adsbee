@@ -215,4 +215,23 @@ static_assert(ClockRecoveryReg(OokClockRecovery::kOff) == 0x00004415);
 static_assert(ClockRecoveryReg(OokClockRecovery::kGentle) == 0x80004C95);
 static_assert(ClockRecoveryReg(OokClockRecovery::kChipDefault) == 0x80004415);
 
+// OOK detection threshold: the detector looks for a preamble only above this level. The chip sets it from the receive
+// bandwidth, -105 dBm for our 3,076 kHz. Semtech's public driver can override it, in 1 dB steps, with
+// lr20xx_workarounds_ook_set_detection_threshold_level(): the same register and encoding.
+//
+// 1 dB lower more than makes up for what the front end calibration costs. Measured with calibration, MODE_S preamble:
+// 50 % of single messages 0.5 dB further down (0.3 dB further than without calibration at -105 dBm), and about 10 %
+// more messages on a live antenna. Among many strong replies 39 % of the messages come in instead of 40 %.
+//
+// Don't go lower without measuring: noise alone starts to fill the FIFO. Without any signal, 100 captures a minute came
+// at -109 dBm on one module and at -111 dBm on another. At -106 dBm there were no more than at -105 dBm.
+static constexpr int8_t kDetectionThresholdDbm = -106;
+static constexpr uint32_t kDetectionThresholdRegAddr = 0xF30E14;
+static constexpr uint32_t kDetectionThresholdMask = 0x7Fu << 20;
+
+constexpr uint32_t DetectionThresholdReg(int8_t threshold_dbm) {
+    return (static_cast<uint32_t>(threshold_dbm + 10 + 64) << 20) & kDetectionThresholdMask;
+}
+static_assert(DetectionThresholdReg(-105) == 0x61u << 20, "What the chip sets for our bandwidth.");
+
 }  // namespace LR2021OokAdsb
