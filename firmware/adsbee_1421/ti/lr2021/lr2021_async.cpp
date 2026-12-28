@@ -22,8 +22,9 @@
 // Torn-packet guard: every FIFO read pops a multiple of kOokFifoPacketLenBytes so the FIFO front
 // stays packet-aligned, without exception (256 % 14 != 0, so a "full flush" would itself misalign
 // the stream). When a tear must be assumed (FIFO read back full, or any of the Full/Overflow/
-// Underflow sub-flags observed in a drain tail), fifo_overflow_pending schedules the thread-level
-// ClearRxFifo flush in ADSBee::UpdateLR2021 -- the one true realignment mechanism.
+// Underflow sub-flags observed in a drain tail), or packets are found shifted (lr2021_fifo_align.hh),
+// fifo_overflow_pending schedules the thread-level ClearRxFifo flush in ADSBee::UpdateLR2021 -- the
+// one true realignment mechanism.
 //
 // Concurrency: the IRQ-paced chain (lr2021_irq_drain.cpp) may STEAL a parked loop drain from a GPIO
 // HWI whenever no DMA is in flight and the drain is not in a terminal state (LR2021ChainStealCheck). Every

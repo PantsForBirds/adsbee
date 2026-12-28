@@ -280,7 +280,7 @@ bool SettingsManager::Apply() {
     adsbee.SetReceiver1090Enable(settings.r1090_rx_enabled);
     adsbee.SetTLOffsetMilliVolts(settings.tl_offset_mv);
     adsbee.SetBiasTeeEnable(settings.r1090_bias_tee_enabled);
-    adsbee.SetWatchdogTimeoutSec(settings.watchdog_timeout_sec);
+    adsbee.SetWatchdogTimeoutSec(Settings::ClampWatchdogTimeoutSec(settings.watchdog_timeout_sec));
     adsbee.SetSubGRadioEnable(settings.subg_enabled);
     adsbee.rx_position = settings.rx_position;
 
