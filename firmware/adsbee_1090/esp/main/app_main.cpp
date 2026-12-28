@@ -73,7 +73,7 @@ void device_status_update_task(void* pvParameters) {
         // RAM pressure this telemetry exists to show. Identical to MALLOC_CAP_8BIT on a module without PSRAM.
         object_dictionary.device_status.heap_free_bytes = HardwareCapabilities::GetInternalFreeBytes();
         object_dictionary.device_status.heap_largest_free_block_bytes =
-            heap_caps_get_largest_free_block(HardwareCapabilities::kInternalHeapCaps);
+            HardwareCapabilities::GetInternalLargestFreeBlockBytes();
         object_dictionary.device_status.psram_free_kb = HardwareCapabilities::GetPSRAMFreeBytes() / 1024;
 
         vTaskDelay(pdMS_TO_TICKS(kDeviceStatusUpdateIntervalMs));  // Delay 1 second.
