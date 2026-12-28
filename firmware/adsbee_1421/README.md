@@ -66,6 +66,41 @@ The m1421 can be reflashed over its console UART with no debugger or buttons. Ev
 enables this on purpose. To lock a module against it, see
 [Turning the backdoor off](#turning-the-backdoor-off-atbootloader_pin).
 
+### Flashing from your computer
+
+> [!WARNING]
+> Never erase the whole chip (bank, mass or chip erase): that deletes the module's part code and OTA keys for
+> good. Use this command, which erases only the firmware:
+
+```bash
+pip install pyserial
+python3 firmware/scripts/adsbee_1421_flasher.py adsbee_1421-<version>.hex -p /dev/ttyACM0
+```
+
+- The port is the ADSBee 1421 Programmer's, or a USB-UART adapter's [wired](#pins-and-wiring) RTS → SYNC and
+  DTR → RESET_N. For an adapter that can't do 1 Mbaud, add `-b 115200`.
+- It erases the sectors the image covers, programs them, checks them by CRC32 and restarts the module. The
+  settings, part code and OTA keys stay. An image that reaches `0x000FC000` is refused.
+- `--dry-run` prints what it would erase. No module needed.
+- If it is interrupted, run it again: the module waits in its ROM bootloader.
+- `--full-erase-lose-settings` also erases the settings and the unused flash. The part code and OTA keys stay.
+
+#### With your own flashing code
+
+| Address | Contents | When flashing |
+|---|---|---|
+| `0x00000000` to `0x000FBFFF` | Firmware | Erase only the 2 KB sectors the image covers |
+| `0x000FC000` to `0x000FDFFF` | Settings | Don't erase |
+| `0x000FE000` to `0x000FFFFF` | Part code and OTA keys | **Never erase.** They can't be made again from anything on the module |
+| `0x50000000` to `0x500007FF` | Boot configuration (CCFG) | Erase first, program last |
+
+- Erase with `COMMAND_SECTOR_ERASE` (`0x26`), never with `COMMAND_BANK_ERASE` (`0x2C`). Check what your tool's
+  erase option sends: `cc2538-bsl -e`, for example, is a bank erase.
+- Erasing the CCFG makes the ROM write a default one, without a valid image. Erased first and programmed last,
+  a module that loses power halfway starts in the ROM bootloader and can be flashed again.
+- To be safe, read `0x000FE000` to `0x000FFFFF` with `COMMAND_MEMORY_READ` (`0x2A`) before you try new code, and
+  keep the copy private.
+
 ### How it works
 
 The CC1314's ROM has TI's serial bootloader. The firmware's boot configuration (CCFG, set in
@@ -107,7 +142,7 @@ Wire **RTS → SYNC, DTR → RESET_N**. Asserting a line on a typical adapter dr
 2. Pull RESET_N low for a few milliseconds (the Programmer uses 50 ms), or power-cycle.
 3. Release RESET_N with SYNC still high. SYNC may stay high for the session.
 4. Send `0x55 0x55` at up to about 1.2 Mbaud. The ROM answers `0x00 0xCC` and keeps that rate.
-5. Erase, program and verify.
+5. Erase [the image's sectors](#with-your-own-flashing-code), program and verify.
 6. Drive SYNC **low**, then reset. With SYNC still high, the module lands back in the bootloader.
 
 ### The ADSBee 1421 Programmer does this for you
@@ -163,7 +198,7 @@ ack = s.read(2)
 assert b"\xcc" in ack, f"no bootloader ACK: {ack!r}"
 print("In the ROM bootloader")
 
-# ... erase / program / verify with a CC13x4 ROM bootloader client ...
+# ... erase the image's sectors (never the whole bank), program, verify ...
 
 s.rts = True                # SYNC low
 pulse_reset()               # boot the application
@@ -177,7 +212,10 @@ Tools that drive the backdoor:
 - [ADSBee 1421 Web Console](../../software/adsbee_1421_console/README.md#firmware-upload-wiring) **Upload
   Firmware**: **Enter bootloader** drives RTS/DTR, checks the ROM answers, and restarts the module
   after flashing. Without RTS/DTR wired, enter the bootloader by hand, then press the button.
-- Your own script: the snippet above plus any CC13x4 ROM bootloader client.
+- [`adsbee_1421_flasher.py`](../scripts/adsbee_1421_flasher.py): see
+  [Flashing from your computer](#flashing-from-your-computer).
+- Your own script: the snippet above plus a CC13x4 ROM bootloader client that erases
+  [only the image's sectors](#with-your-own-flashing-code).
 
 > [!IMPORTANT]
 > Opening the port resets the module into its application (the OS asserts DTR and RTS on open).

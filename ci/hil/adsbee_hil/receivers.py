@@ -10,6 +10,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import time
 from typing import Dict, Iterator, List, Optional
 
@@ -336,6 +337,11 @@ class Adsbee1090U(Receiver):
             return parse_key_values(self.at_retry("AT+DEVICE_INFO?", 60))
 
 
+# Not there when adsbee_hil is installed outside its repository.
+REPO_1421_FLASHER = os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "../../../firmware/scripts/adsbee_1421_flasher.py"))
+
+
 class Adsbee1421(Receiver):
     """ADSBee 1421 (TI CC1314R10 + Semtech LR2021) behind an ADSBee 1421 Programmer.
 
@@ -348,8 +354,9 @@ class Adsbee1421(Receiver):
       rates are tried. AT+BAUD_RATE=CONSOLE,... is refused.
     * A bare "AT" is rejected; AT+UPTIME? is the probe.
 
-    Module .hex images use an external flasher from the bench file (``[flashers.adsbee_1421]``). It
-    must erase only the image's sectors: a full erase wipes settings and OTA keys. The Programmer
+    Module .hex images use firmware/scripts/adsbee_1421_flasher.py, or another flasher from the bench
+    file (``[flashers.adsbee_1421]``), which must erase only the image's sectors: a full erase deletes
+    the settings, and the part code and OTA keys for good. The Programmer
     restores its baked image at power-up, so a flashed .hex lasts until it re-enumerates. Programmer
     .uf2 images are copied after a reboot into BOOTSEL via JIG_REBOOT_TO_BOOTSEL_BAUD; older images
     need someone to hold BOOT while replugging.
@@ -421,9 +428,11 @@ class Adsbee1421(Receiver):
         if not image.endswith(".hex"):
             raise HilError("1421 images are .hex (module firmware) or .uf2 (ADSBee 1421 Programmer image)")
         template = self.bench.flasher_command(self.model, self.cfg)
+        if not template and os.path.isfile(REPO_1421_FLASHER):
+            template = [sys.executable, REPO_1421_FLASHER, "{image}", "-p", "{port}", "-b", "{baud}"]
         if not template:
             raise HilError(
-                f"{self.id}: no flasher configured for {self.model}. Set [flashers.{self.model}] command in "
+                f"{self.id}: no flasher configured for {self.model} and {REPO_1421_FLASHER} not found. Set [flashers.{self.model}] command in "
                 f"the bench file or ADSBEE_HIL_FLASHER_{self.model.upper()}; see ci/hil/README.md")
         with self.lock("flash"):
             port = self.console_path()

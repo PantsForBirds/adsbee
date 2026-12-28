@@ -418,6 +418,8 @@ jobs:
     - name: Print firmware hashes
       # What AT+CONFIG_HASH? reports on a module running this hex.
       run: python3 firmware/scripts/firmware_hashes.py adsbee_1421 --hex firmware/adsbee_1421/ti/build/Release/adsbee_1421-${{ needs.adsbee_1421_build.outputs.version }}.hex
+    - name: Test the flasher script on this hex
+      run: ADSBEE_1421_TEST_HEX="$(ls "$PWD"/firmware/adsbee_1421/ti/build/Release/*.hex)" python3 firmware/scripts/test_adsbee_1421_flasher.py
     - name: Create build directory
       working-directory: firmware/adsbee_1421/programmer
       run: mkdir -p build/Release
@@ -472,6 +474,8 @@ jobs:
       run: bash firmware/scripts/test_check_version_sync.sh
     - name: Test the firmware hashes script
       run: python3 firmware/scripts/test_firmware_hashes.py
+    - name: Test the 1421 flasher script
+      run: python3 firmware/scripts/test_adsbee_1421_flasher.py
     - name: Check that no global reads another file's global at start-up
       run: |
         python3 firmware/scripts/test_check_static_init.py

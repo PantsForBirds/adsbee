@@ -9,13 +9,12 @@ lock_dir = "/tmp/adsbee-hil-locks"
 # Actions job). `--force` overrides.
 busy_processes = ["bin/Runner.Worker"]
 
-# External tools that aren't part of this repository.
-[flashers.adsbee_1421]
-# CC13x4 ROM bootloader flasher for the 1421 module (or $ADSBEE_HIL_FLASHER_ADSBEE_1421, shell-quoted).
-# Placeholders: {image} {port} {baud} {verbose}. It MUST erase only the image's sectors: a full erase
-# wipes the module's settings and OTA keys.
-command = ["/path/to/venv/bin/python", "/path/to/cc13x4_flasher.py", "{image}",
-           "-p", "{port}", "-b", "{baud}", "--erase", "sector", "{verbose}"]
+# 1421 module firmware (.hex) is flashed with firmware/scripts/adsbee_1421_flasher.py. To use another
+# flasher (or $ADSBEE_HIL_FLASHER_ADSBEE_1421, shell-quoted): placeholders {image} {port} {baud} {verbose}.
+# It MUST erase only the image's sectors: a full erase deletes the module's settings, and its part code and
+# OTA keys for good.
+# [flashers.adsbee_1421]
+# command = ["/path/to/flasher", "{image}", "-p", "{port}", "-b", "{baud}", "{verbose}"]
 
 [[receivers]]
 id = "1090u-a"
