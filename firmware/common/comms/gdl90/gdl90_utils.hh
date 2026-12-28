@@ -170,10 +170,13 @@ class GDL90Reporter {
                                          uint16_t uplink_payload_len_bytes, uint32_t tor_80ns_ticks = 0xFFFFFF);
     /**
      * Convert from MLAT 48MHz 64-bit counts to 24-bit UAT TOR ticks with resolution of 80ns.
-     * @param[in] mlat_48mhz_64bit_counts 48MHz 64-bit counts.
-     * @retval 24-bit UAT TOR ticks.
+     * @param[in] mlat_48mhz_64bit_counts 48MHz 64-bit counts, 0 for an unstamped packet.
+     * @retval 24-bit UAT TOR ticks, 0xFFFFFF (no valid TOR) for an unstamped packet.
      */
     static inline uint32_t MLAT48MHz64BitCountsToUATTORTicks(uint64_t mlat_48mhz_64bit_counts) {
+        if (mlat_48mhz_64bit_counts == 0) {
+            return 0xFFFFFF;
+        }
         // One 80 ns TOR tick is 3.84 counts at 48 MHz (x 25 / 96). The 24-bit result repeats every 96 << 24 counts, so
         // reduce by that first to keep the multiply from overflowing.
         return static_cast<uint32_t>((mlat_48mhz_64bit_counts % (96ull << 24)) * 25 / 96) & 0xFFFFFF;

@@ -5,22 +5,31 @@
 
 #include "geo_utils.hh"  // FloatDegToAWB
 
-// The migration chain must end at the live version. When kSettingsVersion is bumped, freeze v21 and extend the chain
+// The migration chain must end at the live version. When kSettingsVersion is bumped, freeze v23 and extend the chain
 // (see settings_migration.hh).
-static_assert(kSettingsVersion == 22, "kSettingsVersion changed: freeze the previous layout and add a migration step.");
+static_assert(kSettingsVersion == 23, "kSettingsVersion changed: freeze the previous layout and add a migration step.");
 static_assert(sizeof(settings_v12::Settings) == 1088 && sizeof(settings_v14::Settings) == 1140 &&
                   sizeof(settings_v15::Settings) == 1144 && sizeof(settings_v17::Settings) == 1340 &&
                   sizeof(settings_v18::Settings) == 1340 && sizeof(settings_v19::Settings) == 1792 &&
-                  sizeof(settings_v20::Settings) == 1964 && sizeof(settings_v21::Settings) == 1964,
+                  sizeof(settings_v20::Settings) == 1964 && sizeof(settings_v21::Settings) == 1964 &&
+                  sizeof(settings_v22::Settings) == 2044,
               "A frozen settings snapshot changed size. Frozen snapshots must never be edited.");
 
-static_assert(sizeof(settings_v21::CoreNetworkSettings) == sizeof(SettingsManager::Settings::CoreNetworkSettings) &&
-                  sizeof(settings_v21::RxPosition) == sizeof(SettingsManager::RxPosition) &&
-                  sizeof(settings_v21::WiFiNetwork) == sizeof(SettingsManager::Settings::WiFiNetwork) &&
-                  sizeof(settings_v21::MQTTBroker) == sizeof(SettingsManager::Settings::MQTTBroker) &&
-                  sizeof(settings_v21::IPv4Config) == sizeof(IPv4Config) &&
-                  sizeof(settings_v21::IPv6Config) == sizeof(IPv6Config),
-              "v21 nested layouts diverged from live; the v21 -> v22 block copies are no longer valid.");
+static_assert(sizeof(settings_v21::CoreNetworkSettings) == sizeof(settings_v22::CoreNetworkSettings) &&
+                  sizeof(settings_v21::RxPosition) == sizeof(settings_v22::RxPosition) &&
+                  sizeof(settings_v21::WiFiNetwork) == sizeof(settings_v22::WiFiNetwork) &&
+                  sizeof(settings_v21::MQTTBroker) == sizeof(settings_v22::MQTTBroker) &&
+                  sizeof(settings_v21::IPv4Config) == sizeof(settings_v22::IPv4Config) &&
+                  sizeof(settings_v21::IPv6Config) == sizeof(settings_v22::IPv6Config),
+              "v21 -> v22 nested layouts changed; the block copies are no longer valid.");
+
+static_assert(sizeof(settings_v22::CoreNetworkSettings) == sizeof(SettingsManager::Settings::CoreNetworkSettings) &&
+                  sizeof(settings_v22::RxPosition) == sizeof(SettingsManager::RxPosition) &&
+                  sizeof(settings_v22::WiFiNetwork) == sizeof(SettingsManager::Settings::WiFiNetwork) &&
+                  sizeof(settings_v22::MQTTBroker) == sizeof(SettingsManager::Settings::MQTTBroker) &&
+                  sizeof(settings_v22::IPv4Config) == sizeof(IPv4Config) &&
+                  sizeof(settings_v22::IPv6Config) == sizeof(IPv6Config),
+              "v22 nested layouts diverged from live; the v22 -> v23 block copy is no longer valid.");
 
 // The frozen nested layouts must stay byte-identical to the live ones for the raw copies below to be valid. If a future
 // version changes CoreNetworkSettings or RxPosition, these fire and the migration steps must switch to field-by-field
@@ -373,21 +382,20 @@ void SettingsMigrator::MigrateV20ToV21(const settings_v20::Settings& in, setting
     }
 }
 
-void SettingsMigrator::MigrateV21ToV22(const settings_v21::Settings& in, SettingsManager::Settings& out) {
+void SettingsMigrator::MigrateV21ToV22(const settings_v21::Settings& in, settings_v22::Settings& out) {
     // v22 holds each feed's 16-byte UUID where v21 held its 8-byte receiver ID. Fields before them keep their offsets;
     // fields after them moved by the same amount, so both runs are block copies.
     constexpr size_t kHeadLen = offsetof(settings_v21::Settings, feed_receiver_ids);
     constexpr size_t kTailStart = offsetof(settings_v21::Settings, mavlink_system_id);
-    constexpr size_t kOutTailStart = offsetof(SettingsManager::Settings, mavlink_system_id);
-    static_assert(offsetof(SettingsManager::Settings, feed_uuids) == kHeadLen,
+    constexpr size_t kOutTailStart = offsetof(settings_v22::Settings, mavlink_system_id);
+    static_assert(offsetof(settings_v22::Settings, feed_uuids) == kHeadLen,
                   "v22 must keep v21's layout before the feed IDs.");
     static_assert(sizeof(out) - kOutTailStart == sizeof(in) - kTailStart && kOutTailStart % 4 == kTailStart % 4,
                   "v22 must keep v21's layout after the feed IDs.");
-    new (&out) SettingsManager::Settings();  // In place: a temporary would take another struct of stack.
     memcpy(static_cast<void*>(&out), &in, kHeadLen);
     memcpy(reinterpret_cast<uint8_t*>(&out) + kOutTailStart, reinterpret_cast<const uint8_t*>(&in) + kTailStart,
            sizeof(in) - kTailStart);
-    out.settings_version = kSettingsVersion;
+    out.settings_version = 22;
     // Each receiver ID becomes the UUID the feed already sent for it (Beast 0xE4), so aggregators keep the receiver's
     // identity.
     for (uint16_t i = 0; i < settings_v21::kMaxNumFeeds; i++) {
@@ -395,12 +403,21 @@ void SettingsMigrator::MigrateV21ToV22(const settings_v21::Settings& in, Setting
     }
 }
 
+void SettingsMigrator::MigrateV22ToV23(const settings_v22::Settings& in, SettingsManager::Settings& out) {
+    // v23 appended uat_strict_timing: v22's bytes, then the default.
+    static_assert(offsetof(SettingsManager::Settings, uat_strict_timing) == sizeof(in),
+                  "v23 must keep v22's layout and append uat_strict_timing.");
+    new (&out) SettingsManager::Settings();  // In place: a temporary would take another struct of stack.
+    memcpy(static_cast<void*>(&out), &in, sizeof(in));
+    out.settings_version = kSettingsVersion;
+}
+
 bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t from_version,
                                SettingsManager::Settings& out) {
     // Each case enters the chain at its own version and runs the remaining steps to the current version. The chain only
-    // has shipped versions (12, 14, 15, 17, 18, 19, 20, 21), so a step can span an unshipped one.
+    // has shipped versions (12, 14, 15, 17, 18, 19, 20, 21, 22), so a step can span an unshipped one.
     // v14 and v15 are no longer needed once v17 exists, so v19 shares their stack space; v17 and v18 are no longer
-    // needed once v19 exists, so v20 shares theirs.
+    // needed once v19 exists, so v20 shares theirs, and v22 shares v20's once v21 exists.
     union {
         struct {
             settings_v14::Settings v14;
@@ -415,6 +432,7 @@ bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t 
             settings_v18::Settings v18;
         } mid;
         settings_v20::Settings v20;
+        settings_v22::Settings v22;
     } later;
     settings_v14::Settings& v14 = snapshots.early.v14;
     settings_v15::Settings& v15 = snapshots.early.v15;
@@ -423,6 +441,7 @@ bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t 
     settings_v18::Settings& v18 = later.mid.v18;
     settings_v20::Settings& v20 = later.v20;
     settings_v21::Settings& v21 = snapshots.v21;  // v19 is no longer needed once v20 exists.
+    settings_v22::Settings& v22 = later.v22;
 
     switch (from_version) {
         case 12: {
@@ -460,7 +479,8 @@ bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t 
             MigrateV18ToV19(v18, v19);
             MigrateV19ToV20(v19, v20);
             MigrateV20ToV21(v20, v21);
-            MigrateV21ToV22(v21, out);
+            MigrateV21ToV22(v21, v22);
+            MigrateV22ToV23(v22, out);
             return true;
         }
         case 18: {
@@ -471,7 +491,8 @@ bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t 
             MigrateV18ToV19(v18, v19);
             MigrateV19ToV20(v19, v20);
             MigrateV20ToV21(v20, v21);
-            MigrateV21ToV22(v21, out);
+            MigrateV21ToV22(v21, v22);
+            MigrateV22ToV23(v22, out);
             return true;
         }
         case 19: {
@@ -481,7 +502,8 @@ bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t 
             memcpy(&v19, blob, sizeof(v19));
             MigrateV19ToV20(v19, v20);
             MigrateV20ToV21(v20, v21);
-            MigrateV21ToV22(v21, out);
+            MigrateV21ToV22(v21, v22);
+            MigrateV22ToV23(v22, out);
             return true;
         }
         case 20: {
@@ -490,7 +512,8 @@ bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t 
             }
             memcpy(&v20, blob, sizeof(v20));
             MigrateV20ToV21(v20, v21);
-            MigrateV21ToV22(v21, out);
+            MigrateV21ToV22(v21, v22);
+            MigrateV22ToV23(v22, out);
             return true;
         }
         case 21: {
@@ -498,7 +521,16 @@ bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t 
                 return false;
             }
             memcpy(&v21, blob, sizeof(v21));
-            MigrateV21ToV22(v21, out);
+            MigrateV21ToV22(v21, v22);
+            MigrateV22ToV23(v22, out);
+            return true;
+        }
+        case 22: {
+            if (blob_len < sizeof(settings_v22::Settings)) {
+                return false;
+            }
+            memcpy(&v22, blob, sizeof(v22));
+            MigrateV22ToV23(v22, out);
             return true;
         }
         default:
@@ -511,6 +543,7 @@ bool SettingsMigrator::Migrate(const uint8_t* blob, uint16_t blob_len, uint32_t 
     MigrateV18ToV19(v18, v19);
     MigrateV19ToV20(v19, v20);
     MigrateV20ToV21(v20, v21);
-    MigrateV21ToV22(v21, out);  // Final step: v21 is the newest frozen version, so this lands on the live struct.
+    MigrateV21ToV22(v21, v22);
+    MigrateV22ToV23(v22, out);  // Final step: v22 is the newest frozen version, so this lands on the live struct.
     return true;
 }
