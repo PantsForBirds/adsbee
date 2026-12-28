@@ -14,8 +14,9 @@ static constexpr uint32_t kASTERIXReportingIntervalMs = 1000;
 // Aircraft reports go out in passes: each Report* call takes the aircraft that fit into this time, and the next call goes
 // on from there.
 #ifdef ON_TI
-// The 1421's main loop also takes in what the LR2021 receives, whose buffers last about 10 ms in dense traffic.
-static constexpr uint32_t kReportPassBudgetUs = 300;
+// The 1421's main loop also reads the LR2021: packets that wait there for a millisecond or so get no MLAT timestamp. One
+// or two aircraft a pass are enough for 400 a second.
+static constexpr uint32_t kReportPassBudgetUs = 100;
 #else
 static constexpr uint32_t kReportPassBudgetUs = 50000;
 #endif
