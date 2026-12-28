@@ -109,6 +109,7 @@ void LR2021::EndChainRssiWait() {
 
 void LR2021::AbortChainFromIsr() {
     EndChainRssiWait();  // The read is parsed without levels.
+    slow_request_held_ = false;
     DisarmBusyInterrupt();
     drain_state_ = DrainState::kIdle;
     SetNSS(true);  // Harmless if tri-stated.
@@ -125,6 +126,9 @@ bool LR2021::PostChainFrame() {
             next = DrainState::kChainFifoRead;
             break;
         case DrainState::kChainClearFifoWait:
+            if (slow_request_held_ || HoldSlowRequest()) {
+                return true;  // The sweep timer posts it once a packet that started unseen is over.
+            }
             posted = PostAsyncFrame(chain_clear_tx_buf_, 2, chain_rx_scratch_);
             next = DrainState::kChainClearFifo;
             break;
@@ -138,10 +142,14 @@ bool LR2021::PostChainFrame() {
             next = DrainState::kChainClearFifoRsp;
             break;
         case DrainState::kChainIrqCmdWait:
+            if (slow_request_held_ || HoldSlowRequest()) {
+                return true;
+            }
             posted = PostAsyncFrame(chain_irq_tx_buf_, 2, chain_rx_scratch_);
             next = DrainState::kChainIrqCmd;
             break;
         case DrainState::kChainIrqRspWait:
+            OnIrqsCleared();
             posted = PostAsyncFrame(nullptr, 6, chain_rx_scratch_);  // 2 (stat) + 4 (irq_flags).
             next = DrainState::kChainIrqRsp;
             break;
@@ -161,6 +169,8 @@ void LR2021::StartChainSegment() {
     // Caller has claimed drain_state_ (any value is about to be overwritten) and stamped the slot
     // timestamp. Runs in GPIO HWI or SPI SWI.
     chain_start_ms_ = get_time_since_boot_ms();
+    slow_request_held_ = false;
+    slow_request_holds_ = 0;
     drain_state_ = DrainState::kChainFifoWait;
     if (!IsBusy()) {
         PostChainFrame();
@@ -248,6 +258,8 @@ bool LR2021::HandLoopTailToChain() {
         async_frames_ended_ = async_frames_posted_;
         chain_start_ms_ = get_time_since_boot_ms();
         busy_wait_start_ms_ = chain_start_ms_;
+        slow_request_held_ = false;
+        slow_request_holds_ = 0;
         drain_state_ = DrainState::kChainClearFifoWait;
         ArmBusyInterrupt();  // Before NSS rises, as in HandleChainFrameComplete().
         SetNSS(true);
@@ -311,13 +323,13 @@ void LR2021::HandleBusyFall() {
                     level_clears_++;
                     level_answer_done_on_busy_fall_ = true;
                     ArmBusyInterrupt();
-                    mlat_clear_dma::Arm();
+                    ArmMlatClear();
                     break;
                 }
                 if (!FifoReadFromLevelAnswer()) {
                     async_done_ = true;
                     if (!abort_requested_ && !sync_bus_.owned()) {
-                        mlat_clear_dma::Arm();
+                        ArmMlatClear();
                     }
                 }
                 break;
@@ -326,7 +338,7 @@ void LR2021::HandleBusyFall() {
                 // The loop drain's FIFO read ended and BUSY fell: the bus is free until the next frame.
                 mlat_arm_on_busy_fall_ = false;
                 if (drain_state_ == DrainState::kFifoRead || drain_state_ == DrainState::kDataReady) {
-                    mlat_clear_dma::Arm();
+                    ArmMlatClear();
                 }
             }
             break;  // Disarmed late / state already advanced (thread assist): nothing to do.
@@ -425,9 +437,9 @@ void LR2021::HandleChainFrameComplete() {
     // Advance to the next frame: arm the BUSY falling-edge interrupt BEFORE raising NSS (BUSY cannot
     // rise until NSS does, so the edge is always catchable), then end the frame.
     drain_state_ = next_wait;
-    busy_wait_start_ms_ = get_time_since_boot_ms();
     ArmBusyInterrupt();
     SetNSS(true);
+    busy_wait_start_ms_ = get_time_since_boot_ms();  // After NSS: it takes microseconds (lr2021_packet_end.hh).
 }
 
 LR2021::IrqDrainSlot* LR2021::NextFilledSlot() {

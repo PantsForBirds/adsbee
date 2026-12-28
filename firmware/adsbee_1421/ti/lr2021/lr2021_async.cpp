@@ -53,6 +53,22 @@ void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
     if (self == nullptr) {
         return;
     }
+    if (self->mlat_sweep_enabled_ && transaction == &self->async_txn_ &&
+        transaction->status == SPI_TRANSFER_COMPLETED && self->SlowRequestInFlight()) {
+        // No interrupt between the look at the newest packet and NSS: it could delay NSS into that packet's end.
+        uintptr_t key = HwiP_disable();
+        if (!self->HoldFrameEnd()) {
+            self->CompleteFrame(transaction);
+        }
+        HwiP_restore(key);
+        return;
+    }
+    self->CompleteFrame(transaction);
+}
+
+void LR2021::CompleteFrame(SPI_Transaction* transaction) {
+    // SPI completion SWI, or the sweep timer's HWI for a held frame.
+    LR2021* self = this;
     if (transaction == &self->async_txn_) {
         if (IsChainState(self->drain_state_)) {
             // IRQ-paced chain frame: completion handling (slot marking, next-frame arm/post, restart
@@ -69,10 +85,13 @@ void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
             // Loop-drain frame: end the NSS frame immediately so the chip starts processing (BUSY
             // pulse) during main-loop time instead of waiting for the next ServiceRxDrain() call.
             bool answer_done = false;
+            bool stamp_busy_wait = false;
             if (self->level_irq_paced_) {
                 if (self->drain_state_ == DrainState::kLevelCmd && self->async_ok_) {
                     // The answer goes from the BUSY-fall interrupt, armed before NSS rises (BUSY rises after it).
-                    self->EnterBusyWait(DrainState::kLevelRspWait);
+                    // The clock is read after NSS: it takes microseconds, and they cost MLAT timestamps here.
+                    self->drain_state_ = DrainState::kLevelRspWait;
+                    stamp_busy_wait = true;
                     self->level_answer_on_busy_fall_ = true;
                     self->ArmBusyInterrupt();
                 } else if (self->drain_state_ == DrainState::kLevelRsp && self->async_ok_) {
@@ -98,6 +117,9 @@ void LR2021::SPICallback(SPI_Handle handle, SPI_Transaction* transaction) {
                 self->async_done_ = true;  // After async_ok_: thread level reads async_done_ first.
             }
             self->SetNSS(true);
+            if (stamp_busy_wait) {
+                self->busy_wait_start_ms_ = get_time_since_boot_ms();
+            }
             self->async_frames_ended_ = ended;
             if (!answer_done) {
                 self->RetrySkippedEdge();
@@ -183,6 +205,7 @@ LR2021::DrainResult LR2021::AsyncStillInFlight() {
     }
     drain_dma_timeouts = drain_dma_timeouts + 1;
     drain_error_str_ = "DMA completion timeout";
+    DropHeldFrameEnd();
     drain_state_ = DrainState::kError;
     HwiP_restore(key);
     if (spi_handle_ != nullptr) {
@@ -210,6 +233,8 @@ bool LR2021::StartRxDrain() {
     level_request_on_busy_fall_ = false;
     level_request_tries_ = 0;
     level_request_holds_ = 0;
+    slow_request_held_ = false;
+    slow_request_holds_ = 0;
     EnterBusyWait(DrainState::kLevelCmdWait);
     HwiP_restore(key);
     if (!mlat_sweep_enabled_) {
@@ -281,6 +306,24 @@ bool LR2021::PostLevelAnswer() {
 void LR2021::TimedLevelRequestDue() {
     // GPT1B HWI, same priority as the GPIO HWIs: no chain or loop-drain transition interleaves. Sends the request, or
     // leaves it to the BUSY-fall interrupt (TryLevelRequest) or, rarely, to the loop.
+    if (frame_end_held_) {
+        // As in SPICallback: no interrupt between the look at the newest packet and NSS. Those of the RF core and the SPI
+        // have a higher priority than this one.
+        uintptr_t key = HwiP_disable();
+        if (!HoldFrameEnd()) {  // Too early if it is not the shot this hold waits for.
+            frame_end_held_ = false;
+            CompleteFrame(&async_txn_);
+        }
+        HwiP_restore(key);
+        return;
+    }
+    if (slow_request_held_) {
+        slow_request_held_ = false;
+        if (drain_state_ == DrainState::kChainClearFifoWait || drain_state_ == DrainState::kChainIrqCmdWait) {
+            PostChainFrame();
+        }
+        return;  // The loop drain's: ServiceRxDrain posts it on its next pass.
+    }
     if (!level_request_timed_ || drain_state_ != DrainState::kLevelCmdWait) {
         return;
     }
@@ -292,6 +335,106 @@ void LR2021::TimedLevelRequestDue() {
     }
 }
 
+void LR2021::SetMlatSweepEnabled(bool enabled) {
+    uintptr_t key = HwiP_disable();
+    mlat_sweep_enabled_ = enabled;
+    if (enabled) {
+        packet_end_ = LR2021PacketEnd();
+    } else {
+        slow_request_held_ = false;  // The timer is off: the main loop posts the request on its next pass.
+        if (frame_end_held_) {
+            frame_end_held_ = false;
+            CompleteFrame(&async_txn_);
+        }
+    }
+    HwiP_restore(key);
+}
+
+uint32_t LR2021::PacketEndTicks() {
+    return mlat_sweep_enabled_ ? packet_end_.EndHoldTicks(mlat_capture::Counter(), mlat_capture::NewestCaptureAge())
+                               : 0;
+}
+
+bool LR2021::SlowRequestInFlight() const {
+    const DrainState s = drain_state_;
+    return s == DrainState::kLevelCmd || s == DrainState::kClearFifoCmd || s == DrainState::kIrqCmd ||
+           s == DrainState::kChainClearFifo || s == DrainState::kChainIrqCmd;
+}
+
+bool LR2021::HoldFrameEnd() {
+    // The LR2021 starts to work on the frame when NSS rises: not while a packet is about to end.
+    const uint32_t left = PacketEndTicks();
+    if (left == 0) {
+        return false;
+    }
+    frame_end_held_ = true;
+    mlat_sweep_timer::Fire(left);
+    return true;
+}
+
+void LR2021::DropHeldFrameEnd() {
+    if (frame_end_held_) {
+        frame_end_held_ = false;
+        async_frames_ended_ = async_frames_posted_;  // The transfer is done: SPI_transferCancel has nothing to cancel.
+    }
+}
+
+void LR2021::AwaitPacketEnd() {
+    const uint32_t start_cycles = CycleCounter::Now();
+    while (PacketEndTicks() > 0 && CycleCounter::Since(start_cycles) < LR2021PacketEnd::kMaxUnseenTicks) {
+    }
+}
+
+void LR2021::ArmMlatClear() {
+    if (!mlat_sweep_enabled_) {
+        return;  // Being turned off: the capture timer's registers may not be readable any more.
+    }
+    uintptr_t key = HwiP_disable();
+    if (mlat_capture::PinHigh()) {
+        packet_end_.OnClearStarted(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+    }
+    mlat_clear_dma::Arm();
+    HwiP_restore(key);
+}
+
+void LR2021::OnIrqsCleared() {
+    if (mlat_sweep_enabled_) {
+        packet_end_.OnLineCleared(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+    }
+}
+
+uint32_t LR2021::UnseenPacketTicks() {
+    return packet_end_.UnseenTicks(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+}
+
+bool LR2021::HoldSlowRequest() {
+    if (!mlat_sweep_enabled_ || slow_request_holds_ >= kMaxSlowRequestHolds) {
+        return false;
+    }
+    if (mlat_capture::PinHigh() && mlat_capture::NewestCaptureAge() >= LR2021PacketEnd::kNextEdgeTicks) {
+        ArmMlatClear();  // Whatever came after that packet is unseen: clear the line, so the next edge is seen.
+    }
+    const uint32_t left = UnseenPacketTicks();
+    if (left == 0) {
+        return false;
+    }
+    if (!mlat_clear_dma::Armed()) {
+        ArmMlatClear();
+    }
+    slow_request_holds_++;
+    slow_request_held_ = true;
+    mlat_sweep_timer::Fire(left);
+    return true;
+}
+
+bool LR2021::LoopHoldsSlowRequest() {
+    if (slow_request_held_ && get_time_since_boot_ms() - busy_wait_start_ms_ <= kIrqChainTimeoutMs) {
+        return true;
+    }
+    slow_request_held_ = false;
+    return HoldSlowRequest();
+}
+
 bool LR2021::HoldLevelRequest() {
     // The answer comes about 100 us after the request, and the level may count a packet whose sync edge was under
     // MlatPairer::kHereTicks old at the request: the read's edges and packets then differ and none is stamped. The
@@ -301,7 +444,9 @@ bool LR2021::HoldLevelRequest() {
     if (level_request_holds_ >= kMaxLevelRequestHolds) {
         return false;
     }
-    const uint32_t left = MlatPairer::RequestHoldTicks(mlat_capture::NewestCaptureAge());
+    const uint32_t unseen = UnseenPacketTicks();
+    uint32_t left = MlatPairer::RequestHoldTicks(mlat_capture::NewestCaptureAge());
+    left = left > unseen ? left : unseen;
     if (left == 0) {
         return false;
     }
@@ -309,7 +454,7 @@ bool LR2021::HoldLevelRequest() {
         if (IsBusy()) {
             return false;  // TryLevelRequest waits for the BUSY fall and checks again.
         }
-        mlat_clear_dma::Arm();
+        ArmMlatClear();
     }
     level_request_holds_++;
     mlat_held_requests = mlat_held_requests + 1;
@@ -343,7 +488,7 @@ bool LR2021::TryLevelRequest() {
     ArmBusyInterrupt();
     if (!IsBusy()) {
         if (mlat_capture::PinHigh()) {
-            mlat_clear_dma::Arm();  // Starts the clear at once; BUSY rises after it.
+            ArmMlatClear();  // Starts the clear at once; BUSY rises after it.
         } else {
             // BUSY fell before the interrupt was armed.
             DisarmBusyInterrupt();
@@ -365,7 +510,7 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
             if (s == DrainState::kChainFifoWait || s == DrainState::kChainClearFifoWait ||
                 s == DrainState::kChainClearFifoRspWait || s == DrainState::kChainIrqCmdWait ||
                 s == DrainState::kChainIrqRspWait) {
-                if (!IsBusy() && !abort_requested_) {
+                if (!IsBusy() && !abort_requested_ && !slow_request_held_) {
                     uintptr_t key = HwiP_disable();
                     if (drain_state_ == s) {
                         DisarmBusyInterrupt();
@@ -384,6 +529,8 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 if (claimed) {
                     DisarmBusyInterrupt();
                     EndChainRssiWait();
+                    slow_request_held_ = false;
+                    DropHeldFrameEnd();  // A later shot of the timer would raise NSS inside another frame.
                     drain_state_ = DrainState::kIdle;
                     if (!abort_requested_) {
                         irq_chain_timeouts = irq_chain_timeouts + 1;
@@ -456,8 +603,14 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                 // An edge came while the sweep held the bus: its clear goes first. Only ahead of a command frame,
                 // never between a command and its response frame (the response answers the frame before it).
                 if (mlat_sweep_enabled_ && (s == DrainState::kLevelCmdWait || s == DrainState::kFifoWait) &&
-                    mlat_clear_dma::ClearPending()) {
-                    break;  // Wait for BUSY again.
+                    mlat_capture::PinHigh()) {
+                    uintptr_t clear_key = HwiP_disable();  // No interrupt may delay the clear once it is noted.
+                    packet_end_.OnClearStarted(mlat_capture::Counter(), mlat_capture::NewestCaptureAge());
+                    const bool clearing = mlat_clear_dma::ClearPending();
+                    HwiP_restore(clear_key);
+                    if (clearing) {
+                        break;  // Wait for BUSY again.
+                    }
                 }
                 uintptr_t key = HwiP_disable();
                 if (drain_state_ != s) {  // Stolen by the chain: re-evaluate.
@@ -494,6 +647,10 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         next = DrainState::kFifoRead;
                         break;
                     case DrainState::kClearFifoWait:
+                        if (LoopHoldsSlowRequest()) {
+                            HwiP_restore(key);
+                            return DrainResult::kInProgress;
+                        }
                         // Read-and-clear the (sticky) FIFO sub-flags BEFORE the global latch, so
                         // stale sub-flags can't instantly re-latch kIrqRxFifo. The readback (frame 2)
                         // is the only place the FIFO overflow sub-flag is observable.
@@ -506,11 +663,16 @@ LR2021::DrainResult LR2021::ServiceRxDrain() {
                         next = DrainState::kClearFifoRsp;
                         break;
                     case DrainState::kIrqCmdWait:
+                        if (LoopHoldsSlowRequest()) {
+                            HwiP_restore(key);
+                            return DrainResult::kInProgress;
+                        }
                         PackU16(tail_tx_buf_, kOpcodeGetAndClearIrq);
                         posted = PostAsyncFrame(tail_tx_buf_, 2, tail_rx_buf_);
                         next = DrainState::kIrqCmd;
                         break;
                     default:  // kIrqRspWait
+                        OnIrqsCleared();
                         posted = PostAsyncFrame(nullptr, 6, tail_rx_buf_);  // 2 (stat) + 4 (irq_flags).
                         next = DrainState::kIrqRsp;
                         break;
@@ -755,15 +917,22 @@ void LR2021::CancelAsync() {
     // the frame. A completion racing the check is harmless: cancelling with nothing queued is a
     // no-op. The critical section keeps the flag reset atomic against a late-landing callback.
     DisarmBusyInterrupt();
+    // First nothing may start a frame any more: the cancelled frame's callback retries a skipped LR_IRQ edge, the timer
+    // ends a held frame, and an LR_IRQ edge steals every drain but a failed one.
+    uintptr_t key = HwiP_disable();
+    skipped_edge_pending_ = false;
+    slow_request_held_ = false;
+    level_request_timed_ = false;
+    DropHeldFrameEnd();
+    drain_state_ = DrainState::kError;
+    HwiP_restore(key);
     if (spi_handle_ != nullptr && AsyncInFlight()) {
         SPI_transferCancel(spi_handle_);
     }
-    uintptr_t key = HwiP_disable();
+    key = HwiP_disable();
     async_done_ = false;
     async_ok_ = false;
     kept_read_pending_ = false;
-    skipped_edge_pending_ = false;
-    level_request_timed_ = false;
     level_irq_paced_ = false;
     level_answer_on_busy_fall_ = false;
     level_answer_done_on_busy_fall_ = false;

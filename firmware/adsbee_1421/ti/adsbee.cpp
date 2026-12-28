@@ -147,6 +147,7 @@ bool ADSBee::SetLR2021Enabled(bool enabled) {
 }
 
 void ADSBee::StartMlat() {
+    // Every mode needs the sync edges: requests to the LR2021 wait for the end of a packet (lr2021_packet_end.hh).
     if (!lr2021.ConfigMlatSources(true)) {
         CONSOLE_ERROR("ADSBee::StartMlat", "LR2021 refused the MLAT sync event setup; packets stay unstamped.");
         return;
@@ -1032,7 +1033,7 @@ bool ADSBee::UpdateLR2021() {
     }
 
     if (mlat_active_ && !mlat_clear_dma::Armed() && lr2021.MlatClearMayArm(kMlatArmBusyWaitUs)) {
-        mlat_clear_dma::Arm();  // The bus is free until the next SPI user, which disarms first.
+        lr2021.ArmMlatClear();  // The bus is free until the next SPI user, which disarms first.
     }
 
     // RX health ladder. Continuous RX is armed only when the receiver config is applied; if the chip
