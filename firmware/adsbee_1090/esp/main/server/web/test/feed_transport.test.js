@@ -111,8 +111,8 @@ test('presets fill protocol, transport, host and port', async () => {
     await FeedEditor.open(5);
     const names = Array.from(FeedEditor.PRESETS, p => p.name);
     assert.deepStrictEqual(Array.from(get('feed-presets').children, c => c.textContent), names);
-    for (const name of ['adsb.fi', 'adsb.lol', 'airplanes.live', 'whereplane', 'EFB tablets', 'Ground station',
-        'Home Assistant']) {
+    for (const name of ['adsb.fi', 'adsb.lol', 'airplanes.live', 'Koluje', 'whereplane', 'EFB tablets',
+        'Ground station', 'Home Assistant']) {
         assert.ok(names.includes(name), name);
     }
 
