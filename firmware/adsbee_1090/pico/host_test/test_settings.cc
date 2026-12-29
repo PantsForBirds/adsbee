@@ -1,4 +1,7 @@
+#include <algorithm>
 #include <cstring>
+#include <sstream>
+#include <string>
 #include "awb_test_utils.hh"
 #include <string_view>
 #include <vector>
@@ -561,6 +564,31 @@ TEST(Settings, DumpHoldsMAVLINKRemoteIDAndEmptyFeeds) {
     EXPECT_EQ(dump.find("AT+FEED_RECEIVER_ID"), std::string::npos);
 }
 
+TEST(Settings, DumpEndsWithTheNetworkSettings) {
+    // The first command that syncs after a network setting restarts the ESP32: over the network, the rest of the dump
+    // would be lost.
+    SettingsManager manager;
+    SettingsManager::Settings::CoreNetworkSettings& cns = manager.settings.core_network_settings;
+    strcpy(cns.hostname, "attic");
+    cns.wifi_sta_enabled = true;
+    strcpy(cns.wifi_sta_ssid, "Hangar");
+    strcpy(manager.settings.wifi_sta_extra_networks[0].ssid, "Tower");
+    const std::vector<std::string> network = {"ETHERNET", "WIFI_AP", "WIFI_STA", "WIFI_STA_NETWORK", "HOSTNAME", "IP_MODE",
+                                              "ETHERNET_IP", "ETHERNET_IP", "WIFI_STA_IP", "WIFI_STA_IP"};
+    std::vector<std::string> names;
+    std::istringstream dump(Dump(manager));
+    for (std::string line; std::getline(dump, line);) {
+        if (line == "\r") continue;  // The host's CONSOLE_PRINTF ends lines twice.
+        ASSERT_EQ(line.rfind("AT+", 0), 0u) << line;
+        names.push_back(line.substr(3, line.find('=') - 3));
+    }
+    ASSERT_GT(names.size(), network.size());
+    EXPECT_EQ(std::vector<std::string>(names.end() - network.size(), names.end()), network);
+    for (size_t i = 0; i < names.size() - network.size(); i++) {
+        EXPECT_EQ(std::count(network.begin(), network.end(), names[i]), 0) << names[i];
+    }
+}
+
 TEST(Settings, RxPositionDumpReplays) {
     SettingsManager manager;
     SettingsManager::RxPosition& pos = manager.settings.rx_position;
@@ -880,30 +908,28 @@ TEST(FeedRAMBudget, DefaultFeedsFitOnWiFiWithoutPSRAM) {
     EXPECT_LE(FeedRAMBudget::UsedBytes(s), FeedRAMBudget::BudgetBytes(s, false));
 }
 
-TEST(Settings, AutoUpdateDefaultsOffAndDumpsAfterTheNetworkLines) {
+TEST(Settings, AutoUpdateDefaultsOffAndDumpOrder) {
     SettingsManager manager;
     EXPECT_FALSE(manager.settings.auto_update_enabled);
     manager.settings.auto_update_enabled = true;
     manager.settings = SettingsManager::Settings();  // What AT+SETTINGS=RESET starts from.
     EXPECT_FALSE(manager.settings.auto_update_enabled);
 
-    // Older firmware stops replaying a dump at the first command it doesn't know, so those come last.
+    // Older firmware stops replaying a dump at the first command it doesn't know, so those come late. Only the network
+    // settings come after them (see DumpEndsWithTheNetworkSettings).
     manager.settings.auto_update_enabled = true;
     testing::internal::CaptureStdout();
     manager.PrintAT();
     std::string dump = testing::internal::GetCapturedStdout();
-    size_t wifi = dump.find("AT+WIFI_STA=");
-    size_t ip_mode = dump.find("AT+IP_MODE=");
+    size_t remote_id = dump.find("AT+REMOTE_ID=");
     size_t auto_update = dump.find("AT+AUTO_UPDATE=1");
     size_t filter_distance = dump.find("AT+FILTER_DISTANCE_NM=");
     size_t filter_altitude = dump.find("AT+FILTER_ALTITUDE_FT=");
-    ASSERT_NE(wifi, std::string::npos);
+    ASSERT_NE(remote_id, std::string::npos);
     ASSERT_NE(filter_altitude, std::string::npos);
-    ASSERT_NE(ip_mode, std::string::npos);
     ASSERT_NE(auto_update, std::string::npos);
     ASSERT_NE(filter_distance, std::string::npos);
-    EXPECT_LT(wifi, ip_mode);
-    EXPECT_LT(ip_mode, auto_update);
+    EXPECT_LT(remote_id, auto_update);
     EXPECT_LT(auto_update, filter_distance);
     // Then the MQTT broker and the feed transports (see FeedTransportAndMQTTDumpReplaysOnOlderFirmware), then ASTERIX.
     EXPECT_EQ(dump.find("AT+", filter_distance + 1), dump.find("AT+MQTT="));
@@ -913,24 +939,24 @@ TEST(Settings, AutoUpdateDefaultsOffAndDumpsAfterTheNetworkLines) {
     size_t ntp = dump.find("AT+NTP_SERVER=pool.ntp.org");
     ASSERT_NE(ntp, std::string::npos);
     EXPECT_LT(asterix, ntp);
-    // Then the altitude filter, swarm reports, static IPv4 and IPv6, and GDL90 over Bluetooth last.
+    // Then the altitude filter, swarm reports and GDL90 over Bluetooth.
     EXPECT_LT(ntp, filter_altitude);
     size_t swarm = dump.find("AT+SWARM=0,https://adsbee.aero,-\r\n");
     ASSERT_NE(swarm, std::string::npos);
     EXPECT_EQ(dump.find("AT+", filter_altitude + 1), swarm);
-    const char* ip_lines[] = {"AT+ETHERNET_IP=IPV4,DHCP\r\n", "AT+ETHERNET_IP=IPV6,AUTO\r\n",
-                              "AT+WIFI_STA_IP=IPV4,DHCP\r\n", "AT+WIFI_STA_IP=IPV6,AUTO\r\n"};
-    size_t prev = swarm;
-    for (const char* ip_line : ip_lines) {
+    size_t ble_output = dump.find("AT+BLE_OUTPUT=OFF\r\n");
+    EXPECT_EQ(dump.find("AT+", swarm + 1), ble_output);
+    EXPECT_EQ(dump.find("AT+", ble_output + 1), dump.find("AT+ETHERNET="));
+    // The network settings end with the static IPv4 and IPv6 addresses.
+    size_t prev = dump.find("AT+IP_MODE=");
+    for (const char* ip_line : {"AT+ETHERNET_IP=IPV4,DHCP\r\n", "AT+ETHERNET_IP=IPV6,AUTO\r\n",
+                                "AT+WIFI_STA_IP=IPV4,DHCP\r\n", "AT+WIFI_STA_IP=IPV6,AUTO\r\n"}) {
         size_t at = dump.find(ip_line);
         ASSERT_NE(at, std::string::npos) << ip_line;
         EXPECT_EQ(dump.find("AT+", prev + 1), at) << ip_line;
         prev = at;
     }
-    size_t ble_output = dump.find("AT+BLE_OUTPUT=OFF\r\n");
-    ASSERT_NE(ble_output, std::string::npos);
-    EXPECT_EQ(dump.find("AT+", prev + 1), ble_output);
-    EXPECT_EQ(dump.find("AT+", ble_output + 1), std::string::npos);
+    EXPECT_EQ(dump.find("AT+", prev + 1), std::string::npos);
 
     uint8_t raw = 0x5A;
     memcpy(&manager.settings.auto_update_enabled, &raw, 1);
