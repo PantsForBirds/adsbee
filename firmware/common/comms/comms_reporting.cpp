@@ -687,6 +687,7 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
 
         uint32_t uid = report_uids_[csbee_report_uid_index_++];
 
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -707,6 +708,8 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
             CONSOLE_WARNING("CommsManager::ReportCSBee", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
         }
+
+        lock.Unlock();
 
         if (message_len_bytes < 0) {
             CONSOLE_ERROR("CommsManager::ReportCSBee",
@@ -806,6 +809,7 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
 
         uint32_t uid = report_uids_[uid_index++];
 
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -827,6 +831,7 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
             CONSOLE_WARNING("CommsManager::ReportMAVLINK", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
         }
+        lock.Unlock();
         for (uint16_t i = 0; i < num_sinks; i++) {
             mavlink_msg_adsb_vehicle_send_struct(static_cast<mavlink_channel_t>(sinks[i]), &adsb_vehicle_msg);
         }
@@ -932,6 +937,7 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
 
         uint32_t uid = report_uids_[gdl90_report_uid_index_++];
 
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -965,6 +971,7 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
             CONSOLE_WARNING("CommsManager::ReportGDL90", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
         }
+        lock.Unlock();
         if (msg_len == 0) {
             gdl90_tally.num_build_failures++;
             ret = false;
@@ -992,6 +999,7 @@ bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
 
         uint32_t uid = report_uids_[aircraftjson_report_uid_index_++];
 
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -1016,6 +1024,8 @@ bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
                             uid);
             continue;
         }
+
+        lock.Unlock();
 
         if (message_len_bytes < 0) {
             // The AircraftJSON writers detect truncation themselves and return -1 for a buffer overrun.
@@ -1138,6 +1148,7 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
         }
 
         uint32_t uid = report_uids_[asterix_report_uid_index_++];
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -1157,6 +1168,7 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             reportable = ASTERIXReporter::BuildCAT021Report(report, *remote_id_aircraft, ctx);
         }
+        lock.Unlock();
         if (!reportable) {
             continue;
         }

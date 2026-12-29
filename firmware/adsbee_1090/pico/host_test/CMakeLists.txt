@@ -60,6 +60,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_aircraft_dictionary_mode_s.cc
         test_aircraft_dictionary_air_ground.cc
         test_aircraft_dictionary_allocator.cc
+        test_aircraft_dictionary_two_tasks.cc
         test_ble_adv_watchdog.cc
         test_ble_output_status.cc
         test_ble_scan_watchdog.cc
