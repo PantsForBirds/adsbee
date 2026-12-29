@@ -13,7 +13,6 @@ class Cc13x4Bootloader {
     bool SyncBaud(uint32_t window_ms = 300);  // 0x55 0x55 auto-baud; true if the ROM ACKs.
     bool Ping();
     bool GetChipId(uint32_t* chip_id_out);
-    bool BankErase();
     bool SectorErase(uint32_t addr);
     bool Download(uint32_t addr, uint32_t num_bytes);
     bool SendData(const uint8_t* data, size_t len);
@@ -32,7 +31,6 @@ class Cc13x4Bootloader {
         kCmdSectorErase = 0x26,
         kCmdCrc32 = 0x27,
         kCmdGetChipId = 0x28,
-        kCmdBankErase = 0x2C,
     };
     static const uint8_t kAck = 0xCC;
     static const uint8_t kNack = 0x33;

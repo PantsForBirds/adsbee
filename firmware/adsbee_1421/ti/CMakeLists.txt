@@ -125,6 +125,12 @@ target_sources(${PROJECT_NAME} PRIVATE
     # settings.cpp
 )
 
+# CCFG ERASE_CONF.BANK_ERASE_DIS_N = 0: the ROM bootloader ignores a bank erase, which would delete the part code and
+# OTA keys for good. Sector erase and JTAG still work. SysConfig has no field for it; TI's ccfg.c, included by
+# ti_devices_config.c, takes this define.
+set_source_files_properties(${SYSCFG_OUTPUT_DIR}/ti_devices_config.c PROPERTIES
+    COMPILE_DEFINITIONS SET_CCFG_ERASE_CONF_BANK_ERASE_DIS_N=0x0)
+
 # This will help us reference files from the common directory.
 set(ADSBEE_COMMON_DIR "${CMAKE_SOURCE_DIR}/../../common" CACHE PATH "Path to adsbee common directory")
 target_include_directories(${PROJECT_NAME} PRIVATE

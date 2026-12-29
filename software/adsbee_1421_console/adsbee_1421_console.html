@@ -7310,7 +7310,6 @@ function makeRxEnableEntry() {
             ACK: 0xCC, NACK: 0x33,
             CMD_PING: 0x20, CMD_DOWNLOAD: 0x21, CMD_GET_STATUS: 0x23, CMD_SEND_DATA: 0x24,
             CMD_RESET: 0x25, CMD_SECTOR_ERASE: 0x26, CMD_CRC32: 0x27, CMD_GET_CHIP_ID: 0x28,
-            CMD_BANK_ERASE: 0x2C,
             STATUS_SUCCESS: 0x40,
             STATUS_NAMES: {
                 0x40: 'COMMAND_RET_SUCCESS', 0x41: 'COMMAND_RET_UNKNOWN_CMD',
@@ -7400,11 +7399,6 @@ function makeRxEnableEntry() {
             async getChipId() {
                 await this._sendPacket(new Uint8Array([BL.CMD_GET_CHIP_ID]));
                 return (await this._recvPacket()).reduce((a, b) => (a * 256) + b, 0) >>> 0;
-            }
-
-            async bankErase() {
-                await this._sendPacket(new Uint8Array([BL.CMD_BANK_ERASE]), 20000);
-                await this.checkStatus('Bank erase');
             }
 
             async sectorErase(addr) {
