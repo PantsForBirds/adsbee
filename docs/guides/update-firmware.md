@@ -22,7 +22,7 @@ These steps update the firmware on an ADSBee 1090. Firmware images are published
 2. Scroll down to the bottom of the page and click the “Download Settings” button. This will download all of the ADSBee’s configured settings as a text file of AT commands, called “adsbee\_2026-01-10T09-44-56-324Z.settings” or similar (the timestamp will be set to your local time when you downloaded the file). The file holds your Wi-Fi and MQTT passwords in clear text: keep it private.
 3. Click the “Upload Firmware” button and select your firmware file (e.g. “adsbee\_1090-0.9.1-rc7.ota”, or “adsbee\_1090.ota” in older releases).
 4. Wait for the device to erase its inactive firmware page and flash the contents of the .ota file. In rare occasions, the update may fail (network issues, etc). The device will not be “bricked”, simply refresh the page and try uploading again.
-5. If settings have been wiped (e.g. a major settings version update has occurred), click the “Restore Settings” button to restore your settings using the .settings file you downloaded earlier. The page saves them at the end and lists any setting the device refused. Files saved by firmware older than 0.10.0 are incomplete: check the settings after restoring one.
+5. If settings have been wiped (e.g. a major settings version update has occurred), click the “Restore Settings” button to restore your settings using the .settings file you downloaded earlier. The page saves them at the end and lists any setting the device refused. If the file changes the device’s network settings, the page asks first and tells you where to find the device afterwards. Files saved by firmware older than 0.10.0 are incomplete: check the settings after restoring one.
 
 ## Check for updates
 
