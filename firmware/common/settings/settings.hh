@@ -984,6 +984,16 @@ class SettingsManager : public GNSSSettingsOptions {
     void Print();
 
     /**
+     * True for a hostname as units have it from the factory: ADSBee1090-YYYMMDDVVXXXX (DeviceInfo::GetDefaultSSID()).
+     */
+    static bool IsDefaultHostname(const char* hostname) {
+        static constexpr char kPrefix[] = "ADSBee1090-";
+        static constexpr size_t kPrefixLen = sizeof(kPrefix) - 1;
+        return strncmp(hostname, kPrefix, kPrefixLen) == 0 && strlen(hostname) == DeviceInfo::kDefaultSSIDLenChars &&
+               strspn(hostname + kPrefixLen, "0123456789") == DeviceInfo::kDefaultSSIDLenChars - kPrefixLen;
+    }
+
+    /**
      * Print the settings in AT command format. Used for dumping settings before a firmware update.
      */
     void PrintAT();

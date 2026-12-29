@@ -155,10 +155,20 @@ def test_busy_device_times_out(bench, capsys, lock_dir):
 
 def test_flash_1421_without_flasher_explains(bench, capsys, tmp_path, monkeypatch):
     monkeypatch.delenv("ADSBEE_HIL_FLASHER_ADSBEE_1421", raising=False)
+    monkeypatch.setattr("adsbee_hil.receivers.REPO_1421_FLASHER", str(tmp_path / "missing.py"))
     img = tmp_path / "fw.hex"
     img.write_text(":00000001FF\n")
     rc, out, _ = run(capsys, "-c", bench["cfg"], "flash", "-d", "a1421", str(img))
     assert rc == 1 and "no flasher configured" in out
+
+
+def test_flash_1421_uses_the_repository_flasher(bench, capsys, tmp_path, monkeypatch):
+    monkeypatch.delenv("ADSBEE_HIL_FLASHER_ADSBEE_1421", raising=False)
+    img = tmp_path / "fw.hex"
+    img.write_text(":00000001FF\n")
+    # The image is empty, so the flasher refuses it before it opens the port.
+    rc, out, _ = run(capsys, "-c", bench["cfg"], "flash", "-d", "a1421", str(img))
+    assert rc == 1 and "firmware/scripts/adsbee_1421_flasher.py" in out and "flasher exited 1" in out
 
 
 def test_flash_1421_runs_external_flasher(bench, capsys, tmp_path, monkeypatch):

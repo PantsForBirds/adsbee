@@ -15,7 +15,7 @@ def test_example_parses():
     assert b.receiver("E000000000000002").model == "adsbee_1421"
     assert b.receiver("1090u-a").usb_port == "1-1.3"
     assert b.receiver("1090u-a").tags == ["ci"]
-    assert "{image}" in b.flasher_command("adsbee_1421")
+    assert b.flasher_command("adsbee_1421") is None  # The one in firmware/scripts.
     assert b.flasher_command("adsbee_1090u") is None
 
 

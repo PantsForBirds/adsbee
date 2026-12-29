@@ -19,10 +19,10 @@ These steps update the firmware on an ADSBee 1090. Firmware images are published
 ![The ADSBee web page with the Upload Firmware, Download Settings, and Restore Settings buttons](../assets/guides/2026-01-image-1-1024x919.png)
 
 1. Open your device’s webpage (on the ADSBee’s access point or by accessing its IP address / hostname on your network).
-2. Scroll down to the bottom of the page and click the “Download Settings” button. This will download all of the ADSBee’s configured settings as a text file of AT commands, called “adsbee\_2026-01-10T09-44-56-324Z.settings” or similar (the timestamp will be set to your local time when you downloaded the file).
+2. Scroll down to the bottom of the page and click the “Download Settings” button. This will download all of the ADSBee’s configured settings as a text file of AT commands, called “adsbee\_2026-01-10T09-44-56-324Z.settings” or similar (the timestamp will be set to your local time when you downloaded the file). The file holds your Wi-Fi and MQTT passwords in clear text: keep it private.
 3. Click the “Upload Firmware” button and select your firmware file (e.g. “adsbee\_1090-0.9.1-rc7.ota”, or “adsbee\_1090.ota” in older releases).
 4. Wait for the device to erase its inactive firmware page and flash the contents of the .ota file. In rare occasions, the update may fail (network issues, etc). The device will not be “bricked”, simply refresh the page and try uploading again.
-5. If settings have been wiped (e.g. a major settings version update has occurred), click the “Upload Settings” button to restore your settings using the .settings file you downloaded earlier.
+5. If settings have been wiped (e.g. a major settings version update has occurred), click the “Restore Settings” button to restore your settings using the .settings file you downloaded earlier. The page saves them at the end and lists any setting the device refused. Files saved by firmware older than 0.10.0 are incomplete: check the settings after restoring one.
 
 ## Check for updates
 

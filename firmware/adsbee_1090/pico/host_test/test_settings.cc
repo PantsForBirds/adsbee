@@ -6,6 +6,7 @@
 #include "gtest/gtest.h"
 #include "static_ip_config.hh"
 #include "feed_ram_budget.hh"
+#include "remote_id_guard.hh"
 #include "settings.hh"
 #include "settings_migration.hh"
 #include "settings_versions.hh"
@@ -514,6 +515,109 @@ TEST(Settings, DistanceFilterDefaultsOffAndRoundTrips) {
     EXPECT_TRUE(manager.Sanitize());
 }
 
+static std::string Dump(SettingsManager& manager) {
+    testing::internal::CaptureStdout();
+    manager.PrintAT();
+    return testing::internal::GetCapturedStdout();
+}
+
+TEST(Settings, HostnameIsDumpedOnlyWhenChosen) {
+    SettingsManager manager;
+    char* hostname = manager.settings.core_network_settings.hostname;
+    // Every unit's default name holds its serial number: another unit must not get it from a dump.
+    SettingsManager::DeviceInfo device_info;
+    strcpy(device_info.part_code, "010240002A-20250117-010042");
+    device_info.GetDefaultSSID(hostname);
+    EXPECT_TRUE(SettingsManager::IsDefaultHostname(hostname)) << hostname;
+    EXPECT_EQ(Dump(manager).find("AT+HOSTNAME"), std::string::npos);
+    strcpy(hostname, "");
+    EXPECT_EQ(Dump(manager).find("AT+HOSTNAME"), std::string::npos);
+    for (const char* chosen : {"attic", "ADSBee1090-", "ADSBee1090-attic", "ADSBee1090-0250117010042x", "ADSBee1090-02501170100421"}) {
+        strcpy(hostname, chosen);
+        EXPECT_NE(Dump(manager).find("AT+HOSTNAME=" + std::string(chosen) + "\r\n"), std::string::npos) << chosen;
+    }
+}
+
+TEST(Settings, DumpHoldsMAVLINKRemoteIDAndEmptyFeeds) {
+    SettingsManager manager;
+    manager.settings.mavlink_system_id = 42;
+    manager.settings.mavlink_component_id = 7;
+    manager.settings.remote_id_rx_enabled = true;
+    manager.settings.remote_id_transports = SettingsManager::kRemoteIDTransportBLE4;
+    strcpy(manager.settings.remote_id_tx_uas_id, "UAS-OF-THIS-UNIT");
+    std::string dump = Dump(manager);
+    EXPECT_NE(dump.find("AT+MAVLINK_ID=42,7\r\n"), std::string::npos);
+    size_t at = dump.find("AT+REMOTE_ID=1,");
+    ASSERT_NE(at, std::string::npos);
+    at += strlen("AT+REMOTE_ID=1,");
+    uint8_t transports = 0;
+    EXPECT_TRUE(RemoteIDGuard::ParseTransports(dump.substr(at, dump.find("\r\n", at) - at), transports));
+    EXPECT_EQ(transports, manager.settings.remote_id_transports);
+    // An empty URI argument would leave the slot's old feed in place.
+    EXPECT_NE(dump.find("AT+FEED=0,-,0,0,NONE\r\n"), std::string::npos);
+    // Who this unit is stays out.
+    EXPECT_EQ(dump.find("UAS-OF-THIS-UNIT"), std::string::npos);
+    EXPECT_EQ(dump.find("AT+REMOTE_ID_TX"), std::string::npos);
+    EXPECT_EQ(dump.find("AT+FEED_RECEIVER_ID"), std::string::npos);
+}
+
+TEST(Settings, RxPositionDumpReplays) {
+    SettingsManager manager;
+    SettingsManager::RxPosition& pos = manager.settings.rx_position;
+    using RxPosition = SettingsManager::RxPosition;
+    // Sources that find the position themselves: where the unit is stays out.
+    pos.latitude_awb = DegE7ToAWB(476062000);
+    for (RxPosition::PositionSource source :
+         {RxPosition::kPositionSourceNone, RxPosition::kPositionSourceGNSS, RxPosition::kPositionSourceLowestAircraft}) {
+        pos.source = source;
+        EXPECT_NE(Dump(manager).find("AT+RX_POSITION=" + std::string(RxPosition::kPositionSourceStrs[source]) + "\r\n"),
+                  std::string::npos);
+    }
+    pos.source = RxPosition::kPositionSourceAircraftMatchingICAO;
+    pos.icao_address = 0x00BEE1;
+    EXPECT_NE(Dump(manager).find("AT+RX_POSITION=ICAO,00BEE1\r\n"), std::string::npos);
+
+    pos.source = RxPosition::kPositionSourceFixed;
+    pos.gnss_altitude_ft = -12;
+    pos.baro_altitude_ft = 3400;
+    pos.speed_kts = 5;
+    for (int32_t lat_e7 : {476062001, -339461110, 0, 900000000}) {
+        for (int32_t lon_e7 : {-1223321007, 1511772220, 0}) {
+            pos.latitude_awb = DegE7ToAWB(lat_e7);
+            pos.longitude_awb = DegE7ToAWB(lon_e7);
+            for (float heading : {0.0f, 271.5f, 359.97f}) {
+                pos.heading_deg = heading;
+                std::string dump = Dump(manager);
+                size_t at = dump.find("AT+RX_POSITION=FIXED,");
+                ASSERT_NE(at, std::string::npos);
+                char lat[32], lon[32];
+                long gnss_ft, baro_ft, speed;
+                float heading_back;
+                ASSERT_EQ(sscanf(dump.c_str() + at, "AT+RX_POSITION=FIXED,%31[^,],%31[^,],%ld,%ld,%f,%ld\r\n", lat, lon,
+                                 &gnss_ft, &baro_ft, &heading_back, &speed), 6);
+                int32_t lat_back_e7, lon_back_e7;
+                ASSERT_TRUE(ParseDegE7(lat, lat_back_e7));
+                ASSERT_TRUE(ParseDegE7(lon, lon_back_e7));
+                EXPECT_NEAR(lat_back_e7, lat_e7, 6);  // 6 decimal places: 0.1 m.
+                EXPECT_NEAR(lon_back_e7, lon_e7, 6);
+                EXPECT_EQ(gnss_ft, -12);
+                EXPECT_EQ(baro_ft, 3400);
+                EXPECT_EQ(speed, 5);
+                EXPECT_LT(heading_back, 360.0f);  // AT+RX_POSITION refuses 360.
+                EXPECT_NEAR(heading_back, heading == 359.97f ? 0.0f : heading, 0.05f);
+
+                // Restored and dumped again, it stays the same.
+                SettingsManager restored;
+                restored.settings.rx_position = pos;
+                restored.settings.rx_position.latitude_awb = DegE7ToAWB(lat_back_e7);
+                restored.settings.rx_position.longitude_awb = DegE7ToAWB(lon_back_e7);
+                std::string again = Dump(restored);
+                EXPECT_EQ(again.substr(again.find("AT+RX_POSITION"), 70), dump.substr(at, 70));
+            }
+        }
+    }
+}
+
 TEST(Settings, SwarmDefaultsOffAndDumpsItsToken) {
     SettingsManager manager;
     EXPECT_FALSE(manager.settings.swarm_enabled);
@@ -659,7 +763,7 @@ TEST(Settings, FeedTransportAndMQTTDumpReplaysOnOlderFirmware) {
     std::string dump = testing::internal::GetCapturedStdout();
     // The five-argument AT+FEED lines stay where older firmware expects them; the new commands come last, and every
     // feed's transport is replayed because a five-argument AT+FEED keeps it.
-    EXPECT_NE(dump.find("AT+FEED=2,,0,0,NONE\r\n"), std::string::npos);
+    EXPECT_NE(dump.find("AT+FEED=2,-,0,0,NONE\r\n"), std::string::npos);
     size_t filter = dump.find("AT+FILTER_DISTANCE_NM=");
     size_t broker = dump.find("AT+MQTT=broker.lan,443,bee,pollen,1,1,home/adsb,WS,-\r\n");
     size_t tcp = dump.find("AT+FEED=0,,,,,TCP\r\n");
