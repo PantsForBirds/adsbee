@@ -2308,7 +2308,8 @@ CPP_AT_CALLBACK(CommsManager::ATSettingsCallback) {
         case '?':
             if (CPP_AT_HAS_ARG(0)) {
                 if (args[0].compare("DUMP") == 0) {
-                    // Print settings in AT format.
+                    // Print settings in AT format, with the values in use: some reach the settings only with a save.
+                    settings_manager.CollectLiveSettings();
                     settings_manager.PrintAT();
                 } else if (args[0].compare("JSON") == 0) {
                     // Print settings as a single-line JSON object (used by the web GUI).
