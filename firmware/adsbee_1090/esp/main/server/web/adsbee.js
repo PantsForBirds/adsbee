@@ -344,7 +344,9 @@ class MetricsWebSocket {
         const parentLabel = 'receiver';
         const container = document.getElementById('receiver-metrics-container');
         Object.keys(this.cards[parentLabel]).forEach(label => {
-            if (!data.hasOwnProperty(label)) this.cards[parentLabel][label].destroy();
+            if (data.hasOwnProperty(label)) return;
+            this.cards[parentLabel][label].destroy();
+            delete this.cards[parentLabel][label];
         });
         Object.entries(data).forEach(([label, { value, tip }]) => {
             if (!this.cards[parentLabel][label]) {
@@ -374,7 +376,9 @@ class MetricsWebSocket {
         const parentLabel = 'feed';
         const container = document.getElementById('feed-metrics-container');
         Object.keys(this.cards[parentLabel]).forEach(label => {
-            if (!data.hasOwnProperty(label)) this.cards[parentLabel][label].destroy();
+            if (data.hasOwnProperty(label)) return;
+            this.cards[parentLabel][label].destroy();
+            delete this.cards[parentLabel][label];
         });
         Object.entries(data).forEach(([label, value]) => {
             if (!this.cards[parentLabel][label]) {
@@ -1042,10 +1046,12 @@ class ADSBeeAT {
         return new Promise((resolve, reject) => {
             this.connectTimestamp = Date.now();
             this.ws = new WebSocket(`ws://${this.url}/console`);
+            this.decoder = new TextDecoder('utf-8');
             this.ws.binaryType = 'arraybuffer';
 
             this.ws.onmessage = (event) => {
-                const decoded_message = this.decoder.decode(event.data);
+                // A character can be split between two messages.
+                const decoded_message = this.decoder.decode(event.data, { stream: true });
                 console.log("ADSBeeAT received message:", decoded_message);
                 this.messageQueue.push(decoded_message);
             };
@@ -1332,16 +1338,136 @@ class FirmwareUploader {
     }
 }
 
-// BEGIN RESTORED_COMMAND
-// Settings files from older firmware can hold a watchdog timeout this one refuses (10 s was the default). A refused
-// line would end the restore, so send the nearest one it takes: 0, 7 or 8.
+// BEGIN SETTINGS_FILE (same copy in software/adsbee_1090_console; restore_settings.test.js checks it)
+// Settings files from older firmware can hold a watchdog timeout this one refuses (10 s was the default): send the
+// nearest one it takes, 0, 7 or 8.
 function restoredCommand(line) {
     return line.replace(/^AT\+WATCHDOG=(\d+)\s*$/, (_, sec) => {
         const timeout = Number(sec);
         return `AT+WATCHDOG=${timeout === 0 ? 0 : Math.min(Math.max(timeout, 7), 8)}`;
     });
 }
-// END RESTORED_COMMAND
+
+const SETTING_RE = /^AT\+\w+=/;
+
+/**
+ * Splits what a command printed so far into lines. The pieces it comes in can end anywhere, also inside a line, so
+ * only finished lines count. end: 'OK', 'ERROR', or null while the reply isn't complete. error: the reason.
+ */
+function parseReply(text) {
+    const lines = text.split('\n').slice(0, -1).map(line => line.replace(/\r+$/, ''));
+    for (let i = 0; i < lines.length; i++) {
+        if (lines[i].trim() === 'OK') return { lines: lines.slice(0, i), end: 'OK', error: '' };
+        // "ERROR <reason>" ends a refused command; "ERROR: ..." is a log line.
+        const refused = /^(?:ERROR(?!:)\b|CppAT::\w+:)\s*(.*)$/.exec(lines[i]);
+        if (refused) return { lines: lines.slice(0, i), end: 'ERROR', error: refused[1] };
+    }
+    return { lines, end: null, error: '' };
+}
+
+/** Sends one command and waits for its whole reply. A command without an answer is sent once more. */
+async function commandReply(adsbee, command, timeoutMs = 6000) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        adsbee.messageQueue = [];
+        await adsbee.sendCmd(command + '\r\n');
+        const deadline = Date.now() + timeoutMs;
+        let text = '';
+        while (Date.now() < deadline) {
+            const received = adsbee.messageQueue.splice(0).join('');
+            if (received) {
+                text += received;
+                const reply = parseReply(text);
+                if (reply.end) return reply;
+            }
+            await new Promise(resolve => setTimeout(resolve, 5));
+        }
+    }
+    throw new Error('the receiver did not answer');
+}
+
+/** The settings as AT commands, one per line. Throws rather than return part of them. */
+async function readSettings(adsbee) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const reply = await commandReply(adsbee, 'AT+SETTINGS?DUMP');
+        if (reply.end !== 'OK') throw new Error(`the receiver answered: ${reply.error || 'ERROR'}`);
+        const commands = reply.lines.filter(line => SETTING_RE.test(line));
+        // Two commands in one line: something in between got lost.
+        if (commands.length && !reply.lines.some(line => /.AT\+[A-Z0-9_]+=/.test(line))) return commands.join('\n') + '\n';
+    }
+    throw new Error('part of the settings got lost on the way');
+}
+
+/**
+ * The commands in a settings file. cut: names of settings whose line is not complete. Older versions of this page cut
+ * lines off and left others out; in their files every whole line ends with CR LF and a cut one with LF alone.
+ */
+function parseSettingsFile(text) {
+    const commands = [], cut = [];
+    const hasCR = text.includes('\r\n');
+    for (const line of text.split('\n')) {
+        const command = line.replace(/\r+$/, '');
+        if (!command.trim() || command.trim() === 'OK') continue;  // Old files can end with the reply's OK.
+        if (hasCR && !line.endsWith('\r')) cut.push(settingName(command));
+        else commands.push(command);
+    }
+    return { commands, cut };
+}
+
+/** What to call a line of a settings file in a message: not its values, which can be passwords. */
+function settingName(command) {
+    const m = /^AT\+\w+/.exec(command);
+    return m ? m[0] : 'a line that is not a setting';
+}
+
+/**
+ * Sends every command of a settings file, then saves. A refused line doesn't stop the others; it gets a second try at
+ * the end, when what it depends on is set. Saves also when lines were refused: the others are in use already, and
+ * would be gone after the next restart. Throws, without saving, when the receiver stops answering.
+ * @return {done, refused: ['AT+NAME: reason'], cut: ['AT+NAME']}
+ */
+async function restoreSettingsText(adsbee, text, onProgress = () => { }) {
+    const { commands, cut } = parseSettingsFile(text);
+    if (!commands.length) throw new Error('there are no settings in this file');
+    let left = commands.filter(command => SETTING_RE.test(command)), done = 0;
+    const unknown = commands.filter(command => !SETTING_RE.test(command)).map(settingName);
+    let refused = [];
+    for (let pass = 0; pass < 2 && left.length; pass++) {
+        const again = [];
+        refused = [];
+        for (const command of left) {
+            const reply = await commandReply(adsbee, restoredCommand(command)).catch((error) => {
+                throw new Error(`${error.message} after ${done} of ${commands.length} settings. Nothing was saved: restart `
+                    + 'the receiver to go back to its saved settings');
+            });
+            if (reply.end === 'OK') {
+                onProgress(++done, commands.length);
+            } else {
+                again.push(command);
+                refused.push(`${settingName(command)}: ${reply.error || 'ERROR'}`);
+            }
+        }
+        left = again;
+    }
+    if (!done) throw new Error(`the receiver refused every line (${refused[0]})`);
+    const saved = await commandReply(adsbee, 'AT+SETTINGS=SAVE', 10000).catch(() => ({ end: null, error: 'no answer' }));
+    if (saved.end !== 'OK') {
+        throw new Error(`the settings are in use, but the receiver did not confirm saving them (${saved.error || 'ERROR'}). `
+            + 'Check them after its next restart');
+    }
+    return { done, refused: [...unknown, ...refused], cut };
+}
+
+/** {text, failed} to show after a restore. */
+function restoreSummary({ done, refused, cut }) {
+    const parts = [`${done} settings restored and saved.`];
+    if (refused.length) parts.push(`${refused.length} refused: ${refused.join('; ')}.`);
+    if (cut.length) {
+        parts.push(`This file is incomplete, an older version of this page saved it: ${cut.join(', ')} skipped, and more `
+            + 'can be missing. What the file lacks was not changed. Check the settings, then download a new file.');
+    }
+    return { text: parts.join(' '), failed: refused.length > 0 || cut.length > 0 };
+}
+// END SETTINGS_FILE
 
 class SettingsManager {
     constructor(adsbeeUrl) {
@@ -1349,6 +1475,7 @@ class SettingsManager {
         this.downloadButton = document.getElementById('downloadSettings');
         this.restoreButton = document.getElementById('restoreSettings');
         this.settingsFileInput = document.getElementById('settingsFile');
+        this.statusElement = document.getElementById('settingsFileStatus');
 
         this.setupEventListeners();
     }
@@ -1371,37 +1498,50 @@ class SettingsManager {
         });
     }
 
+    showStatus(text, failed = false) {
+        this.statusElement.textContent = text;
+        this.statusElement.classList.toggle('error', failed);
+    }
+
+    // Runs action(adsbee) with a connection of its own and the buttons off. Shows why it failed.
+    async run(failure, action) {
+        this.downloadButton.disabled = this.restoreButton.disabled = true;
+        let close = async () => { };
+        try {
+            const adsbee = new ADSBeeAT(this.adsbeeUrl);
+            close = () => adsbee.disconnect();
+            await adsbee.connect();
+            await action(adsbee);
+        } catch (error) {
+            this.showStatus(`${failure}: ${error.message || 'no connection to the receiver'}.`, true);
+        } finally {
+            await close();
+            this.downloadButton.disabled = this.restoreButton.disabled = false;
+        }
+    }
+
     async downloadSettings() {
-        const adsbee = new ADSBeeAT(this.adsbeeUrl);
-        await adsbee.connect();
-        const response = await adsbee.sendCmd('AT+SETTINGS?DUMP\r\n', 0, true, true);
-
-        // Only keep lines starting with AT+
-        const settingsLines = response.filter(line => line.startsWith('AT+'));
-
-        const blob = new Blob([settingsLines.join('\n')], { type: 'text/plain' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `adsbee_${new Date().toISOString().replace(/[:.]/g, '-')}.settings`;
-        a.click();
-        URL.revokeObjectURL(url);
+        this.showStatus('Reading the settings...');
+        await this.run('No file was saved', async (adsbee) => {
+            const settings = await readSettings(adsbee);
+            const url = URL.createObjectURL(new Blob([settings], { type: 'text/plain' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `adsbee_${new Date().toISOString().replace(/[:.]/g, '-')}.settings`;
+            a.click();
+            URL.revokeObjectURL(url);
+            this.showStatus(`${settings.trim().split('\n').length} settings downloaded. The file holds passwords in clear text.`);
+        });
     }
 
     async restoreSettings(file) {
-        const adsbee = new ADSBeeAT(this.adsbeeUrl);
-        await adsbee.connect();
-
-        const text = await file.text();
-        const commands = text.split('\n').filter(line => line.trim());
-
-        for (const command of commands) {
-            try {
-                await adsbee.sendCmd(restoredCommand(command) + '\r\n', 0, true, true);
-            } catch (error) {
-                throw new Error(`Failed executing command: ${command} - ${error.message}`);
-            }
-        }
+        this.showStatus('Restoring the settings...');
+        await this.run('Restore failed', async (adsbee) => {
+            const result = await restoreSettingsText(adsbee, await file.text(),
+                (done, total) => this.showStatus(`Restoring the settings: ${done} of ${total}...`));
+            const { text, failed } = restoreSummary(result);
+            this.showStatus(text, failed);
+        });
     }
 }
 

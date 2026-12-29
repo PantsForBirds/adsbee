@@ -1121,6 +1121,10 @@ body.dark-mode #map .leaflet-tile-pane {
     font-size: 0.9em;
 }
 
+#settingsFileStatus.error {
+    color: #dc2626;
+}
+
 #settings-form {
     font-family: Arial, sans-serif;
     display: grid;

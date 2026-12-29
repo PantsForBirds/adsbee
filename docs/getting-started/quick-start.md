@@ -163,7 +163,7 @@ Each feed sends a UUID. Aggregators use it to tell receivers apart; whereplane.x
 - Web interface: the UUID shows on each feed card and in the feed editor, with copy, edit, ↻ (`NEW`) and ↺ (`DEFAULT`).
 - `AT+FEED_RECEIVER_ID?` prints each feed's UUID and the default.
 - `AT+FEED_RECEIVER_ID=<feed_index>,<UUID|receiver ID|NEW|DEFAULT>` sets one, e.g. to keep a UUID an aggregator already knows after replacing a unit; a receiver ID (16 hex digits) is sent twice as the UUID. Save with `AT+SETTINGS=SAVE`.
-- A settings dump (`AT+SETTINGS?DUMP`) leaves UUIDs out, so a restored dump keeps the target unit's own.
+- A settings dump (`AT+SETTINGS?DUMP`) leaves UUIDs out, so a restored dump keeps the target unit's own. The same goes for the Remote ID a unit transmits (`AT+REMOTE_ID_TX`) and for a hostname that was never changed.
 
 ### MQTT feeds { #mqtt-feeds }
 

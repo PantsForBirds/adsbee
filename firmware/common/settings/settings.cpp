@@ -5,6 +5,7 @@
 #endif
 #include "comms.hh"
 #include "geo_utils.hh"
+#include "remote_id_guard.hh"
 
 // A bool loaded from raw flash can hold any byte, and reading one that isn't 0 or 1 is undefined behavior. Check the
 // raw byte and rewrite nonzero values as true.
@@ -508,8 +509,10 @@ void SettingsManager::PrintAT() {
 
     // AT+FEED
     for (uint16_t i = 0; i < Settings::kMaxNumFeeds; i++) {
-        CONSOLE_PRINTF("AT+FEED=%d,%s,%u,%d,%s\r\n", i, settings.feed_uris[i], settings.feed_ports[i],
-                       settings.feed_is_active[i], kReportingProtocolStrs[settings.feed_protocols[i]]);
+        // "-" clears the URI; an empty one would keep what the slot has.
+        CONSOLE_PRINTF("AT+FEED=%d,%s,%u,%d,%s\r\n", i, settings.feed_uris[i][0] ? settings.feed_uris[i] : "-",
+                       settings.feed_ports[i], settings.feed_is_active[i],
+                       kReportingProtocolStrs[settings.feed_protocols[i]]);
     }
 
     // AT+LED_ENABLE
@@ -522,8 +525,18 @@ void SettingsManager::PrintAT() {
     CONSOLE_PRINTF("AT+GNSS=%d,%s,%d\r\n", settings.gnss_enabled,
                    GNSSReceiverTypeToStr(settings.gnss_receiver_type), settings.gnss_notify);
 
+    // AT+HOSTNAME: only a chosen one. The default holds the unit's serial number, and a dump restored on another unit
+    // must not give it that name.
+    const char* hostname = settings.core_network_settings.hostname;
+    if (hostname[0] != '\0' && !IsDefaultHostname(hostname)) {
+        CONSOLE_PRINTF("AT+HOSTNAME=%s\r\n", hostname);
+    }
+
     // AT+LOG_LEVEL
     CONSOLE_PRINTF("AT+LOG_LEVEL=%s\r\n", kConsoleLogLevelStrs[settings.log_level]);
+
+    // AT+MAVLINK_ID
+    CONSOLE_PRINTF("AT+MAVLINK_ID=%u,%u\r\n", settings.mavlink_system_id, settings.mavlink_component_id);
 
     // AT+PROTOCOL_OUT
     for (uint16_t i = 0; i < SerialInterface::kNumSerialInterfaces; i++) {
@@ -533,6 +546,24 @@ void SettingsManager::PrintAT() {
 
     // AT+RX_ENABLE
     CONSOLE_PRINTF("AT+RX_ENABLE=%d\r\n", settings.r1090_rx_enabled);
+
+    // AT+RX_POSITION: only what the source is set with. The rest is where the unit is now.
+    const RxPosition& rx_position = settings.rx_position;
+    const char* position_source_str = RxPosition::kPositionSourceStrs[rx_position.source];
+    if (rx_position.source == RxPosition::kPositionSourceFixed) {
+        char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
+        FormatAWBDeg(lat_str, sizeof(lat_str), rx_position.latitude_awb, 6);
+        FormatAWBDeg(lon_str, sizeof(lon_str), rx_position.longitude_awb, 6);
+        // Rounded here: AT+RX_POSITION refuses the 360.0 that printf makes of 359.97.
+        unsigned heading_deci_deg = static_cast<unsigned>(rx_position.heading_deg * 10.0f + 0.5f) % 3600;
+        CONSOLE_PRINTF("AT+RX_POSITION=%s,%s,%s,%ld,%ld,%u.%u,%ld\r\n", position_source_str, lat_str, lon_str,
+                       (long)rx_position.gnss_altitude_ft, (long)rx_position.baro_altitude_ft, heading_deci_deg / 10,
+                       heading_deci_deg % 10, (long)rx_position.speed_kts);
+    } else if (rx_position.source == RxPosition::kPositionSourceAircraftMatchingICAO) {
+        CONSOLE_PRINTF("AT+RX_POSITION=%s,%06lX\r\n", position_source_str, (unsigned long)rx_position.icao_address);
+    } else {
+        CONSOLE_PRINTF("AT+RX_POSITION=%s\r\n", position_source_str);
+    }
 
     // AT+SUBG_ENABLE
     CONSOLE_PRINTF("AT+SUBG_ENABLE=%s\r\n", SettingsManager::EnableStateToATValueStr(settings.subg_enabled));
@@ -561,6 +592,11 @@ void SettingsManager::PrintAT() {
             CONSOLE_PRINTF("AT+WIFI_STA_NETWORK=%d,%s,%s\r\n", i + 2, net.ssid, net.password);
         }
     }
+
+    // AT+REMOTE_ID: after the networks, which decide what transports it can use.
+    char transports[RemoteIDGuard::kTransportsStrMaxLen];
+    CONSOLE_PRINTF("AT+REMOTE_ID=%d,%s\r\n", settings.remote_id_rx_enabled,
+                   RemoteIDGuard::TransportsStr(settings.remote_id_transports, transports, sizeof(transports)));
 
     // Commands older firmware doesn't know go last: a replay there stops at the first error.
     // AT+IP_MODE
@@ -609,4 +645,6 @@ void SettingsManager::PrintAT() {
 
     // AT+BLE_OUTPUT
     CONSOLE_PRINTF("AT+BLE_OUTPUT=%s\r\n", BLEOutputModeToStr(settings.ble_output_mode));
+
+    // Not in the dump: AT+FEED_RECEIVER_ID and AT+REMOTE_ID_TX say who this unit is; another unit must not send them.
 }
