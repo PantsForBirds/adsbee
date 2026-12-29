@@ -1121,6 +1121,11 @@ body.dark-mode #map .leaflet-tile-pane {
     font-size: 0.9em;
 }
 
+#settingsFileStatus {
+    padding: 8px 16px;
+    text-align: center;
+}
+
 #settingsFileStatus.error {
     color: #dc2626;
 }

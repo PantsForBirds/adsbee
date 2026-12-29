@@ -98,8 +98,8 @@ test('a refused line gets a second try, is listed without its values, and does n
     });
     const result = await restoreSettingsText(adsbee, [...SETTINGS, 'AT+NEW=1', 'hello'].join('\n'));
     same(adsbee.sent, [...SETTINGS, 'AT+NEW=1', SETTINGS[1], SETTINGS[4], 'AT+NEW=1', 'AT+SETTINGS=SAVE']);
-    same(result, { done: 5, cut: [], refused: ['a line that is not a setting', 'AT+WIFI_STA: Too long.',
-        'AT+NEW: Unable to match AT command NEW.'] });
+    same(result, { done: 5, cut: [], refused: ['a line that is not a setting', 'AT+WIFI_STA: Too long',
+        'AT+NEW: Unable to match AT command NEW'] });
     const { text, failed } = restoreSummary(result);
     assert.ok(failed);
     assert.match(text, /^5 settings restored and saved\. 3 refused: /);

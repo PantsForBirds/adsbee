@@ -1360,7 +1360,7 @@ function parseReply(text) {
         if (lines[i].trim() === 'OK') return { lines: lines.slice(0, i), end: 'OK', error: '' };
         // "ERROR <reason>" ends a refused command; "ERROR: ..." is a log line.
         const refused = /^(?:ERROR(?!:)\b|CppAT::\w+:)\s*(.*)$/.exec(lines[i]);
-        if (refused) return { lines: lines.slice(0, i), end: 'ERROR', error: refused[1] };
+        if (refused) return { lines: lines.slice(0, i), end: 'ERROR', error: refused[1].replace(/[.\s]+$/, '') };
     }
     return { lines, end: null, error: '' };
 }
@@ -1501,6 +1501,7 @@ class SettingsManager {
     showStatus(text, failed = false) {
         this.statusElement.textContent = text;
         this.statusElement.classList.toggle('error', failed);
+        this.statusElement.scrollIntoView({ block: 'nearest' });  // It can be below the edge of the window.
     }
 
     // Runs action(adsbee) with a connection of its own and the buttons off. Shows why it failed.
