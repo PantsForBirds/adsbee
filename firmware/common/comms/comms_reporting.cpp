@@ -705,6 +705,7 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             message_len_bytes = WriteCSBeeRemoteIDAircraftMessageStr(message, *remote_id_aircraft);
         } else {
+            lock.Unlock();
             CONSOLE_WARNING("CommsManager::ReportCSBee", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
         }
@@ -828,6 +829,7 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             adsb_vehicle_msg = RemoteIDAircraftToMAVLINKADSBVehicleMessage(*remote_id_aircraft);
         } else {
+            lock.Unlock();
             CONSOLE_WARNING("CommsManager::ReportMAVLINK", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
         }
@@ -882,8 +884,10 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         // Build the ownship report up front: its validity also drives the heartbeat's GPS Position Valid flag.
         // Selecting RX_POSITION=GNSS routes the latest fresh GNSS fix populated by ADSBee::UpdateRxPosition().
         GDL90Reporter::GDL90TargetReportData ownship_data;
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rx_position, rx_position_available,
                                                                    gnss_fix, aircraft_dictionary.baro_altitude);
+        lock.Unlock();
         gdl90_ownship_icao_ = AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available);
 
         gdl90.gnss_position_valid = have_position;
@@ -968,6 +972,7 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
             }
             msg_len = gdl90.WriteGDL90TargetReportMessage(buf, sizeof(buf), *adsl_aircraft, false);
         } else {
+            lock.Unlock();
             CONSOLE_WARNING("CommsManager::ReportGDL90", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
         }
@@ -1020,6 +1025,7 @@ bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
         } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
             message_len_bytes = WriteAircraftJSONADSLAircraftStr(message, *adsl_aircraft, get_time_since_boot_ms());
         } else {
+            lock.Unlock();
             CONSOLE_WARNING("CommsManager::ReportAircraftJSON", "Unknown aircraft type in dictionary for UID 0x%lx.",
                             uid);
             continue;

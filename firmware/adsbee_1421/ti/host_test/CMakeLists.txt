@@ -157,6 +157,7 @@ enable_language(C)
 file(GLOB_RECURSE FEC_C_SOURCES ${ADSBEE_COMMON_DIR}/utils/fec/*.c)
 add_executable(report_rounds_test
     main.cc
+    report_rounds/test_dictionary_lock.cc
     report_rounds/test_report_rounds.cc
     ${ADSBEE_1421_TI_DIR}/settings/settings_strs.cpp
     ${ADSBEE_COMMON_DIR}/adsb/adsl_packet.cpp
@@ -190,7 +191,8 @@ add_executable(report_rounds_test
 )
 target_link_libraries(report_rounds_test PRIVATE libgtest Threads::Threads)
 # The 1421's branches of the reporting functions.
-set_source_files_properties(report_rounds/test_report_rounds.cc ${ADSBEE_COMMON_DIR}/comms/comms_reporting.cpp
+set_source_files_properties(report_rounds/test_dictionary_lock.cc report_rounds/test_report_rounds.cc
+    ${ADSBEE_COMMON_DIR}/comms/comms_reporting.cpp
     ${ADSBEE_COMMON_DIR}/comms/mavlink/mavlink_utils.cpp
     PROPERTIES COMPILE_DEFINITIONS ON_TI=1)
 target_compile_options(report_rounds_test PRIVATE -w)  # Firmware sources with 32-bit formats.

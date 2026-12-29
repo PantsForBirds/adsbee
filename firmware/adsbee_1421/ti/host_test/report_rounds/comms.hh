@@ -5,6 +5,7 @@
 
 #include <cinttypes>
 #include <cstdio>
+#include <functional>
 #include <string>
 
 #include "aircraft_dictionary_config.hh"
@@ -25,6 +26,7 @@ class CommsManager {
     uint32_t sends = 0;
     uint16_t most_queued = 0;
     std::string log;
+    std::function<void()> on_send;
 
     void Drain() {
         const uint64_t bytes = (host_time_us - drained_us_) * baud / 10000000;
@@ -66,6 +68,7 @@ class CommsManager {
 #include "comms_reporting.hh"
 
     bool SendBuf(ReportSink, const char* buf, uint16_t len, uint16_t = 1) {
+        if (on_send) on_send();
         host_time_us += cost_us;
         Drain();
         waits += ReportPacing::kTxRingBytes - 1 - queued_ < len;
