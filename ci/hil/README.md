@@ -123,18 +123,19 @@ drive the module:
 - **No bare `AT`:** the driver probes with `AT+UPTIME?`.
 - **`AT+RX_CW` runs until it gets a key;** the driver stops it after `-T`. `AT+TX_CW` needs
   `--allow-tx`.
-- **Module firmware (`.hex`)** is flashed by an external flasher (not in this repository) over the
-  CC13x4 ROM serial bootloader:
+- **Module firmware (`.hex`)** is flashed with
+  [`firmware/scripts/adsbee_1421_flasher.py`](../../firmware/scripts/adsbee_1421_flasher.py) over the
+  CC13x4 ROM serial bootloader. To use another flasher:
 
   ```toml
   [flashers.adsbee_1421]
-  command = ["python3", "/path/to/flasher.py", "{image}", "-p", "{port}", "-b", "{baud}", "--erase", "sector"]
+  command = ["/path/to/flasher", "{image}", "-p", "{port}", "-b", "{baud}"]
   ```
 
   Or per receiver (`flasher_command`), or `$ADSBEE_HIL_FLASHER_ADSBEE_1421` (shell-quoted).
   Placeholders: `{image}`, `{port}` (Programmer console), `{baud}` (1000000) and `{verbose}`.
-  **The flasher must erase only the sectors the image covers;** a full erase wipes settings and
-  the device-info / OTA-key sector. Afterwards the driver reopens the console (resetting the
+  **It must erase only the sectors the image covers:** a full erase deletes the settings, and the
+  part code and OTA keys for good. Afterwards the driver reopens the console (resetting the
   module) and prints `AT+DEVICE_INFO?`.
 - **Reflashes last only until the Programmer re-enumerates.** At power-up the Programmer reflashes
   the module if it differs from the image baked into the Programmer's firmware.

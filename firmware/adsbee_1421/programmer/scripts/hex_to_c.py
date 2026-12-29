@@ -10,6 +10,8 @@ version string parsed from object_dictionary.cpp.
 Main-flash segments are emitted first and the CCFG segment last, preserving the
 program-CCFG-last ordering that keeps an interrupted flash recoverable.
 
+firmware/scripts/adsbee_1421_flasher.py uses this parser, too.
+
 Must stay compatible with python 3.8 (the pico-docker container) and use only the stdlib.
 """
 
@@ -133,7 +135,7 @@ def classify_segments(segments):
             if end > PROTECTED_FLASH_START:
                 raise HexError(
                     "Segment 0x{:08X}..0x{:08X} overlaps the reserved settings / device-info "
-                    "region at 0x{:08X}; refusing to bake an image that would clobber OTA keys".format(
+                    "region at 0x{:08X}; refusing an image that would overwrite the OTA keys".format(
                         start, end, PROTECTED_FLASH_START
                     )
                 )
