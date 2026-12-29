@@ -1670,7 +1670,7 @@
 <li>Web interface: the UUID shows on each feed card and in the feed editor, with copy, edit, ↻ (<code>NEW</code>) and ↺ (<code>DEFAULT</code>).</li>
 <li><code>AT+FEED_RECEIVER_ID?</code> prints each feed's UUID and the default.</li>
 <li><code>AT+FEED_RECEIVER_ID=&lt;feed_index&gt;,&lt;UUID|receiver ID|NEW|DEFAULT&gt;</code> sets one, e.g. to keep a UUID an aggregator already knows after replacing a unit; a receiver ID (16 hex digits) is sent twice as the UUID. Save with <code>AT+SETTINGS=SAVE</code>.</li>
-<li>A settings dump (<code>AT+SETTINGS?DUMP</code>) leaves UUIDs out, so a restored dump keeps the target unit's own.</li>
+<li>A settings dump (<code>AT+SETTINGS?DUMP</code>) leaves UUIDs out, so a restored dump keeps the target unit's own. The same goes for the Remote ID a unit transmits (<code>AT+REMOTE_ID_TX</code>) and for a hostname that was never changed.</li>
 </ul>
 <h3 id="mqtt-feeds">MQTT feeds<a class="headerlink" href="#mqtt-feeds" title="Permanent link">&para;</a></h3>
 <p>MQTT feeds publish to one broker, such as Mosquitto for Home Assistant or Node-RED, over a single connection.</p>
