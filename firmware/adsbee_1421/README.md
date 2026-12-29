@@ -110,8 +110,9 @@ The CC1314's ROM has TI's serial bootloader. The firmware's boot configuration (
 - The ROM reads SYNC once, as the chip leaves reset. High: it runs the bootloader on the console
   UART. Low: the application boots.
 - After boot, SYNC is the application's sleep request (see [SYNC and sleep](#sync-and-sleep)).
-- From 0.4.0-rc8 on, the CCFG makes the bootloader ignore a bank erase (`COMMAND_BANK_ERASE`), so a wrong command
-  can't delete the part code and OTA keys. Erasing the CCFG lifts this until the firmware is flashed again.
+- From 0.4.0-rc8 on, the CCFG makes the bootloader refuse a bank erase (`COMMAND_BANK_ERASE`: ACK, then status
+  `0x42`), so a wrong command can't delete the part code and OTA keys. Erasing the CCFG lifts this until the
+  firmware is flashed again.
 - The bootloader detects the baud rate from the host's `0x55 0x55`, up to about 1.2 Mbaud. Its
   protocol is in the CC13x4 Technical Reference Manual (SWCU194, "ROM Serial Bootloader").
 
