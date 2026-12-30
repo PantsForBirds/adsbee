@@ -39,6 +39,8 @@ class WebSocketServer {
     static constexpr uint32_t kClientSendTimeoutMs = 1000;
     // A client that stays stalled for this long is dropped.
     static constexpr uint32_t kClientStallTimeoutMs = 10000;
+    static constexpr uint32_t kCloseRequestIntervalMs = 1000;
+    static constexpr uint8_t kWebServerQueueLen = CONFIG_LWIP_UDP_RECVMBOX_SIZE;  // httpd's control socket.
     // ClientIsWritable() guarantees room for this much: lwIP reports a socket writable while more than TCP_SNDLOWAT
     // (here 2 * MSS + 1) bytes of its send buffer are free. Broadcasts keep to this length so a frame never fits only in
     // part. The send buffer itself is kept small (4 KB), since every client pins up to that much heap.
@@ -178,8 +180,17 @@ class WebSocketServer {
     WebSocketFrameWriter::Result SendMessageFrame(int client_fd, const char *message, int16_t len_bytes,
                                                   uint32_t writable_timeout_ms);
 
-    // Stops tracking the client and has httpd close its session.
+    bool RemoveFromClients(int client_fd);
+    // Stops tracking the client and has httpd close its session (see CloseDroppedClients()).
     void DropClient(int client_fd);
+    /**
+     * Runs on the web server's task, once a second while a dropped client's session is open. Asks httpd to close it,
+     * and asks again if that got lost: httpd's queue holds kWebServerQueueLen requests, and it is full when the task
+     * hung in sending a page. A request to close names the session's slot, not the client, so a second one must not be
+     * queued while the first can still be there: it would close the next visitor. After kWebServerQueueLen more calls,
+     * which came through the same queue, it can't be.
+     */
+    void CloseDroppedClients();
 
     /**
      * Handles a PING, PONG or CLOSE frame whose header has already been read with httpd_ws_recv_frame().
@@ -192,6 +203,13 @@ class WebSocketServer {
     uint32_t last_low_heap_warning_timestamp_ms_ = 0;
 
     WSClientInfo clients_[kMaxNumClients] = {0};
+
+    struct DroppedClient {
+        volatile int fd = -1;           // Set by the main task, cleared by the web server's task.
+        uint8_t num_calls_to_wait = 0;  // Calls of CloseDroppedClients() before it may ask again.
+    };
+    DroppedClient dropped_clients_[kMaxNumClients];
+    uint32_t last_close_request_timestamp_ms_ = 0;
 };
 
 #endif /* WEBSOCKET_MANAGER_HH_ */

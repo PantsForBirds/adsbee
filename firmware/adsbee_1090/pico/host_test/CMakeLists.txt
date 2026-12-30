@@ -182,11 +182,27 @@ target_include_directories(esp32_link_test BEFORE PRIVATE
 )
 target_link_libraries(esp32_link_test PRIVATE libgtest Threads::Threads)
 
+# The ESP32's live web connections, built with ON_ESP32 as above. esp32_web/esp_idf stands in for ESP-IDF's web server and
+# sockets, the rest of ESP-IDF is esp32_link's.
+add_executable(esp32_web_test
+    main.cc
+    esp32_web/test_websocket_server.cc
+    ${CMAKE_SOURCE_DIR}/../esp/main/server/websocket_server.cpp
+)
+target_compile_options(esp32_web_test PRIVATE -UON_HOST -DON_ESP32)
+target_include_directories(esp32_web_test BEFORE PRIVATE
+    esp32_web/esp_idf
+    esp32_link/esp_idf
+    ${_host_test_include_dirs}
+    ${CMAKE_SOURCE_DIR}/../esp/main/server
+)
+target_link_libraries(esp32_web_test PRIVATE libgtest Threads::Threads)
+
 # Make test runnable with "make test".
 enable_testing()
 
 include(GoogleTest)
-foreach(_test_tgt IN ITEMS host_test host_test_fpu esp32_link_test)
+foreach(_test_tgt IN ITEMS host_test host_test_fpu esp32_link_test esp32_web_test)
     gtest_discover_tests(${_test_tgt}
         TEST_PREFIX "${_test_tgt}."
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}

@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "esp_timer.h"
+
 typedef int BaseType_t;
 typedef uint32_t TickType_t;
 typedef void* SemaphoreHandle_t;
@@ -23,6 +25,6 @@ inline SemaphoreHandle_t xSemaphoreCreateMutex() {
 inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
 inline BaseType_t xSemaphoreGive(SemaphoreHandle_t) { return pdTRUE; }
 inline void vSemaphoreDelete(SemaphoreHandle_t) {}
-inline TickType_t xTaskGetTickCount() { return 0; }
+inline TickType_t xTaskGetTickCount() { return esp_timer_get_time() / 1000; }
 inline void vTaskSuspendAll() {}
 inline BaseType_t xTaskResumeAll() { return pdTRUE; }

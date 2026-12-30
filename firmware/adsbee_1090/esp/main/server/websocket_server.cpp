@@ -68,12 +68,34 @@ bool WebSocketServer::Update() {
             CONSOLE_WARNING("WebSocketServer::Update",
                             "[%s] Network console client %d with fd %d timed out after %lu ms.", config_.label, i,
                             client_fd, time_since_last_message_ms);
-            RemoveClient(client_fd);  // Free slot immediately; don't wait for ws_close_fd which may not fire if session
-                                      // is already dead from httpd's perspective.
-            httpd_sess_trigger_close(config_.server, client_fd);
+            DropClient(client_fd);
         }
     }
+
+    const bool has_dropped_clients = std::any_of(std::begin(dropped_clients_), std::end(dropped_clients_),
+                                                 [](const DroppedClient& client) { return client.fd >= 0; });
+    if (has_dropped_clients && timestamp_ms - last_close_request_timestamp_ms_ >= kCloseRequestIntervalMs) {
+        last_close_request_timestamp_ms_ = timestamp_ms;
+        httpd_queue_work(
+            config_.server, [](void* server) { static_cast<WebSocketServer*>(server)->CloseDroppedClients(); }, this);
+    }
     return true;
+}
+
+void WebSocketServer::CloseDroppedClients() {
+    for (DroppedClient& client : dropped_clients_) {
+        if (client.fd < 0) continue;
+        if (httpd_ws_get_fd_info(config_.server, client.fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+            client.fd = -1;  // Closed, or the client left and httpd is about to close it.
+            continue;
+        }
+        if (client.num_calls_to_wait > 0) {
+            client.num_calls_to_wait--;
+            continue;
+        }
+        httpd_sess_trigger_close(config_.server, client.fd);
+        client.num_calls_to_wait = kWebServerQueueLen;
+    }
 }
 
 esp_err_t WebSocketServer::Handler(httpd_req_t* req) {
@@ -179,6 +201,13 @@ bool WebSocketServer::AddClient(int client_fd) {
 }
 
 bool WebSocketServer::RemoveClient(int client_fd) {
+    for (DroppedClient& client : dropped_clients_) {
+        if (client.fd == client_fd) client.fd = -1;  // Closed: another connection can get this file descriptor now.
+    }
+    return RemoveFromClients(client_fd);
+}
+
+bool WebSocketServer::RemoveFromClients(int client_fd) {
     for (int i = 0; i < config_.num_clients_allowed; i++) {
         if (clients_[i].in_use && clients_[i].client_fd == client_fd) {
             clients_[i].in_use = false;
@@ -257,8 +286,16 @@ bool WebSocketServer::SendMessageToClientIndex(uint16_t i, const char* message, 
 }
 
 void WebSocketServer::DropClient(int client_fd) {
-    RemoveClient(client_fd);  // Free the slot now; httpd's close callback may not fire for a dead session.
-    httpd_sess_trigger_close(config_.server, client_fd);
+    for (const DroppedClient& client : dropped_clients_) {
+        if (client.fd == client_fd) return;  // Dropped already. One request to close it at a time.
+    }
+    for (DroppedClient& client : dropped_clients_) {
+        if (client.fd >= 0) continue;
+        client.num_calls_to_wait = 0;
+        client.fd = client_fd;
+        break;
+    }
+    RemoveFromClients(client_fd);  // Free the slot now, the session is closed when the web server's task gets to it.
 }
 
 uint16_t WebSocketServer::GetClientFds(int* client_fds) const {
