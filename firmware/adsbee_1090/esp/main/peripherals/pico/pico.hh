@@ -123,6 +123,17 @@ class Pico : public SPICoprocessorMasterInterface {
 
    private:
     /**
+     * Marks the receive buffer as empty. Call before queueing a receive. If a packet arrives while the SPI interrupt is
+     * arming that receive, the driver reports the packet's length, but the DMA writes only its last bytes or nothing.
+     * Without this, the packet before it would be read again, and taken for the new one if it has the same length.
+     * Clears as many bytes as the shortest packet has: a few last bytes can't make the old packet valid again.
+     */
+    inline void InvalidateRxBuf() {
+        static_assert(ObjectDictionary::SCCommand::kCmdInvalid == 0);
+        memset(spi_rx_buf_, 0, SPICoprocessorPacket::SCPacket::kPacketMinLenBytes);
+    }
+
+    /**
      * Shared implementation for normal and forced network LED blinks. Called from the SPI task (activity blinks) and
      * the SPI receive task (forced blinks via SetBytes) while UpdateLED() runs in the server task; worst case a race
      * costs one tick of blink duration, so no mutex is used.

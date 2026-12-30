@@ -24,6 +24,7 @@ class SPICoprocessorPacket {
     struct __attribute__((__packed__)) SCPacket {
         static constexpr uint16_t kPacketMaxLenBytes = kSPITransactionMaxLenBytes;
         static constexpr uint16_t kCRCLenBytes = sizeof(uint16_t);
+        static constexpr uint16_t kPacketMinLenBytes = 8;  // From the master: a read request, or a write without data.
 
         using SCCommand = ObjectDictionary::SCCommand;  // Use the SCCommand enum from ObjectDictionary.
 
@@ -59,6 +60,7 @@ class SPICoprocessorPacket {
             sizeof(SCCommand) + sizeof(ObjectDictionary::Address) + sizeof(uint16_t) + sizeof(uint16_t);
         static constexpr uint16_t kDataMaxLenBytes = kPacketMaxLenBytes - kDataOffsetBytes - kCRCLenBytes;
         static constexpr uint16_t kBufMinLenBytes = kDataOffsetBytes + kCRCLenBytes;
+        static_assert(kBufMinLenBytes == kPacketMinLenBytes);
 
         /** Begin packet contents on the wire. **/
         SCCommand cmd = SCCommand::kCmdInvalid;
@@ -92,9 +94,15 @@ class SPICoprocessorPacket {
         void ConstructFromBuffer(uint8_t *buf_in, uint16_t buf_in_len_bytes) {
             if (buf_in_len_bytes < kBufMinLenBytes) {
                 CONSOLE_ERROR("SPICoprocessor::SCWritePacket",
-                              "Attempted to create a packet from a buffer that was too small. Received %d bytes, but"
+                              "Attempted to create a packet from a buffer that was too small. Received %d bytes, but "
                               "needed at least %d!",
                               buf_in_len_bytes, kBufMinLenBytes);
+                // Returning early would leave the previous write valid.
+                cmd = SCCommand::kCmdInvalid;
+                addr = ObjectDictionary::kAddrInvalid;
+                offset = 0;
+                len = 0;
+                SetCRC(~CalculateCRC16(GetBuf(), kDataOffsetBytes));  // Guaranteed not to match.
                 return;
             }
             memcpy(GetBuf(), buf_in, buf_in_len_bytes);
@@ -130,6 +138,7 @@ class SPICoprocessorPacket {
     struct __attribute__((__packed__)) SCReadRequestPacket : public SCPacket {
         static constexpr uint16_t kBufLenBytes =
             sizeof(SCCommand) + sizeof(ObjectDictionary::Address) + 2 * sizeof(uint16_t) + kCRCLenBytes;
+        static_assert(kBufLenBytes == kPacketMinLenBytes);
         /** Begin packet contents on the wire. **/
         SCCommand cmd = SCCommand::kCmdInvalid;
         ObjectDictionary::Address addr = ObjectDictionary::kAddrInvalid;
