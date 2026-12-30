@@ -117,12 +117,6 @@ bool Cc13x4Bootloader::GetChipId(uint32_t* chip_id_out) {
     return true;
 }
 
-bool Cc13x4Bootloader::BankErase() {
-    uint8_t cmd = kCmdBankErase;
-    if (!SendPacket(&cmd, 1, 20000)) return false;
-    return CheckStatus("bank erase failed");
-}
-
 bool Cc13x4Bootloader::SectorErase(uint32_t addr) {
     uint8_t payload[5] = {kCmdSectorErase};
     PackBe32(payload + 1, addr);
