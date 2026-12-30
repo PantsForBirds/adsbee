@@ -12,7 +12,7 @@
  * the shared SYNC line (CC1312 DIO5, ESP32-S3 GPIO38) for ~1 us about every kIntervalMs, and as soon as the pulses
  * are allowed again, and stores the MLAT count of the edge. Core 0 hands the latest count to each coprocessor
  * (ObjectDictionary::SyncPulse) on traffic it already has: the ESP32 gets it in every RP2040 status write
- * (GetLastPulse()), the CC1312 in one small un-acked write after its next status read (TakeNewPulse()). Each
+ * (GetLastPulse()), the CC1312 in one small write after its next status read (TakeNewPulse()). Each
  * coprocessor pairs a count with one of the last two edges it captured (SyncPulsePairing), so a count may arrive late,
  * twice or not at all.
  *
