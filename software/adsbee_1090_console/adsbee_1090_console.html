@@ -6320,6 +6320,16 @@ function makeRxEnableEntry() {
                 this.deviceCard = null;
             },
 
+            // The port is gone: every box stays in its place, without its last value.
+            clearValues() {
+                document.querySelectorAll('.serial-ui .device-card, .serial-feed-card').forEach(keepWidth);
+                document.querySelectorAll('.serial-ui .status-value, .serial-feed-card .metric-value')
+                    .forEach(el => { el.textContent = NO_VALUE; });
+                document.querySelectorAll('.serial-feed-card .rid-chip')
+                    .forEach(el => el.replaceWith(ridEl('span', 'rid-chip', NO_VALUE)));
+                document.getElementById('feed-count').textContent = `Feeds: ${NO_VALUE}`;
+            },
+
             _pollable() { return serial.connected && !lineRouter.otaCapture; },
 
             _note(text) {
@@ -6526,7 +6536,10 @@ function makeRxEnableEntry() {
 //   - FirmwareUploader / SettingsManager acquire that channel from
 //     connectionManager.acquireAtClient(), which handles the serial single-stream
 //     diversion, and pause the page WebSockets only in network mode.
-// The WebSocket classes are unchanged; they are constructed at network connect
+//   - MetricsWebSocket keeps its boxes without values while no device reports
+//     (clearValues), and the next connection takes them over; the device's own page
+//     has no Disconnect.
+// The other WebSocket classes are unchanged; all are constructed at network connect
 // time from WS_CONFIG rather than at page load.
 const METRIC_UNITS = {
     'num_mode_s_aircraft': 'aircraft',
@@ -6534,6 +6547,17 @@ const METRIC_UNITS = {
     'num_remote_id_aircraft': 'drones',
     'num_adsl_aircraft': 'aircraft',
 };
+
+const NO_VALUE = '—';              // shown in a box while there is no device to read it from
+const METRICS_SILENT_MS = 10000;   // a device reports about once a second: after this long the link is gone
+
+// Holds a box at its present width, so that a dash in place of its value moves no other box.
+function keepWidth(box) {
+    const { width } = box.getBoundingClientRect();
+    if (!width) return;     // on a hidden tab
+    box.style.boxSizing = 'border-box';
+    box.style.minWidth = `${width}px`;
+}
 
 // Input types that take no typed or pasted text.
 const NON_TEXT_INPUT_TYPES = new Set(['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit']);
@@ -6724,6 +6748,13 @@ class SparklineChart {
         while (this.buffer.length > 1 && this.buffer[0].ts < cutoff) this.buffer.shift();
     }
 
+    clear() {
+        this.buffer = [];
+        this.valueEl.textContent = NO_VALUE;
+        this.linePath.removeAttribute('d');
+        this.areaPath.removeAttribute('d');
+    }
+
     _render() {
         const now = performance.now();
         const windowMs = this.windowSeconds * 1000;
@@ -6833,6 +6864,19 @@ class MetricCard {
         this.ridChip = chip;
     }
 
+    // The device is gone: the box keeps its place and size, without the device's values.
+    clearValue() {
+        keepWidth(this.card);
+        this.chart.clear();
+        this.setTip(null);
+        this.receiverId = null;
+        if (this.ridChip) {
+            const chip = ridEl('span', 'rid-chip', NO_VALUE);
+            this.card.replaceChild(chip, this.ridChip);
+            this.ridChip = chip;
+        }
+    }
+
     labelToID(label) {
         return label.replace(/[^a-zA-Z0-9]/g, '-');
     }
@@ -6852,19 +6896,64 @@ class MetricCard {
 }
 
 class MetricsWebSocket {
-    constructor(url) {
+    // previous: the last connection's MetricsWebSocket if its boxes are still on the page; this one takes them over.
+    constructor(url, previous = null) {
         this.url = url;
         this.paused = false;
-        this.cards = {
+        this.cards = previous ? previous.cards : {
             'feed': {},
             'receiver': {}
         };
-        this.noiseFloorCard = null;
+        this.noiseFloorCard = previous ? previous.noiseFloorCard : null;
+        this.staleGroups = new Set(['feed', 'receiver', 'noise_floor']);  // boxes from before this device's first report
+        this.released = false;     // the boxes on the page belong to a later connection
+        this.silenceTimer = null;
+        if (previous) previous.released = true;
         this.feedSlotMap = {};
         this.onGNSSStatus = null;
         this.connect();
         this.feedsCountEl = document.getElementById('feed-count');
         this.container = document.getElementById('metrics-container');
+    }
+
+    // No device reports any more: every box stays in its place, without its last value. What the next device reports
+    // replaces them, so nothing of this one is left over.
+    clearValues() {
+        clearTimeout(this.silenceTimer);
+        if (this.released) return;
+        for (const group of Object.values(this.cards)) Object.values(group).forEach(card => card.clearValue());
+        if (this.noiseFloorCard) this.noiseFloorCard.clearValue();
+        document.querySelectorAll('#device-status-cards-container .device-card').forEach(keepWidth);
+        document.querySelectorAll('#device-status-cards-container .status-value')
+            .forEach(el => { el.textContent = NO_VALUE; });
+        this.feedsCountEl.textContent = `Feeds: ${NO_VALUE}`;
+        this._feedReceiverIds = null;
+        this.staleGroups = new Set(['feed', 'receiver', 'noise_floor']);
+    }
+
+    _destroyGroup(group) {
+        if (group === 'noise_floor') {
+            if (this.noiseFloorCard) this.noiseFloorCard.destroy();
+            this.noiseFloorCard = null;
+            return;
+        }
+        Object.values(this.cards[group]).forEach(card => card.destroy());
+        this.cards[group] = {};
+    }
+
+    // Called before each report is shown: the first one removes the group's boxes from before.
+    _replaceStale(group) {
+        if (this.staleGroups.delete(group)) this._destroyGroup(group);
+    }
+
+    // Takes every box off the page.
+    destroyCards() {
+        clearTimeout(this.silenceTimer);
+        if (this.released) return;
+        ['feed', 'receiver', 'noise_floor'].forEach(group => this._destroyGroup(group));
+        document.getElementById('device-status-cards-container').innerHTML = '';
+        this.feedsCountEl.textContent = 'Feeds: 0';
+        this.released = true;
     }
 
     updateReceiverCards(data) {
@@ -6999,6 +7088,7 @@ class MetricsWebSocket {
         this.ws.onclose = () => {
             clearInterval(this.pingInterval);
             console.log('Disconnected from WebSocket');
+            this.clearValues();
             setTimeout(() => { if (!this.paused) this.connect(); }, 3000);
         };
 
@@ -7009,8 +7099,12 @@ class MetricsWebSocket {
         this.ws.onmessage = (event) => {
             try {
                 const data = JSON.parse(event.data);
+                // A device that lost power or its network doesn't close the socket: it only goes silent.
+                clearTimeout(this.silenceTimer);
+                this.silenceTimer = setTimeout(() => this.clearValues(), METRICS_SILENT_MS);
 
                 if (data.hasOwnProperty('aircraft_dictionary_metrics')) {
+                    this._replaceStale('receiver');
                     this.updateReceiverCards(receiverMetricCards(data['aircraft_dictionary_metrics']));
                 }
                 if (data.hasOwnProperty('server_metrics')) {
@@ -7022,6 +7116,7 @@ class MetricsWebSocket {
                         feedMetrics[serverMetrics['feed_uri'][i]] = serverMetrics['feed_mps'][i];
                         this.feedSlotMap[serverMetrics['feed_uri'][i]] = i;
                     }
+                    this._replaceStale('feed');
                     this.updateFeedCards(feedMetrics);
                     this.feedsCountEl.textContent = `Feeds: ${Object.keys(feedMetrics).length}`;
                     const addBtn = document.getElementById('add-feed-btn');
@@ -7035,6 +7130,7 @@ class MetricsWebSocket {
                     const deviceStatus = data['device_status'];
                     // console.log('Device Status:', deviceStatus);
                     this.updateDeviceStatus(deviceStatus);
+                    this._replaceStale('noise_floor');
                     this.updateNoiseFloorCard(deviceStatus.rp2040);
                     if (deviceStatus.gnss && this.onGNSSStatus) {
                         this.onGNSSStatus(deviceStatus.gnss);
@@ -10331,6 +10427,7 @@ class Settings1090Transport {
             rememberedPort: null,
             _wantReconnect: false,
             networkSettingsTransport: null,
+            _lastMetrics: null,        // MetricsWebSocket of the ended network connection; its boxes are still on the page
             _netDotTimer: null,
             _netFailed: false,         // the sockets haven't come up (or dropped and stayed down): device page is the way in
             _netDownSince: null,
@@ -10532,6 +10629,7 @@ class Settings1090Transport {
                 this.rememberedPort = port;
                 this._wantReconnect = true;
                 serial.setSink(new LineSink(lineRouter));
+                this._destroyMetricCards();
                 this.state = 'connected';
                 this.els.btn.disabled = false;
                 this._lockControls(true);
@@ -10578,7 +10676,8 @@ class Settings1090Transport {
                 this.state = 'connected';
                 this._lockControls(true);
                 consoleWebSocket = new ConsoleWebSocket(WS_CONFIG.console_ws_url);
-                metricsWebSocket = new MetricsWebSocket(WS_CONFIG.metrics_ws_url);
+                metricsWebSocket = new MetricsWebSocket(WS_CONFIG.metrics_ws_url, this._lastMetrics);
+                this._lastMetrics = null;
                 metricsWebSocket.onGNSSStatus = (status) => {
                     latestGNSSStatus = status;
                     if (liveMap) liveMap.setReceiverStatus(status);
@@ -10618,6 +10717,7 @@ class Settings1090Transport {
                     serialStatus.stop();
                     atQueue.abortAll('Disconnected');
                     await serial.disconnect();
+                    serialStatus.clearValues();
                     tabController.mapStreamEngaged = false;
                     appendToTerminal('Serial port disconnected.\n');
                 } else {
@@ -10627,7 +10727,8 @@ class Settings1090Transport {
                     metricsWebSocket?.pause();
                     aircraftWebSocket?.close(1000, 'Disconnected');
                     this.networkSettingsTransport?.disconnect();
-                    this._destroyMetricCards();
+                    metricsWebSocket?.clearValues();
+                    this._lastMetrics = metricsWebSocket;
                     consoleWebSocket = null;
                     metricsWebSocket = null;
                     aircraftWebSocket = null;
@@ -10651,6 +10752,7 @@ class Settings1090Transport {
                 atQueue.abortAll('Serial port lost');
                 tabController.mapStreamEngaged = false;
                 serialStatus.stop();
+                serialStatus.clearValues();
                 this.state = 'disconnected';
                 this._lockControls(false);
                 this._setDot(this._wantReconnect ? 'reconnecting' : '',
@@ -10671,18 +10773,11 @@ class Settings1090Transport {
                 };
             },
 
-            // Sparkline cards run a rAF loop each; destroy them properly when leaving
-            // network mode so the serial placeholders can take over the containers.
+            // After a network connection its boxes stay on the page without values. Most can't be filled over
+            // USB, so they go when a serial connection starts and its placeholders take over the containers.
             _destroyMetricCards() {
-                if (!metricsWebSocket) return;
-                for (const group of Object.values(metricsWebSocket.cards)) {
-                    for (const card of Object.values(group)) card.destroy();
-                }
-                metricsWebSocket.cards = { feed: {}, receiver: {} };
-                const dsc = document.getElementById('device-status-cards-container');
-                if (dsc) dsc.innerHTML = '';
-                const fc = document.getElementById('feed-count');
-                if (fc) fc.textContent = 'Feeds: 0';
+                this._lastMetrics?.destroyCards();
+                this._lastMetrics = null;
             },
 
             // Builds an ADSBeeAT client on the active transport for bulk operations
