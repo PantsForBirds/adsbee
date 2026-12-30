@@ -34,7 +34,7 @@ bool LR2021::Init() {
     drain_state_ = DrainState::kIdle;
     async_done_ = false;
     async_ok_ = false;
-    async_in_flight_ = false;
+    async_frames_ended_ = async_frames_posted_;
     kept_read_pending_ = false;
     skipped_edge_pending_ = false;
     level_request_timed_ = false;
@@ -177,7 +177,9 @@ bool LR2021::AcquireBus() {
         if (acquired) {
             return true;
         }
-        level_request_timed_ = false;  // A sweep waiting to send its timed level request sends it now.
+        if (!mlat_sweep_enabled_ || UnseenPacketTicks() == 0) {
+            level_request_timed_ = false;  // A sweep waiting to send its timed level request sends it now.
+        }
         ServiceRxDrain();
     }
 }
@@ -217,6 +219,7 @@ bool LR2021::BeginTransaction() {
 }
 
 void LR2021::EndTransaction() {
+    AwaitPacketEnd();
     SetNSS(true);
     if (frame_holds_bus_) {
         frame_holds_bus_ = false;

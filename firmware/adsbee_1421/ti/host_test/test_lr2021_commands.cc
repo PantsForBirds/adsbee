@@ -38,6 +38,8 @@ void LR2021::CancelAsync() {}
 void LR2021::EndChainRssiWait() {}
 void LR2021::RetrySkippedEdge() {}
 bool mlat_clear_dma::Disarm() { return true; }
+uint32_t LR2021::UnseenPacketTicks() { return 0; }
+void LR2021::AwaitPacketEnd() {}
 
 static std::vector<Frame> SetupFrames(SettingsManager::R1090PreambleMode mode, uint8_t gain = 0) {
     LR2021 lr2021({});

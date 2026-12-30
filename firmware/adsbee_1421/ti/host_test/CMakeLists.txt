@@ -63,6 +63,7 @@ target_sources(host_test PRIVATE
     test_lr2021_drain_state.cc
     test_lr2021_fifo_align.cc
     test_lr2021_ook_adsb.cc
+    test_lr2021_packet_end.cc
     test_lr2021_rssi_levels.cc
     test_lr2021_status_tracker.cc
     test_lr2021_sync_bus.cc

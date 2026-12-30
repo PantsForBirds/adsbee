@@ -16,6 +16,9 @@ static bool running = false;
 
 static void Isr(uintptr_t arg) {
     (void)arg;
+    if (!(TimerIntStatus(GPT1_BASE, true) & TIMER_TIMB_TIMEOUT)) {
+        return;  // Of a shot that Fire() replaced when its interrupt was already pending.
+    }
     TimerIntClear(GPT1_BASE, TIMER_TIMB_TIMEOUT);
     if (callback != nullptr) {
         callback();

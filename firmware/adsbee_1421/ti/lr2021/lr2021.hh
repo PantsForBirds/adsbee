@@ -37,6 +37,7 @@
 
 #include "lr2021_drain_state.hh"     // Drain states and the chain steal rule.
 #include "lr2021_ook_adsb.hh"  // Mode S detector patterns and AGC settings.
+#include "lr2021_packet_end.hh"  // No slow request ends when a packet does.
 #include "lr2021_status_tracker.hh"  // Which command a Stat word reports on.
 #include "settings.hh"         // For SettingsManager::R1090PreambleMode.
 
@@ -280,10 +281,12 @@ class LR2021 {
     //    latched meanwhile (FifoReadFromLevelAnswer), or hands the answer to the loop and re-arms the clear.
     //  - After the FIFO read the BUSY-fall interrupt arms the uDMA clear.
     // The loop backstops a missed BUSY fall. Enable only with the MLAT capture timer and mlat_clear_dma running.
-    void SetMlatSweepEnabled(bool enabled) { mlat_sweep_enabled_ = enabled; }
+    // Disabling ends a frame that waits for the sweep timer.
+    void SetMlatSweepEnabled(bool enabled);
     // The bus is free for the uDMA clear: no drain or chain, no kept read, and BUSY low within max_wait_us (the
     // BUSY pulse of the sweep's last frame).
     bool MlatClearMayArm(uint32_t max_wait_us);
+    void ArmMlatClear();  // mlat_clear_dma::Arm(), and notes a packet that may have started unseen.
     // Capture timer values of the sweep that just returned kDataReady or kNoData.
     struct MlatSweep {
         uint32_t level_request_counter = 0;  // Just before the NSS falling edge of the GetRxFifoLevel request.
@@ -1614,6 +1617,25 @@ class LR2021 {
     bool HoldLevelRequest();
     uint8_t level_request_holds_ = 0;
     static constexpr uint8_t kMaxLevelRequestHolds = 4;  // Then the request goes: the read may go unstamped.
+    // No slow request ends when a packet does (lr2021_packet_end.hh). Needs the capture timer (mlat_sweep_enabled_).
+    // The sweep timer ends a held request.
+    LR2021PacketEnd packet_end_;
+    uint32_t PacketEndTicks();  // Ticks until a slow request may end (0: now).
+    bool SlowRequestInFlight() const;
+    bool HoldFrameEnd();              // SPI completion SWI. True: held, the timer calls CompleteFrame().
+    void CompleteFrame(SPI_Transaction* transaction);
+    void DropHeldFrameEnd();  // The held frame counts as ended. NSS stays low.
+    void AwaitPacketEnd();    // Thread: waits in place, kMaxUnseenTicks (163 us) at most.
+    volatile bool frame_end_held_ = false;
+    // A packet may have started while the sync line was latched. A slow request of the interrupt chain or of the loop
+    // drain waits until that one is over. BUSY low, bus free, interrupts off or HWI. True: held.
+    bool HoldSlowRequest();
+    bool LoopHoldsSlowRequest();  // The loop drain's: does not rely on the timer alone.
+    uint32_t UnseenPacketTicks();
+    void OnIrqsCleared();  // GetAndClearIrq was processed: it cleared the sync line, too.
+    volatile bool slow_request_held_ = false;
+    uint8_t slow_request_holds_ = 0;
+    static constexpr uint8_t kMaxSlowRequestHolds = 4;
     // uDMA clears run between the level answer and the FIFO read, kMaxLevelClears at most (then the loop goes on).
     uint8_t level_clears_ = 0;
     static constexpr uint8_t kMaxLevelClears = 2;
@@ -1625,8 +1647,12 @@ class LR2021 {
     bool WaitNotBusyUs(uint32_t max_us);
     uint8_t tail_rx_buf_[8] = {};
     volatile bool async_ok_ = false;         // Transfer status; written by SPICallback before async_done_.
-    volatile bool async_done_ = false;       // Set last by SPICallback; cleared when posting a frame.
-    volatile bool async_in_flight_ = false;  // True from post until SPICallback (or cancel).
+    volatile bool async_done_ = false;       // Set by SPICallback after async_ok_; cleared when posting a frame.
+    // A frame is in flight from its post until SPICallback (or cancel). Counted, so that the end of one frame can't be
+    // taken for the end of the next, which the BUSY-fall interrupt may post while the callback still runs.
+    volatile uint8_t async_frames_posted_ = 0;
+    volatile uint8_t async_frames_ended_ = 0;
+    bool AsyncInFlight() const { return async_frames_posted_ != async_frames_ended_; }
     uint32_t busy_wait_start_ms_ = 0;
     uint32_t drain_irq_flags_ = 0;
     uint16_t drain_fifo_level_ = 0;
