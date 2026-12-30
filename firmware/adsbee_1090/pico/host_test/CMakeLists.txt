@@ -60,6 +60,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_aircraft_dictionary_mode_s.cc
         test_aircraft_dictionary_air_ground.cc
         test_aircraft_dictionary_allocator.cc
+        test_aircraft_dictionary_two_tasks.cc
         test_ble_adv_watchdog.cc
         test_ble_output_status.cc
         test_ble_scan_watchdog.cc
@@ -88,6 +89,7 @@ foreach(_test_tgt IN ITEMS host_test host_test_fpu)
         test_ipv4_config.cc
         test_ipv6_config.cc
         test_static_ip_config.cc
+        test_text_format.cc
         test_nasa_cpr.cc
         test_mode_s_packet_decoder.cc
         test_mode_s_single_bit_correction.cc
@@ -161,11 +163,30 @@ set_source_files_properties(${PX4_EKF2_DIR}/optimizations/test/test_predict_cova
 
 add_subdirectory(uat)
 
+# The ESP32's half of the RP2040 <-> ESP32 link, built with ON_ESP32 like the shipped image: a program of its own, since
+# the same files are built differently above. esp32_link/esp_idf stands in for ESP-IDF's headers and comes first.
+add_executable(esp32_link_test
+    main.cc
+    esp32_link/test_esp32_link.cc
+    ${CMAKE_SOURCE_DIR}/../esp/main/peripherals/pico/pico.cpp
+    ${ADSBEE_COMMON_DIR}/coprocessor/spi_coprocessor.cpp
+    ${ADSBEE_COMMON_DIR}/utils/buffer_utils.cpp
+)
+target_compile_options(esp32_link_test PRIVATE -UON_HOST -DON_ESP32)
+get_target_property(_host_test_include_dirs host_test INCLUDE_DIRECTORIES)
+target_include_directories(esp32_link_test BEFORE PRIVATE
+    esp32_link/esp_idf
+    ${_host_test_include_dirs}
+    ${CMAKE_SOURCE_DIR}/../esp/main/peripherals/pico
+    ${CMAKE_SOURCE_DIR}/../esp/main
+)
+target_link_libraries(esp32_link_test PRIVATE libgtest Threads::Threads)
+
 # Make test runnable with "make test".
 enable_testing()
 
 include(GoogleTest)
-foreach(_test_tgt IN ITEMS host_test host_test_fpu)
+foreach(_test_tgt IN ITEMS host_test host_test_fpu esp32_link_test)
     gtest_discover_tests(${_test_tgt}
         TEST_PREFIX "${_test_tgt}."
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}

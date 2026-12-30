@@ -9,6 +9,7 @@
 #include "adsb_types.hh"
 #include "adsl_packet.hh"
 #include "aircraft_dictionary_config.hh"
+#include "aircraft_dictionary_lock.hh"
 #include "altitude_filter.hh"
 #include "geo_utils.hh"
 // Can't include comms.hh or we will get a circular dependency.
@@ -1091,6 +1092,44 @@ class AircraftDictionary {
    public:
     static constexpr uint16_t kMaxNumAircraft = kAircraftDictionaryMaxNumAircraft;
 
+    /**
+     * Holds the dictionary still for a task other than the one that changes it (see aircraft_dictionary_lock.hh). That
+     * task needs a Lock for as long as it uses dict or baro_altitude, or an iterator or a pointer into dict: a removed
+     * aircraft's entry is destroyed and used again at once. Take it per aircraft, and don't send or log anything while
+     * holding it: the receiver waits.
+     *
+     * It doesn't nest. These take it themselves: Init(), Update(), IngestDecodedModeSPacket(),
+     * IngestDecodedUATADSBPacket(), IngestRawRemoteIDPacket(), IngestADSLPacket() and GetReportUIDs(). Nothing else
+     * does: the other functions that change the dictionary (InsertAircraft(), RemoveAircraft(), GetAircraftPtr(), the
+     * Ingest functions for single kinds of Mode S packets, ...) are for the task that changes it.
+     */
+#ifdef AIRCRAFT_DICTIONARY_HAS_MUTEX
+    class Lock {
+       public:
+        explicit Lock(const AircraftDictionary &dictionary) : mutex_(dictionary.mutex_) { mutex_.Lock(); }
+        ~Lock() { Unlock(); }
+        Lock(const Lock &) = delete;
+        Lock &operator=(const Lock &) = delete;
+
+        void Unlock() {
+            if (locked_) mutex_.Unlock();
+            locked_ = false;
+        }
+
+       private:
+        AircraftDictionaryMutex &mutex_;
+        bool locked_ = true;
+    };
+#else
+    struct Lock {
+        explicit Lock(const AircraftDictionary &) {}
+        void Unlock() {}
+    };
+#endif
+#ifdef ON_HOST
+    bool IsLockedByThisThread() const { return mutex_.IsHeldByThisThread(); }
+#endif
+
     // Receives range, message and aircraft counts for swarm reports (AT+SWARM), or nullptr for none. ESP32 only.
     void SetSwarmRecorder(SwarmRecorder *recorder) { swarm_recorder_ = recorder; }
 
@@ -1714,6 +1753,7 @@ class AircraftDictionary {
      * @retval Number of UIDs written.
      */
     uint16_t GetReportUIDs(uint32_t uids[], uint16_t max_uids, const AircraftReportFilter &filter) const {
+        Lock lock(*this);
         uint16_t count = 0;
         for (const auto &itr : dict) {
             if (count >= max_uids) {
@@ -2090,5 +2130,8 @@ class AircraftDictionary {
      */
     void UpdateDistanceAndBearing(Aircraft &aircraft, bool position_valid);
 
+#ifdef AIRCRAFT_DICTIONARY_HAS_MUTEX
+    mutable AircraftDictionaryMutex mutex_;  // See Lock.
+#endif
     FixedPoolResource pool_;  // Free-list pool + monotonic bucket region; must outlive dict.
 };

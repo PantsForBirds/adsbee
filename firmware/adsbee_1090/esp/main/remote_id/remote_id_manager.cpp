@@ -331,7 +331,7 @@ void RemoteIDManager::ServiceHeapWatch() {
     last_heap_watch_ms_ = now_ms;
 
     const uint32_t free_bytes = HardwareCapabilities::GetInternalFreeBytes();
-    const uint32_t largest_block_bytes = heap_caps_get_largest_free_block(HardwareCapabilities::kInternalHeapCaps);
+    const uint32_t largest_block_bytes = HardwareCapabilities::GetInternalLargestFreeBlockBytes();
     const bool was_paused = heap_watch_.IsPaused();
     if (heap_watch_.Update(free_bytes, largest_block_bytes, now_ms, AnyTransportRunning()) == was_paused) {
         // A transport that was refused for lack of RAM gets another chance every kBlockedRetryIntervalMs.

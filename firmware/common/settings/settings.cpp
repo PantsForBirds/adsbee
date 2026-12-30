@@ -504,9 +504,6 @@ void SettingsManager::PrintAT() {
     // AT+ESP32_ENABLE
     CONSOLE_PRINTF("AT+ESP32_ENABLE=%d\r\n", settings.core_network_settings.esp32_enabled);
 
-    // AT+ETHERNET
-    CONSOLE_PRINTF("AT+ETHERNET=%d\r\n", settings.core_network_settings.ethernet_enabled);
-
     // AT+FEED
     for (uint16_t i = 0; i < Settings::kMaxNumFeeds; i++) {
         // "-" clears the URI; an empty one would keep what the slot has.
@@ -524,13 +521,6 @@ void SettingsManager::PrintAT() {
     // AT+GNSS
     CONSOLE_PRINTF("AT+GNSS=%d,%s,%d\r\n", settings.gnss_enabled,
                    GNSSReceiverTypeToStr(settings.gnss_receiver_type), settings.gnss_notify);
-
-    // AT+HOSTNAME: only a chosen one. The default holds the unit's serial number, and a dump restored on another unit
-    // must not give it that name.
-    const char* hostname = settings.core_network_settings.hostname;
-    if (hostname[0] != '\0' && !IsDefaultHostname(hostname)) {
-        CONSOLE_PRINTF("AT+HOSTNAME=%s\r\n", hostname);
-    }
 
     // AT+LOG_LEVEL
     CONSOLE_PRINTF("AT+LOG_LEVEL=%s\r\n", kConsoleLogLevelStrs[settings.log_level]);
@@ -578,30 +568,12 @@ void SettingsManager::PrintAT() {
     // AT+WATCHDOG
     CONSOLE_PRINTF("AT+WATCHDOG=%lu\r\n", settings.watchdog_timeout_sec);
 
-    // AT+WIFI_AP
-    CONSOLE_PRINTF("AT+WIFI_AP=%d,%s,%s,%d\r\n", settings.core_network_settings.wifi_ap_enabled,
-                   settings.core_network_settings.wifi_ap_ssid, settings.core_network_settings.wifi_ap_password,
-                   settings.core_network_settings.wifi_ap_channel);
-
-    // AT+WIFI_STA
-    CONSOLE_PRINTF("AT+WIFI_STA=%d,%s,%s\r\n", settings.core_network_settings.wifi_sta_enabled,
-                   settings.core_network_settings.wifi_sta_ssid, settings.core_network_settings.wifi_sta_password);
-    for (uint16_t i = 0; i < Settings::kWiFiSTANumExtraNetworks; i++) {
-        const Settings::WiFiNetwork& net = settings.wifi_sta_extra_networks[i];
-        if (net.ssid[0] != '\0') {
-            CONSOLE_PRINTF("AT+WIFI_STA_NETWORK=%d,%s,%s\r\n", i + 2, net.ssid, net.password);
-        }
-    }
-
-    // AT+REMOTE_ID: after the networks, which decide what transports it can use.
+    // AT+REMOTE_ID
     char transports[RemoteIDGuard::kTransportsStrMaxLen];
     CONSOLE_PRINTF("AT+REMOTE_ID=%d,%s\r\n", settings.remote_id_rx_enabled,
                    RemoteIDGuard::TransportsStr(settings.remote_id_transports, transports, sizeof(transports)));
 
     // Commands older firmware doesn't know go last: a replay there stops at the first error.
-    // AT+IP_MODE
-    CONSOLE_PRINTF("AT+IP_MODE=%s\r\n", IPModeToStr(settings.ip_mode));
-
     // AT+AUTO_UPDATE
     CONSOLE_PRINTF("AT+AUTO_UPDATE=%d\r\n", settings.auto_update_enabled);
 
@@ -633,6 +605,40 @@ void SettingsManager::PrintAT() {
     CONSOLE_PRINTF("AT+SWARM=%d,%s,%s\r\n", settings.swarm_enabled, settings.swarm_server[0] ? settings.swarm_server : "-",
                    settings.swarm_token[0] ? settings.swarm_token : "-");
 
+    // AT+BLE_OUTPUT
+    CONSOLE_PRINTF("AT+BLE_OUTPUT=%s\r\n", BLEOutputModeToStr(settings.ble_output_mode));
+
+    // The network settings, last. These commands only store a value; the next command that passes the settings on to the
+    // ESP32 restarts it with them, which cuts off whoever restores this dump over the network. Nothing after them may do
+    // that but AT+SETTINGS=SAVE.
+    // AT+ETHERNET
+    CONSOLE_PRINTF("AT+ETHERNET=%d\r\n", settings.core_network_settings.ethernet_enabled);
+
+    // AT+WIFI_AP
+    CONSOLE_PRINTF("AT+WIFI_AP=%d,%s,%s,%d\r\n", settings.core_network_settings.wifi_ap_enabled,
+                   settings.core_network_settings.wifi_ap_ssid, settings.core_network_settings.wifi_ap_password,
+                   settings.core_network_settings.wifi_ap_channel);
+
+    // AT+WIFI_STA
+    CONSOLE_PRINTF("AT+WIFI_STA=%d,%s,%s\r\n", settings.core_network_settings.wifi_sta_enabled,
+                   settings.core_network_settings.wifi_sta_ssid, settings.core_network_settings.wifi_sta_password);
+    for (uint16_t i = 0; i < Settings::kWiFiSTANumExtraNetworks; i++) {
+        const Settings::WiFiNetwork& net = settings.wifi_sta_extra_networks[i];
+        if (net.ssid[0] != '\0') {
+            CONSOLE_PRINTF("AT+WIFI_STA_NETWORK=%d,%s,%s\r\n", i + 2, net.ssid, net.password);
+        }
+    }
+
+    // AT+HOSTNAME: only a chosen one. The default holds the unit's serial number, and a dump restored on another unit
+    // must not give it that name.
+    const char* hostname = settings.core_network_settings.hostname;
+    if (hostname[0] != '\0' && !IsDefaultHostname(hostname)) {
+        CONSOLE_PRINTF("AT+HOSTNAME=%s\r\n", hostname);
+    }
+
+    // AT+IP_MODE
+    CONSOLE_PRINTF("AT+IP_MODE=%s\r\n", IPModeToStr(settings.ip_mode));
+
     // AT+ETHERNET_IP, AT+WIFI_STA_IP: one line per address family.
     char ipv4_config_str[kIPv4ConfigStrMaxLen + 1];
     char ipv6_config_str[kIPv6ConfigStrMaxLen + 1];
@@ -642,9 +648,6 @@ void SettingsManager::PrintAT() {
     FormatIPv4ConfigArgs(settings.wifi_sta_ipv4, ipv4_config_str, sizeof(ipv4_config_str));
     FormatIPv6ConfigArgs(settings.wifi_sta_ipv6, ipv6_config_str, sizeof(ipv6_config_str));
     CONSOLE_PRINTF("AT+WIFI_STA_IP=IPV4,%s\r\nAT+WIFI_STA_IP=IPV6,%s\r\n", ipv4_config_str, ipv6_config_str);
-
-    // AT+BLE_OUTPUT
-    CONSOLE_PRINTF("AT+BLE_OUTPUT=%s\r\n", BLEOutputModeToStr(settings.ble_output_mode));
 
     // Not in the dump: AT+FEED_RECEIVER_ID and AT+REMOTE_ID_TX say who this unit is; another unit must not send them.
 }

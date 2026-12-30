@@ -37,6 +37,7 @@
 
 #include "lr2021_drain_state.hh"     // Drain states and the chain steal rule.
 #include "lr2021_ook_adsb.hh"  // Mode S detector patterns and AGC settings.
+#include "lr2021_packet_end.hh"  // No slow request ends when a packet does.
 #include "lr2021_status_tracker.hh"  // Which command a Stat word reports on.
 #include "settings.hh"         // For SettingsManager::R1090PreambleMode.
 
@@ -47,6 +48,7 @@ class LR2021 {
     // tick early.
     static constexpr uint32_t kResetPulseUs = 300;
     static const uint32_t kBusyTimeoutMs = 100;
+    static constexpr uint8_t kMaxCalibrationTries = 3;  // See CalibrateReceiver().
     static constexpr uint16_t kRxFifoMaxDepthBytes = 256;
 
     static constexpr uint16_t kOokADSBPacketRxLenBytes = 11;  // 88-bit payload (DF .. end of data).
@@ -280,10 +282,12 @@ class LR2021 {
     //    latched meanwhile (FifoReadFromLevelAnswer), or hands the answer to the loop and re-arms the clear.
     //  - After the FIFO read the BUSY-fall interrupt arms the uDMA clear.
     // The loop backstops a missed BUSY fall. Enable only with the MLAT capture timer and mlat_clear_dma running.
-    void SetMlatSweepEnabled(bool enabled) { mlat_sweep_enabled_ = enabled; }
+    // Disabling ends a frame that waits for the sweep timer.
+    void SetMlatSweepEnabled(bool enabled);
     // The bus is free for the uDMA clear: no drain or chain, no kept read, and BUSY low within max_wait_us (the
     // BUSY pulse of the sweep's last frame).
     bool MlatClearMayArm(uint32_t max_wait_us);
+    void ArmMlatClear();  // mlat_clear_dma::Arm(), and notes a packet that may have started unseen.
     // Capture timer values of the sweep that just returned kDataReady or kNoData.
     struct MlatSweep {
         uint32_t level_request_counter = 0;  // Just before the NSS falling edge of the GetRxFifoLevel request.
@@ -552,6 +556,8 @@ class LR2021 {
     struct ErrorsRsp {
         uint16_t error_flags;
     };
+    // Receiving on a frequency without a front end calibration: never made, or failed.
+    static constexpr uint16_t kErrorNoFrontEndCalibration = 1 << 9;
 
     struct GetAndClearIrqRsp {
         uint32_t irq_flags;
@@ -661,14 +667,33 @@ class LR2021 {
 
     /**
      * Runs front-end calibration (ADC offset, PPF, image) at up to three frequencies.
-     * If no frequency is given, frontend is calibrated for the current RF frequency, truncated to a 4MHz multiple
-     * (always lower), saving calibration values in the first slot (freq1).
-     * @param[in] freq1 First frequency in increments of 4MHz. MSb sets path; 0 = LF, 1 = HF.
+     * A frequency of 0 is skipped: with zeros only, nothing is calibrated and the device still answers CMD_OK.
+     * Works in standby only.
+     * @param[in] freq1 First frequency in increments of 4MHz. MSb sets path; 0 = LF, 1 = HF. See CalibFeFreq().
      * @param[in] freq2 Second frequency in increments of 4MHz. MSb sets path; 0 = LF, 1 = HF. If not used, set to 0.
      * @param[in] freq3 Third frequency in increments of 4MHz. MSb sets path; 0 = LF, 1 = HF. If not used, set to 0.
      * @retval true if Device ackowledged with CMD_OK.
      */
-    bool CalibFe(uint16_t freq1 = 0, uint16_t freq2 = 0, uint16_t freq3 = 0);
+    bool CalibFe(uint16_t freq1, uint16_t freq2 = 0, uint16_t freq3 = 0);
+
+    /**
+     * Calibrates the front end for receiving; about 9 ms. Call in standby after SetPacketType(). A strong signal can
+     * spoil the calibration, so it is tried up to kMaxCalibrationTries times. Failing all of them is no error here,
+     * since the chip receives without it: see CheckReceiverCalibrated().
+     * @retval false  The chip didn't answer or didn't accept the command.
+     */
+    bool CalibrateReceiver(uint16_t freq);
+
+    /**
+     * Call right after SetRx: asks the chip whether it has a front end calibration for the frequency it receives on, and
+     * logs if not.
+     * @retval false  The chip didn't answer.
+     */
+    bool CheckReceiverCalibrated();
+
+    /** The front end calibration of the last receiver setup. kNotTried: none was finished since the last reset. */
+    enum class ReceiverCalibration : uint8_t { kNotTried, kOk, kFailed };
+    ReceiverCalibration receiver_calibration() const { return receiver_calibration_; }
 
     /** Measures and returns the VBAT voltage. */
     bool GetVBat(VbatFormat vbat_format, AdcRes adc_res, VBatRsp* rsp_out);
@@ -724,6 +749,11 @@ class LR2021 {
         kLfPath = 0,
         kHfPath = 1,
     };
+
+    // CalibFe() frequency: 4 MHz steps, rounded up, with the RX path in the top bit.
+    static constexpr uint16_t CalibFeFreq(uint32_t freq_hz, RxPath rx_path) {
+        return static_cast<uint16_t>((freq_hz + 3999999u) / 4000000u | (rx_path == RxPath::kHfPath ? 0x8000u : 0u));
+    }
 
     enum RxBoost : uint8_t {
         kBoostOff = 0,
@@ -1303,11 +1333,19 @@ class LR2021 {
                         OokSfdKind sfd_kind, uint8_t sfd_length);
 
     /**
-     * Turns the OOK clock recovery on or off (undocumented register, see LR2021OokAdsb::OokClockRecovery).
+     * Sets the OOK clock recovery (undocumented register, see LR2021OokAdsb::OokClockRecovery).
      * @retval true   Device acknowledged with CMD_OK.
      * @retval false  Transfer failed or device returned an error status.
      */
     bool SetOokClockRecovery(LR2021OokAdsb::OokClockRecovery clock_recovery);
+
+    /**
+     * Overrides the OOK detection threshold that the chip computes in SetOokModulationParams(), so call it after that.
+     * See LR2021OokAdsb::kDetectionThresholdDbm.
+     * @retval true   Device acknowledged with CMD_OK.
+     * @retval false  Transfer failed or device returned an error status.
+     */
+    bool SetOokDetectionThreshold(int8_t threshold_dbm);
 
     /**
      * Configures Ook whitening. A polynom of 0 disables whitening.
@@ -1438,6 +1476,9 @@ class LR2021 {
      */
     bool WaitUntilReady(uint32_t timeout_ms = kBusyTimeoutMs);
 
+    // Clocks a GetStatus frame: last_stat() then has the status of the command before it. False if the chip can't answer.
+    bool ReadLastCommandStatus(const char* observer);
+
     /**
      * Waits until ready, then drives NSS low to begin a SPI frame.
      *
@@ -1564,6 +1605,7 @@ class LR2021 {
     SPI_Handle spi_handle_ = nullptr;
     // Set from the SYNC ISR via RequestAbort(); checked in WaitUntilReady(); cleared in Init().
     volatile bool abort_requested_ = false;
+    ReceiverCalibration receiver_calibration_ = ReceiverCalibration::kNotTried;
     Stat last_stat_;
     LR2021StatusTracker status_tracker_;  // Which command each Stat word reports on (status_command_opcode()).
 
@@ -1614,6 +1656,25 @@ class LR2021 {
     bool HoldLevelRequest();
     uint8_t level_request_holds_ = 0;
     static constexpr uint8_t kMaxLevelRequestHolds = 4;  // Then the request goes: the read may go unstamped.
+    // No slow request ends when a packet does (lr2021_packet_end.hh). Needs the capture timer (mlat_sweep_enabled_).
+    // The sweep timer ends a held request.
+    LR2021PacketEnd packet_end_;
+    uint32_t PacketEndTicks();  // Ticks until a slow request may end (0: now).
+    bool SlowRequestInFlight() const;
+    bool HoldFrameEnd();              // SPI completion SWI. True: held, the timer calls CompleteFrame().
+    void CompleteFrame(SPI_Transaction* transaction);
+    void DropHeldFrameEnd();  // The held frame counts as ended. NSS stays low.
+    void AwaitPacketEnd();    // Thread: waits in place, kMaxUnseenTicks (163 us) at most.
+    volatile bool frame_end_held_ = false;
+    // A packet may have started while the sync line was latched. A slow request of the interrupt chain or of the loop
+    // drain waits until that one is over. BUSY low, bus free, interrupts off or HWI. True: held.
+    bool HoldSlowRequest();
+    bool LoopHoldsSlowRequest();  // The loop drain's: does not rely on the timer alone.
+    uint32_t UnseenPacketTicks();
+    void OnIrqsCleared();  // GetAndClearIrq was processed: it cleared the sync line, too.
+    volatile bool slow_request_held_ = false;
+    uint8_t slow_request_holds_ = 0;
+    static constexpr uint8_t kMaxSlowRequestHolds = 4;
     // uDMA clears run between the level answer and the FIFO read, kMaxLevelClears at most (then the loop goes on).
     uint8_t level_clears_ = 0;
     static constexpr uint8_t kMaxLevelClears = 2;
@@ -1625,8 +1686,12 @@ class LR2021 {
     bool WaitNotBusyUs(uint32_t max_us);
     uint8_t tail_rx_buf_[8] = {};
     volatile bool async_ok_ = false;         // Transfer status; written by SPICallback before async_done_.
-    volatile bool async_done_ = false;       // Set last by SPICallback; cleared when posting a frame.
-    volatile bool async_in_flight_ = false;  // True from post until SPICallback (or cancel).
+    volatile bool async_done_ = false;       // Set by SPICallback after async_ok_; cleared when posting a frame.
+    // A frame is in flight from its post until SPICallback (or cancel). Counted, so that the end of one frame can't be
+    // taken for the end of the next, which the BUSY-fall interrupt may post while the callback still runs.
+    volatile uint8_t async_frames_posted_ = 0;
+    volatile uint8_t async_frames_ended_ = 0;
+    bool AsyncInFlight() const { return async_frames_posted_ != async_frames_ended_; }
     uint32_t busy_wait_start_ms_ = 0;
     uint32_t drain_irq_flags_ = 0;
     uint16_t drain_fifo_level_ = 0;

@@ -25,6 +25,7 @@
 
 static const CommsManager::ReportSink kReportingSinks[] = {SettingsManager::SerialInterface::kConsole};
 static const uint16_t kNumReportingSinks = sizeof(kReportingSinks) / sizeof(CommsManager::ReportSink);
+static_assert(CommsManager::kReportsOnOneSink == (sizeof(kReportingSinks) / sizeof(kReportingSinks[0]) == 1));
 
 // The serial sinks with their protocols from the settings. Serial interfaces have no capabilities check: beast_caps 0.
 static uint16_t SerialReportSinks(CommsManager::ReportSinkInfo (&sinks)[kNumReportingSinks]) {
@@ -298,7 +299,8 @@ bool CommsManager::Update() {
     ReportQueuedRawPackets();
 
     uint32_t timestamp_ms = get_time_since_boot_ms();
-    if (timestamp_ms - last_raw_report_check_timestamp_ms_ > kRawReportingCheckIntervalMs) {
+    // A round of aircraft reports goes on in every pass of the main loop.
+    if (ReportRoundActive() || timestamp_ms - last_raw_report_check_timestamp_ms_ > kRawReportingCheckIntervalMs) {
         last_raw_report_check_timestamp_ms_ = timestamp_ms;
         // Raw packets went out in ReportQueuedRawPackets(); this tick only drives the aircraft dictionary protocols.
         uint8_t no_packets_buf[sizeof(CompositeArray::RawPackets::Header)];
