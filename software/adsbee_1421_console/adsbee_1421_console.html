@@ -5930,6 +5930,7 @@ function makeRxEnableEntry() {
                     try {
                         const obj = JSON.parse(t);
                         if (obj && obj.hex) {
+                            statsPanel.gone = false;
                             aircraftStore.ingest(obj);
                             if (tabController.mapStreamEngaged) return;
                         }
@@ -5975,17 +5976,27 @@ function makeRxEnableEntry() {
 
         // ─── Statistics panel ────────────────────────────────────────────────────
 
+        const NO_VALUE = '—';     // shown in a box while there is no device to read it from
+
+        // Holds a box at its present width, so that a dash in place of its value moves no other box.
+        function keepWidth(box) {
+            const { width } = box.getBoundingClientRect();
+            if (!width) return;     // on a hidden tab
+            box.style.boxSizing = 'border-box';
+            box.style.minWidth = `${width}px`;
+        }
+
         const statsPanel = {
             cards: {},
             container: null,
             aircraftCard: null,
+            heard: false,       // the device answered since the last Refresh
+            gone: false,        // no device answers, though the USB port may still be open
 
             init() {
                 this.container = document.getElementById('stats-cards');
-                this.aircraftCard = this._makeCard('num_aircraft', '0 aircraft');
-                setInterval(() => {
-                    this._setCardValue(this.aircraftCard, `${aircraftStore.aircraft.size} aircraft`);
-                }, 1000);
+                this.aircraftCard = this._makeCard('num_aircraft', NO_VALUE);
+                setInterval(() => this.updateAircraft(), 1000);
                 document.getElementById('stats-refresh-btn').addEventListener('click', () => this.refresh());
             },
 
@@ -6005,10 +6016,48 @@ function makeRxEnableEntry() {
                 return card;
             },
 
-            _setCardValue(card, v) { card.querySelector('.metric-value').textContent = v; },
+            _setCardValue(card, v) {
+                if (v === NO_VALUE) keepWidth(card); else card.style.minWidth = '';
+                card.querySelector('.metric-value').textContent = v;
+            },
+
+            _setUpdated() {
+                const el = document.getElementById('stats-updated');
+                el.textContent = `updated ${new Date().toLocaleTimeString()}`;
+                el.style.visibility = '';
+            },
+
+            _removeCard(key) {
+                this.cards[key]?.remove();
+                delete this.cards[key];
+            },
+
+            updateAircraft() {
+                this._setCardValue(this.aircraftCard,
+                    serial.connected && !this.gone ? `${aircraftStore.aircraft.size} aircraft` : NO_VALUE);
+            },
+
+            // The device is gone: every box stays in its place, without its last number.
+            clearValues() {
+                this.gone = true;
+                for (const card of Object.values(this.cards)) this._setCardValue(card, NO_VALUE);
+                this.updateAircraft();
+                document.getElementById('stats-updated').style.visibility = 'hidden';   // keeps its space
+            },
+
+            _onHeard() {
+                this.heard = true;
+                this.gone = false;
+            },
+
+            _rxStatKeys() { return Object.keys(this.cards).filter((k) => k !== 'uptime'); },
 
             // body = "pkt_rx=123,crc_error=4,..."
             updateFromLine(body) {
+                this._onHeard();
+                // The line holds every count this device has: other boxes are a previous device's.
+                const reported = new Set(body.split(',').map((pair) => pair.split('=')[0].trim()));
+                for (const k of this._rxStatKeys()) if (!reported.has(k)) this._removeCard(k);
                 for (const pair of body.split(',')) {
                     const eq = pair.indexOf('=');
                     if (eq <= 0) continue;
@@ -6017,16 +6066,15 @@ function makeRxEnableEntry() {
                     if (!this.cards[k]) this.cards[k] = this._makeCard(k, v);
                     else this._setCardValue(this.cards[k], v);
                 }
-                document.getElementById('stats-updated').textContent =
-                    `updated ${new Date().toLocaleTimeString()}`;
+                this._setUpdated();
             },
 
             // sec = seconds since boot, from an UPTIME=<seconds> response.
             updateUptime(sec) {
+                this._onHeard();
                 if (!this.cards.uptime) this.cards.uptime = this._makeCard('uptime', this._formatUptime(sec));
                 else this._setCardValue(this.cards.uptime, this._formatUptime(sec));
-                document.getElementById('stats-updated').textContent =
-                    `updated ${new Date().toLocaleTimeString()}`;
+                this._setUpdated();
             },
 
             // 93784 -> "1d 02:03:04"; under a day, just "02:03:04".
@@ -6049,7 +6097,21 @@ function makeRxEnableEntry() {
                         const m = l.match(/^UPTIME=(\d+)$/);
                         if (m) this.updateUptime(Number(m[1]));
                     }
-                }).catch(() => { /* uptime card stays as-is */ });
+                }).catch((e) => this._onUptimeError(e));
+            },
+
+            // ERROR: firmware without AT+UPTIME?, so a previous device's box goes.
+            _onUptimeError(e) {
+                if (!/^ERROR/.test(e.message)) return;
+                this._onHeard();
+                this._removeCard('uptime');
+            },
+
+            // ERROR: this device can't read its counts now (1090 MHz radio off).
+            _onRxStatsError(e) {
+                if (!/^ERROR/.test(e.message)) return;
+                this._onHeard();
+                for (const k of this._rxStatKeys()) this._setCardValue(this.cards[k], NO_VALUE);
             },
 
             refresh() {
@@ -6057,12 +6119,19 @@ function makeRxEnableEntry() {
                     appendToTerminal('\x1b[31mNot connected. Click Connect to open a serial port.\x1b[0m\n');
                     return;
                 }
+                this.heard = false;
                 appendToTerminal('> AT+RX_STATS?\n');
                 atQueue.send('AT+RX_STATS?\r\n', { visible: true, terminator: 'quiet', quietMs: 400, timeoutMs: 3000 })
-                    .catch(() => { });
+                    .catch((e) => this._onRxStatsError(e));
                 appendToTerminal('> AT+UPTIME?\n');
                 atQueue.send('AT+UPTIME?\r\n', { visible: true, terminator: 'quiet', quietMs: 400, timeoutMs: 3000 })
-                    .catch(() => { });
+                    .catch((e) => this._onUptimeError(e))
+                    .then(async () => {
+                        // The module can be taken off or swapped while the USB port stays open: check the link if
+                        // nothing answered (that clears the boxes), and read which module this is.
+                        if (!this.heard && serial.connected) await connectionUI.negotiate();
+                        if (serial.connected) deviceInfoCard.query();
+                    });
             }
         };
 
@@ -6087,10 +6156,17 @@ function makeRxEnableEntry() {
                 } catch (_) { /* device info stays absent */ }
             },
 
+            // The device is gone: the card stays, without that device's values.
+            clearValues() {
+                document.querySelectorAll('#device-status-cards-container .device-card').forEach(keepWidth);
+                document.querySelectorAll('#device-status-cards-container .status-value')
+                    .forEach((el) => { el.textContent = NO_VALUE; });
+            },
+
             render(items) {
+                if (!items.length) return;
                 const container = document.getElementById('device-status-cards-container');
                 container.innerHTML = '';
-                if (!items.length) return;
                 const card = document.createElement('div');
                 card.className = 'device-card';
                 const title = document.createElement('div');
@@ -8019,6 +8095,12 @@ function makeRxEnableEntry() {
 
         // ─── Connection UI ───────────────────────────────────────────────────────
 
+        // No device answers any more: the boxes of the Console tab stay, without its values.
+        function clearDeviceValues() {
+            statsPanel.clearValues();
+            deviceInfoCard.clearValues();
+        }
+
         const connectionUI = {
             btn: null,
             dot: null,
@@ -8068,6 +8150,10 @@ function makeRxEnableEntry() {
                 this.rememberedPort = port;
                 this._wantReconnect = true;
                 serial.setSink(new LineSink(lineRouter));
+                aircraftStore.clearAll();       // the last connection's, maybe another module's
+                if (liveMap) liveMap.update();
+                if (acTable) acTable.update();
+                statsPanel.gone = false;
                 this.btn.disabled = false;
                 this.btn.textContent = 'Disconnect';
                 this._setConnectedIndicators();
@@ -8144,6 +8230,7 @@ function makeRxEnableEntry() {
             async _negotiateImpl() {
                 const baud = await this.probe();
                 if (baud === null) {
+                    clearDeviceValues();
                     tabController.notice(
                         'No response from the device. Is it connected through the ADSBee 1421 Programmer and running?');
                     return;
@@ -8175,6 +8262,7 @@ function makeRxEnableEntry() {
                 // A bootloader check only describes the device on the other end of the port
                 // we just closed, so it cannot authorize a flash over a later connection.
                 flashController.invalidateVerification('Serial port disconnected.');
+                clearDeviceValues();
                 tabController.mapStreamEngaged = false;
                 this.btn.textContent = 'Connect';
                 this.dot.className = 'status-dot';
@@ -8186,6 +8274,7 @@ function makeRxEnableEntry() {
             onLost() {
                 atQueue.abortAll('Serial port lost');
                 flashController.invalidateVerification('Serial port lost.');
+                clearDeviceValues();
                 tabController.mapStreamEngaged = false;
                 this.btn.textContent = 'Connect';
                 this.dot.className = 'status-dot' + (this._wantReconnect ? ' reconnecting' : '');

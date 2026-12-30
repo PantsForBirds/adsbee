@@ -20,9 +20,12 @@ directly in Chrome or Edge (works from `file://`), connect the module through th
     so the console stream stays clean.
   - An **uptime** card (`AT+UPTIME?`) is read on connect, after reboots and flashes,
     and on **Refresh**.
+  - After a disconnect, or when the module no longer answers **Refresh** or the link
+    check, the boxes stay in place with a dash instead of the last values. The next
+    module fills them again; boxes for counts it doesn't report go away.
   - **Health String** — paste an `AT+HS?` answer to read it in plain sentences, no module needed. Typing `AT+HS?` in
     the terminal fills it in.
-  - Device info (`AT+DEVICE_INFO?`) is queried once per connect.
+  - Device info (`AT+DEVICE_INFO?`) is queried on connect and on **Refresh**.
   - All protocol output (CSBee, raw aircraft JSON, etc.) prints in the terminal.
     Aircraft JSON is hidden only while the Live Map tab drives the stream; it always
     feeds the map.
