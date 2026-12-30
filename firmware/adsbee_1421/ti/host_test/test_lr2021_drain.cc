@@ -4,6 +4,11 @@
 #include <ti/drivers/SPI.h>
 #include <ti/drivers/dpl/HwiP.h>
 
+#if defined(__linux__) && defined(__x86_64__)
+#define CAN_STEP_INSTRUCTIONS
+#include <signal.h>
+#endif
+
 #include <cstring>
 #include <functional>
 #include <utility>
@@ -29,6 +34,8 @@ struct Board {
     SPI_Transaction* frame = nullptr;  // On the bus.
     std::function<void()> after_busy_read;  // Interrupts that come just after the next read of the BUSY pin.
     std::function<void()> before_disable;   // Interrupts that come just before the next HwiP_disable().
+    int disabled = 0;                       // HwiP_disable() calls not restored yet.
+    bool nss = true;
 };
 Board board;
 
@@ -70,7 +77,21 @@ unsigned GPIO_read(uint_least8_t index) {
     }
     return index == kIrq && board.irq_line;
 }
-void GPIO_write(uint_least8_t, unsigned) {}
+void GPIO_write(uint_least8_t index, unsigned value) {
+    if (index != kNss) {
+        return;
+    }
+    if (board.frame) {
+        ADD_FAILURE() << "NSS moves during a frame";
+    }
+    if (!value && !board.nss) {
+        ADD_FAILURE() << "no NSS edge before a frame";
+    }
+    if (value && !board.nss) {
+        board.busy = true;  // The chip processes the frame.
+    }
+    board.nss = value;
+}
 void GPIO_enableInt(uint_least8_t) {}
 void GPIO_disableInt(uint_least8_t) {}
 void GPIO_clearInt(uint_least8_t) {}
@@ -79,9 +100,10 @@ int GPIO_resetConfig(uint_least8_t) { return 0; }
 
 uintptr_t HwiP_disable() {
     RunOnce(board.before_disable);
+    board.disabled++;
     return 0;
 }
-void HwiP_restore(uintptr_t) {}
+void HwiP_restore(uintptr_t) { board.disabled--; }
 
 // MLAT hardware.
 
@@ -123,6 +145,42 @@ using Bytes = std::vector<uint8_t>;
 
 constexpr uint16_t kPacketLen = LR2021::kOokFifoPacketLenBytes;
 
+#ifdef CAN_STEP_INSTRUCTIONS
+// Interrupts at any point of the code, not only at its calls: the CPU traps after every instruction.
+class InstructionStepper {
+   public:
+    // Runs `code`. `interrupts` come after its n-th instruction, or the first one after it at which interrupts are on and
+    // `possible`. False: the code ended before.
+    static bool Run(int n, std::function<void()> interrupts, std::function<bool()> possible,
+                    const std::function<void()>& code) {
+        countdown_ = n;
+        interrupts_ = std::move(interrupts);
+        possible_ = std::move(possible);
+        struct sigaction action = {}, old_action;
+        action.sa_handler = OnInstruction;
+        sigaction(SIGTRAP, &action, &old_action);
+        __asm__ volatile("pushfq; orq $0x100, (%%rsp); popfq" ::: "cc", "memory");  // Trap flag on.
+        code();
+        __asm__ volatile("pushfq; andq $~0x100, (%%rsp); popfq" ::: "cc", "memory");
+        sigaction(SIGTRAP, &old_action, nullptr);
+        return !interrupts_;
+    }
+
+   private:
+    static void OnInstruction(int) {
+        if (countdown_ > 0) {
+            countdown_--;
+        }
+        if (countdown_ == 0 && interrupts_ && board.disabled == 0 && possible_()) {
+            RunOnce(interrupts_);
+        }
+    }
+    static inline int countdown_ = 0;
+    static inline std::function<void()> interrupts_;
+    static inline std::function<bool()> possible_;
+};
+#endif
+
 // Stat words of a chip in RX: the last command was a read and its data follows, or it was processed.
 constexpr uint8_t kStatData[] = {0x06, 0x04};
 constexpr uint8_t kStatOk[] = {0x04, 0x04};
@@ -130,6 +188,7 @@ constexpr uint8_t kStatOk[] = {0x04, 0x04};
 class LR2021Drain : public testing::Test {
    protected:
     LR2021Drain() : lr({0, kNss, kBusy, kEnable, kSclk, kPico, kIrq}), acc(lr) {
+        board = Board();
         Restart();
     }
 
@@ -141,10 +200,15 @@ class LR2021Drain : public testing::Test {
         acc.Open();
     }
 
-    // Ends the frame on the bus with the chip's bytes (zeros after them), as the SPI interrupt does. BUSY is high
-    // while the chip processes the frame.
+    // Ends the frame on the bus with the chip's bytes (zeros after them), as the SPI interrupt does.
     void EndFrame(const uint8_t (&stat)[2], const Bytes& data = {}) {
-        SPI_Transaction* frame = std::exchange(board.frame, nullptr);
+        SPI_Transaction* frame = nullptr;
+        TakeFrame(stat, data, frame);
+        board.callback(nullptr, frame);
+    }
+
+    void TakeFrame(const uint8_t (&stat)[2], const Bytes& data, SPI_Transaction*& frame) {
+        frame = std::exchange(board.frame, nullptr);
         ASSERT_NE(frame, nullptr);
         ASSERT_LE(2 + data.size(), frame->count);
         uint8_t* rx = static_cast<uint8_t*>(frame->rxBuf);
@@ -152,8 +216,6 @@ class LR2021Drain : public testing::Test {
         memcpy(rx, stat, 2);
         memcpy(rx + 2, data.data(), data.size());
         frame->status = SPI_TRANSFER_COMPLETED;
-        board.busy = true;
-        board.callback(nullptr, frame);
     }
 
     void BusyFalls(bool interrupt = true) {
@@ -232,6 +294,88 @@ TEST_F(LR2021Drain, PacketsAreNotTakenForALevel) {
     EXPECT_EQ(lr.ServiceRxDrain(), Result::kDataReady);
     ExpectOnePacketRead();
 }
+
+#ifdef CAN_STEP_INSTRUCTIONS
+TEST_F(LR2021Drain, PacketsAreNotTakenForALevelAtAnyInstruction) {
+    const Bytes packet = Packet();
+    int n = 0;
+    bool interrupted;
+    do {
+        SweepToLevelAnswer(kPacketLen);
+        const auto interrupts = [&] {
+            BusyFalls();
+            EndFrame(kStatOk, packet);
+        };
+        Result result = Result::kIdle;
+        interrupted = InstructionStepper::Run(
+            ++n, interrupts, [] { return true; }, [&] { result = lr.ServiceRxDrain(); });
+        if (!interrupted) {
+            interrupts();
+        }
+        if (result == Result::kInProgress) {
+            result = lr.ServiceRxDrain();
+        }
+        ASSERT_EQ(result, Result::kDataReady) << "interrupts after instruction " << n;
+        ExpectOnePacketRead();
+        Restart();
+    } while (interrupted);
+    EXPECT_GT(n, 20);
+}
+
+// BUSY falls while the SPI interrupt still runs that has raised NSS after the level request, and the BUSY interrupt posts
+// the level answer's frame: that frame must not count as ended.
+TEST_F(LR2021Drain, NextFrameDoesNotEndWithTheOneBefore) {
+    int n = 0;
+    bool interrupted;
+    do {
+        lr.SetMlatSweepEnabled(true);
+        ASSERT_TRUE(lr.StartRxDrain());
+        ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        SPI_Transaction* frame = nullptr;
+        TakeFrame(kStatOk, {}, frame);
+        interrupted = InstructionStepper::Run(
+            ++n, [&] { BusyFalls(); }, [] { return board.nss; }, [&] { board.callback(nullptr, frame); });
+        if (!interrupted) {
+            BusyFalls();
+        }
+        ASSERT_EQ(acc.state(), State::kLevelRsp);
+        ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress) << "BUSY falls after instruction " << n;
+        board.irq_line = true;
+        lr.HandleIrqLine();  // Must leave the bus to the frame.
+        ASSERT_EQ(acc.state(), State::kLevelRsp) << "BUSY falls after instruction " << n;
+        Restart();
+    } while (interrupted);
+    EXPECT_GT(n, 20);
+}
+
+// The LR_IRQ interrupt comes while the SPI interrupt of a frame runs: the chain takes the bus only once NSS is up.
+TEST_F(LR2021Drain, ChainWaitsForTheEndOfTheFrame) {
+    int n = 0;
+    bool interrupted;
+    do {
+        ASSERT_TRUE(lr.StartRxDrain());
+        ASSERT_EQ(lr.ServiceRxDrain(), Result::kInProgress);
+        SPI_Transaction* frame = nullptr;
+        TakeFrame(kStatOk, {}, frame);
+        const auto lr_irq = [&] {
+            board.irq_line = true;
+            lr.HandleIrqLine();
+        };
+        interrupted = InstructionStepper::Run(
+            ++n, lr_irq, [] { return true; }, [&] { board.callback(nullptr, frame); });
+        if (!interrupted) {
+            lr_irq();
+        }
+        ASSERT_EQ(acc.state(), State::kChainFifoWait) << "LR_IRQ after instruction " << n;
+        EXPECT_EQ(board.frame, nullptr);
+        BusyFalls();
+        EXPECT_EQ(acc.state(), State::kChainFifoRead);
+        ASSERT_FALSE(HasFailure()) << "LR_IRQ after instruction " << n;
+        Restart();
+    } while (interrupted);
+    EXPECT_GT(n, 20);
+}
+#endif
 
 TEST_F(LR2021Drain, FullFifoIsFlushedWithMlat) {
     for (bool interrupt_during_loop : {false, true}) {

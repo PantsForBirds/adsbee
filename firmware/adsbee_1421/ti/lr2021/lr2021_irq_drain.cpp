@@ -174,7 +174,7 @@ void LR2021::HandleIrqLine() {
     // GPIO HWI (0xC0): budget a few microseconds. Thread-side drain transitions are HwiP-guarded and
     // the SPI SWI cannot preempt an HWI, so drain_state_ reads here are stable snapshots -- with one
     // benign exception: this HWI can land mid-way through a loop-drain SWI completion, but the steal
-    // precondition (!async_in_flight_) is only true after that SWI has already raised NSS.
+    // precondition (!AsyncInFlight()) is only true after that SWI has already raised NSS.
     if (abort_requested_ || spi_handle_ == nullptr) {
         return;
     }
@@ -207,7 +207,7 @@ void LR2021::HandleIrqLine() {
     if (s != DrainState::kIdle) {
         // Loop drain active: steal it only when parked. A slow main loop would otherwise hold the bus while the
         // FIFO overflows.
-        LR2021DrainSteal steal = LR2021ChainStealCheck(s, async_in_flight_, drain_fifo_level_);
+        LR2021DrainSteal steal = LR2021ChainStealCheck(s, AsyncInFlight(), drain_fifo_level_);
         // A ReadRxFifo frame the main loop has not checked yet is checked here; a failed one is left to the loop.
         if (steal == LR2021DrainSteal::kBusy ||
             (s == DrainState::kFifoRead && !(async_ok_ && ChainStatOk(async_rx_buf_)))) {
@@ -245,7 +245,7 @@ bool LR2021::HandLoopTailToChain() {
     if (hand_over) {
         kept_read_pending_ = true;
         irq_drain_kept_reads = irq_drain_kept_reads + 1;
-        async_in_flight_ = false;
+        async_frames_ended_ = async_frames_posted_;
         chain_start_ms_ = get_time_since_boot_ms();
         busy_wait_start_ms_ = chain_start_ms_;
         drain_state_ = DrainState::kChainClearFifoWait;
