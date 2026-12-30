@@ -297,9 +297,8 @@ bool LR2021::SetOokDetector(uint16_t preamble_pattern, uint8_t pattern_length, u
 }
 
 bool LR2021::SetOokClockRecovery(LR2021OokAdsb::OokClockRecovery clock_recovery) {
-    const bool on = clock_recovery == LR2021OokAdsb::OokClockRecovery::kOn;
     return WriteRegMemMask32(LR2021OokAdsb::kClockRecoveryRegAddr, LR2021OokAdsb::kClockRecoveryMask,
-                             on ? LR2021OokAdsb::kClockRecoveryMask : 0);
+                             LR2021OokAdsb::ClockRecoveryReg(clock_recovery));
 }
 
 /**
