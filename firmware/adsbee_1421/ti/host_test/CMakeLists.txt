@@ -77,6 +77,7 @@ target_sources(host_test PRIVATE
     test_watchdog_timeout.cc
 )
 target_compile_definitions(host_test PRIVATE
+    HARDWARE_UNIT_TESTS  # As in the firmware build: LR2021::StartRssiScan().
     ADSBEE_1421_SYSCFG_DIR="${ADSBEE_1421_TI_DIR}/syscfg"
     HEALTH_STRING_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/health_string/vectors.txt")
 
