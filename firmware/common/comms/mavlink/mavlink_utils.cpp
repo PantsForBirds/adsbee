@@ -5,8 +5,10 @@ enum MAVLINKAltitudeType : uint8_t { kMAVLINKAltitudeTypeBaro = 0, kMAVLINKAltit
 uint8_t AircraftCategoryToMAVLINKEmitterType(ADSBTypes::EmitterCategory emitter_category) {
     switch (emitter_category) {
         case ADSBTypes::kEmitterCategoryInvalid:
+#ifndef ON_ESP32  // Its reports hold the aircraft dictionary's lock here.
             CONSOLE_WARNING("comms_reporting.cc::AircraftCategoryToMAVLINKEmitterType",
                             "Encountered airframe type kEmitterCategoryInvalid.");
+#endif
             return UINT8_MAX;
         case ADSBTypes::kEmitterCategoryNoCategoryInfo:
             return 0;  // ADSB_EMITTER_TYPE_NO_INFO
@@ -49,8 +51,10 @@ uint8_t AircraftCategoryToMAVLINKEmitterType(ADSBTypes::EmitterCategory emitter_
         case ADSBTypes::kEmitterCategoryLineObstacle:
             return 19;  // ADSB_EMITTER_TYPE_POINT_OBSTACLE
         default:
+#ifndef ON_ESP32
             CONSOLE_WARNING("comms_reporting.cc::AircraftCategoryToMAVLINKEmitterType",
                             "Encountered unknown airframe type %d.", emitter_category);
+#endif
             return UINT8_MAX;
     }
     return UINT8_MAX;

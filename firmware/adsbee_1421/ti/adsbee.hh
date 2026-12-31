@@ -313,7 +313,8 @@ class ADSBee {
     static constexpr uint32_t kRxRecoveryBackoffMs = 2000;
     // Immediate hard-reset retries of a config rejected with CMD_PERR. If all fail, the receiver stays down and
     // the health ladder retries the same config, doubling the backoff from kConfigRejectedBackoffMinMs to
-    // kConfigRejectedBackoffMaxMs. Each try costs about 9 ms of main loop.
+    // kConfigRejectedBackoffMaxMs. Each try costs about 24 ms of main loop, or about
+    // 44 ms when a strong signal spoils every try of the front end calibration.
     static constexpr uint8_t kConfigPErrRetries = 2;
     static constexpr uint32_t kConfigRejectedBackoffMinMs = 2000;
     static constexpr uint32_t kConfigRejectedBackoffMaxMs = 60000;

@@ -233,6 +233,12 @@ bool SPICoprocessor::Update() {
             SPIWriteBlocking(response_packet.GetBuf(), response_packet.GetBufLenBytes());
             break;
         }
+        case ObjectDictionary::SCCommand::kCmdInvalid:
+            // The master gets no answer and sends the packet again.
+            CONSOLE_ERROR("SPICoprocessor::Update",
+                          "Lost a %d Byte packet from RP2040 that arrived while the receive was being armed.", bytes_read);
+            config_.interface.SPIEndTransaction();
+            return false;
         default:
             CONSOLE_ERROR("SPICoprocessor::Update",
                           "Received unsolicited packet from RP2040 with unsupported cmd=%d, packet length %d Bytes.",

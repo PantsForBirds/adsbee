@@ -1443,6 +1443,7 @@ bool UATAircraft::ApplyUATADSBAuxiliaryStateVector(
  */
 
 void AircraftDictionary::Init() {
+    Lock lock(*this);
     dict.clear();  // Remove all aircraft from the unordered map.
 }
 
@@ -1459,6 +1460,7 @@ uint32_t AircraftDictionary::TakeOverflowEvictionsToLog(uint32_t timestamp_ms) {
 }
 
 void AircraftDictionary::Update(uint32_t timestamp_ms) {
+    Lock lock(*this);
     uint32_t evictions = TakeOverflowEvictionsToLog(timestamp_ms);
     if (evictions > 0) {
         CONSOLE_ERROR("AircraftDictionary", "Aircraft dictionary full (%u aircraft): removed %u oldest to make room.",
@@ -2026,6 +2028,7 @@ bool AircraftDictionary::RepeatsAsUncorrectedAddress(uint32_t address, uint32_t 
 }
 
 bool AircraftDictionary::IngestDecodedModeSPacket(DecodedModeSPacket& packet) {
+    Lock lock(*this);
     // Check validity and record stats.
     int16_t source = packet.raw.source;
 
@@ -2486,6 +2489,7 @@ bool AircraftDictionary::IngestModeSADSBPacket(const ModeSADSBPacket& packet) {
 }
 
 bool AircraftDictionary::IngestDecodedUATADSBPacket(const DecodedUATADSBPacket& packet) {
+    Lock lock(*this);
     // Check validity. We don't record stats since those are pulled from the Sub GHz radio device status directly.
     if (!packet.is_valid) {
 #ifdef ADSB_VERBOSE_PACKET_WARNINGS
@@ -2579,6 +2583,7 @@ struct RemoteIDLatLonE7 {
 }  // namespace
 
 bool AircraftDictionary::IngestRawRemoteIDPacket(const RawRemoteIDPacket& packet) {
+    Lock lock(*this);
     metrics_counter_.raw_remote_id_frames++;
 
     if (packet.payload_len_bytes == 0 || packet.payload_len_bytes > RawRemoteIDPacket::kMaxPayloadLenBytes) {
@@ -2862,6 +2867,7 @@ ADSBTypes::EmitterCategory ADSLAircraft::GetEmitterCategory() const {
 }
 
 bool AircraftDictionary::IngestADSLPacket(const RawADSLPacket& packet) {
+    Lock lock(*this);
     DecodedADSLPacket decoded(packet);
     if (!decoded.is_valid) {
         return false;

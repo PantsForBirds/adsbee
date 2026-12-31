@@ -34,7 +34,7 @@ bool LR2021::Init() {
     drain_state_ = DrainState::kIdle;
     async_done_ = false;
     async_ok_ = false;
-    async_in_flight_ = false;
+    async_frames_ended_ = async_frames_posted_;
     kept_read_pending_ = false;
     skipped_edge_pending_ = false;
     level_request_timed_ = false;
@@ -46,6 +46,7 @@ bool LR2021::Init() {
     sync_done_ = false;
     fifo_overflow_pending = false;  // Init reboots the chip below, which clears the FIFO anyway.
     rssi_patch_loaded_ = false;     // The reset drops the patch RAM.
+    receiver_calibration_ = ReceiverCalibration::kNotTried;  // It drops the front end calibration too.
     drain_rssi_valid_ = false;
     memset(async_tx_buf_, 0, sizeof(async_tx_buf_));  // [2..] must clock zeros during FIFO reads.
     // IRQ chain TX buffers: static contents, pre-packed once so the ISR-side chain never packs bytes.
@@ -177,7 +178,9 @@ bool LR2021::AcquireBus() {
         if (acquired) {
             return true;
         }
-        level_request_timed_ = false;  // A sweep waiting to send its timed level request sends it now.
+        if (!mlat_sweep_enabled_ || UnseenPacketTicks() == 0) {
+            level_request_timed_ = false;  // A sweep waiting to send its timed level request sends it now.
+        }
         ServiceRxDrain();
     }
 }
@@ -217,6 +220,7 @@ bool LR2021::BeginTransaction() {
 }
 
 void LR2021::EndTransaction() {
+    AwaitPacketEnd();
     SetNSS(true);
     if (frame_holds_bus_) {
         frame_holds_bus_ = false;
@@ -351,12 +355,13 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
     if (!SetRxPathAdv(RxPath::kLfPath, static_cast<RxBoost>(rx_boost))) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetRxPathAdv");
     }
-    // Calibrate the RF frontend on the LF path at 1090MHz (currently selected RF frequency).
-    if (!CalibFe()) {
-        return SequenceStepFailed("LR2021::SetOokADSB", "CalibFe");
-    }
+    // Packet type first: calibrating in the LoRa mode the chip resets to leaves 1.9 mA of receive current on. The
+    // registers written below come after both.
     if (!SetPacketType(PacketType::kPktOok)) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetPacketType");
+    }
+    if (!CalibrateReceiver(CalibFeFreq(1090e6, RxPath::kLfPath))) {
+        return SequenceStepFailed("LR2021::SetOokADSB", "CalibrateReceiver");
     }
     if (!SetOokModulationParams(2e6,                                // 2Mbps bitrate
                                 OokPulseShape::kOokPulseShapeNone,  // No pulse shaping
@@ -423,6 +428,9 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
     if (!SetOokClockRecovery(df17_mode ? LR2021OokAdsb::kDF17ClockRecovery : LR2021OokAdsb::kModeSClockRecovery)) {
         return SequenceStepFailed("LR2021::SetOokADSB", "SetOokClockRecovery");
     }
+    if (!SetOokDetectionThreshold(LR2021OokAdsb::kDetectionThresholdDbm)) {
+        return SequenceStepFailed("LR2021::SetOokADSB", "SetOokDetectionThreshold");
+    }
     // Set up the FIFO. The high threshold doubles as the IRQ-paced drain valve: kIrqRxFifo latches
     // (and the DIO6 IRQ line rises) only once 11 whole packets have accumulated, i.e. only when the
     // main loop's routine level-read sweep is falling behind. The loop drain does NOT gate on this
@@ -467,7 +475,7 @@ bool LR2021::SetOokADSB(SettingsManager::R1090PreambleMode preamble_mode, uint8_
         return false;
     }
 
-    return true;
+    return CheckReceiverCalibrated();
 }
 
 #ifdef HARDWARE_UNIT_TESTS
@@ -556,8 +564,7 @@ bool LR2021::StopCwTone() {
 
 bool LR2021::StartRssiScan(bool use_hf_path, uint32_t freq_hz) {
     // Reconfigure from a clean hardware reset (-> kStdbyRC), mirroring ADSBee::ApplyReceiverConfig():
-    // the LR2021's RF/AGC calibration must be set up from kStdbyRC, and reconfiguring out of
-    // continuous RX via SetStandby leaves CalibFe failing with CMD_FAIL (observed on hardware).
+    // the LR2021's RF/AGC calibration must be set up from kStdbyRC.
     DeInit();  // Safe even if never inited (SPI_close is guarded).
     if (!Init()) {
         CONSOLE_ERROR("LR2021::StartRssiScan", "Error during Init.");
@@ -570,16 +577,14 @@ bool LR2021::StartRssiScan(bool use_hf_path, uint32_t freq_hz) {
     if (!SetRxPathAdv(use_hf_path ? RxPath::kHfPath : RxPath::kLfPath, RxBoost::kBoostOff)) {
         return SequenceStepFailed("LR2021::StartRssiScan", "SetRxPathAdv");
     }
-    // Calibrate the frontend on the currently selected path at the currently set RF frequency, exactly
-    // as SetOokADSB does. (Explicit calib words, as used in the StartCwTone TX flow, fail with
-    // CMD_FAIL in this RX bring-up.)
-    if (!CalibFe()) {
-        return SequenceStepFailed("LR2021::StartRssiScan", "CalibFe");
-    }
     // The RX chain needs a packet type and modulation config even for a bare RSSI measurement; reuse
     // the known-good OOK config from SetOokADSB, which fixes the RX/RSSI bandwidth at ~3.076 MHz.
     if (!SetPacketType(PacketType::kPktOok)) {
         return SequenceStepFailed("LR2021::StartRssiScan", "SetPacketType");
+    }
+    // After the packet type, as in SetOokADSB.
+    if (!CalibrateReceiver(CalibFeFreq(freq_hz, use_hf_path ? RxPath::kHfPath : RxPath::kLfPath))) {
+        return SequenceStepFailed("LR2021::StartRssiScan", "CalibrateReceiver");
     }
     if (!SetOokModulationParams(2e6,                                // 2Mbps bitrate
                                 OokPulseShape::kOokPulseShapeNone,  // No pulse shaping
@@ -604,6 +609,6 @@ bool LR2021::StartRssiScan(bool use_hf_path, uint32_t freq_hz) {
                       (unsigned)last_stat_.chip_mode, (unsigned)ChipMode::kRx);
         return false;
     }
-    return true;
+    return CheckReceiverCalibrated();
 }
 #endif
