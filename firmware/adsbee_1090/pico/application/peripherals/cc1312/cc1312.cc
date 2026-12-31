@@ -145,9 +145,11 @@ bool CC1312::Update() {
         if (!in_bootloader_ && IsEnabled()) {
             adsbee.sync_pulse_service.Allow();  // The application just answered a status read.
         }
-        // A new sync pulse's count, once, in one small write: there is no RP2040 -> CC1312 status write to carry it. A
-        // failed write only costs this sync point. Require ACK: after a write without one the CC1312 listens again only
-        // once its main loop comes around, so a request sent while it decodes a UAT uplink is lost (100 ms timeout).
+        // A new sync pulse's count, once, in one small write: there is no RP2040 -> CC1312 status write to carry it.
+        // Require ACK: after a write without one the CC1312 listens again only once its main loop comes around, so a
+        // request sent while it decodes a UAT uplink is lost (100 ms timeout). A write that fails all 3 tries costs
+        // this sync point and takes the link down: reads fail at once until a probe succeeds, 250 ms later at the
+        // earliest (see SPILinkGate).
         ObjectDictionary::SyncPulse pulse;
         if (adsbee.sync_pulse_service.TakeNewPulse(pulse)) {
             adsbee.subg_radio.Write(ObjectDictionary::Address::kAddrSyncPulse, pulse, true);

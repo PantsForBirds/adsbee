@@ -162,6 +162,7 @@ set_source_files_properties(${PX4_EKF2_DIR}/optimizations/test/test_predict_cova
     INCLUDE_DIRECTORIES "${PX4_EKF2_DIR}/shim;${PX4_EKF2_DIR}/src/lib/matrix;${PX4_EKF2_DIR}/src/modules/ekf2/EKF/python")
 
 add_subdirectory(uat)
+add_subdirectory(cc1312_link)
 
 # The ESP32's half of the RP2040 <-> ESP32 link, built with ON_ESP32 like the shipped image: a program of its own, since
 # the same files are built differently above. esp32_link/esp_idf stands in for ESP-IDF's headers and comes first.
