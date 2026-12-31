@@ -68,12 +68,38 @@ bool WebSocketServer::Update() {
             CONSOLE_WARNING("WebSocketServer::Update",
                             "[%s] Network console client %d with fd %d timed out after %lu ms.", config_.label, i,
                             client_fd, time_since_last_message_ms);
-            RemoveClient(client_fd);  // Free slot immediately; don't wait for ws_close_fd which may not fire if session
-                                      // is already dead from httpd's perspective.
+            DropClient(client_fd);
+        }
+    }
+
+    const bool has_dropped_clients = std::any_of(std::begin(dropped_clients_), std::end(dropped_clients_),
+                                                 [](const DroppedClient& client) { return client.fd >= 0; });
+    if (has_dropped_clients && timestamp_ms - last_close_request_timestamp_ms_ >= kCloseRequestIntervalMs) {
+        last_close_request_timestamp_ms_ = timestamp_ms;
+        httpd_queue_work(
+            config_.server, [](void* server) { static_cast<WebSocketServer*>(server)->CloseDroppedClients(); }, this);
+    }
+    return true;
+}
+
+void WebSocketServer::CloseDroppedClients() {
+    for (DroppedClient& client : dropped_clients_) {
+        portENTER_CRITICAL(&clients_lock_);
+        const int client_fd = client.fd;
+        const bool ask_again = client.num_calls_to_wait == 0;
+        client.num_calls_to_wait = ask_again ? kWebServerQueueLen : client.num_calls_to_wait - 1;
+        portEXIT_CRITICAL(&clients_lock_);
+        if (client_fd < 0) continue;
+
+        if (httpd_ws_get_fd_info(config_.server, client_fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+            // Closed, or the client left and httpd is about to close it.
+            portENTER_CRITICAL(&clients_lock_);
+            if (client.fd == client_fd) client.fd = -1;
+            portEXIT_CRITICAL(&clients_lock_);
+        } else if (ask_again) {
             httpd_sess_trigger_close(config_.server, client_fd);
         }
     }
-    return true;
 }
 
 esp_err_t WebSocketServer::Handler(httpd_req_t* req) {
@@ -179,20 +205,33 @@ bool WebSocketServer::AddClient(int client_fd) {
 }
 
 bool WebSocketServer::RemoveClient(int client_fd) {
-    for (int i = 0; i < config_.num_clients_allowed; i++) {
-        if (clients_[i].in_use && clients_[i].client_fd == client_fd) {
-            clients_[i].in_use = false;
-            CONSOLE_INFO("WebSocketServer::RemoveClient", "[%s] Client %d with fd %d removed.", config_.label, i,
-                         client_fd);
-            clients_[i].client_fd = -1;
-            return true;
-        }
+    portENTER_CRITICAL(&clients_lock_);
+    for (DroppedClient& client : dropped_clients_) {
+        if (client.fd == client_fd) client.fd = -1;  // Closed: another connection can get this file descriptor now.
+    }
+    const int index = StopTracking(client_fd);
+    portEXIT_CRITICAL(&clients_lock_);
+    if (index >= 0) {
+        CONSOLE_INFO("WebSocketServer::RemoveClient", "[%s] Client %d with fd %d removed.", config_.label, index,
+                     client_fd);
+        return true;
     }
     CONSOLE_INFO(
         "WebSocketServer::RemoveClient",
         "[%s] Client with fd %d not found; it belong to a different websocket server or may have already been removed.",
         config_.label, client_fd);
     return false;
+}
+
+int WebSocketServer::StopTracking(int client_fd) {
+    for (int i = 0; i < config_.num_clients_allowed; i++) {
+        if (clients_[i].in_use && clients_[i].client_fd == client_fd) {
+            clients_[i].in_use = false;
+            clients_[i].client_fd = -1;
+            return i;
+        }
+    }
+    return -1;
 }
 
 bool WebSocketServer::HeapAllowsSend() {
@@ -257,8 +296,18 @@ bool WebSocketServer::SendMessageToClientIndex(uint16_t i, const char* message, 
 }
 
 void WebSocketServer::DropClient(int client_fd) {
-    RemoveClient(client_fd);  // Free the slot now; httpd's close callback may not fire for a dead session.
-    httpd_sess_trigger_close(config_.server, client_fd);
+    portENTER_CRITICAL(&clients_lock_);
+    // Not tracked any more: the session closed meanwhile, and another connection can have this file descriptor.
+    const bool tracked = StopTracking(client_fd) >= 0;
+    if (tracked) {
+        for (DroppedClient& client : dropped_clients_) {
+            if (client.fd >= 0) continue;
+            client = {.fd = client_fd, .num_calls_to_wait = kWebServerQueueLen};
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&clients_lock_);
+    if (tracked) httpd_sess_trigger_close(config_.server, client_fd);
 }
 
 uint16_t WebSocketServer::GetClientFds(int* client_fds) const {

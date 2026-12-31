@@ -115,6 +115,8 @@ int Pico::SPIWriteReadBlocking(uint8_t *tx_buf, uint8_t *rx_buf, uint16_t len_by
         t.user = reinterpret_cast<void *>(use_handshake_pin_ ? kSolicitTransfer : 0);
         if (tx_buf != nullptr) {
             memcpy(spi_tx_buf_, tx_buf, len_bytes);
+        } else {
+            InvalidateRxBuf();
         }
         if (tx_buf != nullptr && rx_buf == nullptr) {
             // Response: queue the next receive right behind it (see rx_prequeued_). The master can read the response
@@ -123,6 +125,7 @@ int Pico::SPIWriteReadBlocking(uint8_t *tx_buf, uint8_t *rx_buf, uint16_t len_by
             spi_rx_trans_.length = SPICoprocessorPacket::kSPITransactionMaxLenBytes * kBitsPerByte;
             spi_rx_trans_.rx_buffer = spi_rx_buf_;
             spi_rx_trans_.user = nullptr;  // Wait for the master; don't solicit a transfer.
+            InvalidateRxBuf();
             vTaskSuspendAll();
             status = spi_slave_queue_trans(config_.spi_handle, &t, 0);
             rx_prequeued_ = status == ESP_OK && spi_slave_queue_trans(config_.spi_handle, &spi_rx_trans_, 0) == ESP_OK;

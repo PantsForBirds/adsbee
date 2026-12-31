@@ -238,7 +238,7 @@ bool LR2021::SequenceStepFailed(const char* sequence, const char* step) {
     return false;
 }
 
-bool LR2021::CheckLastCommandStatus(const char* observer) {
+bool LR2021::ReadLastCommandStatus(const char* observer) {
     BusLock bus(this);
     uint8_t tx_buf[2];
     uint8_t rx_buf[2] = {0, 0};
@@ -253,6 +253,13 @@ bool LR2021::CheckLastCommandStatus(const char* observer) {
         return false;
     }
     ParseStat(static_cast<uint16_t>(rx_buf[0] << 8) | rx_buf[1]);
+    return true;
+}
+
+bool LR2021::CheckLastCommandStatus(const char* observer) {
+    if (!ReadLastCommandStatus(observer)) {
+        return false;
+    }
     LogCommandStatus(observer);
     return last_stat_.command_status == CommandStatus::kOk || last_stat_.command_status == CommandStatus::kDat;
 }

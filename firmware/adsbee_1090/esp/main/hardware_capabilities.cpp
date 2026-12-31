@@ -1,5 +1,7 @@
 #include "hardware_capabilities.hh"
 
+#include <atomic>
+
 #include "comms.hh"  // Logging.
 #include "object_dictionary.hh"
 #include "psram_alloc.hh"
@@ -44,6 +46,18 @@ void HardwareCapabilities::Detect() {
         CONSOLE_INFO("HardwareCapabilities::Detect", "No PSRAM. Internal RAM: %lu KB free.",
                      (unsigned long)(GetInternalFreeBytes() / 1024));
     }
+}
+
+size_t HardwareCapabilities::GetInternalLargestFreeBlockBytes() {
+    static std::atomic<size_t> largest_free_block_bytes = 0;  // 0 until the first walk.
+    static std::atomic<uint32_t> last_walk_timestamp_ms = 0;
+
+    const uint32_t timestamp_ms = get_time_since_boot_ms();
+    if (largest_free_block_bytes == 0 || timestamp_ms - last_walk_timestamp_ms > kLargestFreeBlockMaxAgeMs) {
+        last_walk_timestamp_ms = timestamp_ms;  // First, so that a task on the other core doesn't walk as well.
+        largest_free_block_bytes = heap_caps_get_largest_free_block(kInternalHeapCaps);
+    }
+    return largest_free_block_bytes;
 }
 
 uint8_t HardwareCapabilities::GetCapabilitiesBitfield() {

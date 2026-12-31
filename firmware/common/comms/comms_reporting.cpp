@@ -284,8 +284,7 @@ bool CommsManager::UpdateReporting(const ReportSinkInfo* sinks, uint16_t num_sin
     if (aircraftjson_round_active_ && num_aircraftjson_sinks == 0) aircraftjson_round_active_ = false;
     if (asterix_round_active_ && num_asterix_sinks == 0) asterix_round_active_ = false;
 
-    bool all_locally_decoded_done = !csbee_round_active_ && !mavlink1_round_active_ && !mavlink2_round_active_ &&
-                                    !gdl90_round_active_ && !aircraftjson_round_active_ && !asterix_round_active_;
+    bool all_locally_decoded_done = !ReportRoundActive();
     bool any_locally_decoded_active = (num_csbee_sinks > 0 || num_mavlink1_sinks > 0 || num_mavlink2_sinks > 0 ||
                                        num_gdl90_all_sinks > 0 || num_aircraftjson_sinks > 0 ||
                                        num_asterix_sinks > 0);
@@ -653,18 +652,42 @@ bool CommsManager::ReportBeast(const ReportSinkInfo* sinks, uint16_t num_sinks,
     return ret;
 }
 
+// The longer passes of the other platforms are measured in milliseconds.
+static uint32_t ReportPassClockUs() {
+#ifdef ON_TI
+    return static_cast<uint32_t>(get_time_since_boot_us());
+#else
+    return get_time_since_boot_ms() * 1000u;
+#endif
+}
+
+bool CommsManager::ReportPassMayStart() const {
+#ifdef ON_TI
+    return HasRoomForReports();
+#else
+    return true;
+#endif
+}
+
+bool CommsManager::ReportPassIsOver(uint32_t pass_start_us, uint16_t num_aircraft) const {
+    if (num_aircraft == 0) return false;
+    return ReportPassClockUs() - pass_start_us >= kReportPassBudgetUs || !ReportPassMayStart();
+}
+
 bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
     bool ret = true;
+    if (!ReportPassMayStart()) return ret;
 
-    // Process aircraft within the time budget.
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = csbee_report_uid_index_;
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (csbee_report_uid_index_ < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kCSBeeChunkBudgetMs) {
-            return ret;  // Budget exhausted; resume on next UpdateReporting tick.
+        if (ReportPassIsOver(pass_start_us, csbee_report_uid_index_ - first_uid_index)) {
+            return ret;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[csbee_report_uid_index_++];
 
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -682,9 +705,12 @@ bool CommsManager::ReportCSBee(ReportSink* sinks, uint16_t num_sinks) {
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             message_len_bytes = WriteCSBeeRemoteIDAircraftMessageStr(message, *remote_id_aircraft);
         } else {
+            lock.Unlock();
             CONSOLE_WARNING("CommsManager::ReportCSBee", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
         }
+
+        lock.Unlock();
 
         if (message_len_bytes < 0) {
             CONSOLE_ERROR("CommsManager::ReportCSBee",
@@ -759,6 +785,8 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
 #else
     static_assert(MAVLINK_COMM_NUM_BUFFERS >= SettingsManager::kNumSerialInterfaces);
 #endif
+    if (!ReportPassMayStart()) return true;
+
     // Always refresh the protocol version before any send (idempotent).
     for (uint16_t i = 0; i < num_sinks; i++) {
         mavlink_set_proto_version(sinks[i], mavlink_version);
@@ -773,14 +801,16 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
     }
 
     // Send an ADSB_VEHICLE message for each aircraft within the time budget.
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = uid_index;
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (uid_index < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kMAVLINKChunkBudgetMs) {
-            return true;  // Budget exhausted; resume on next UpdateReporting tick.
+        if (ReportPassIsOver(pass_start_us, uid_index - first_uid_index)) {
+            return true;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[uid_index++];
 
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -799,9 +829,11 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             adsb_vehicle_msg = RemoteIDAircraftToMAVLINKADSBVehicleMessage(*remote_id_aircraft);
         } else {
+            lock.Unlock();
             CONSOLE_WARNING("CommsManager::ReportMAVLINK", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
         }
+        lock.Unlock();
         for (uint16_t i = 0; i < num_sinks; i++) {
             mavlink_msg_adsb_vehicle_send_struct(static_cast<mavlink_channel_t>(sinks[i]), &adsb_vehicle_msg);
         }
@@ -839,6 +871,7 @@ bool CommsManager::ReportMAVLINK(ReportSink* sinks, uint16_t num_sinks, uint8_t 
 
 bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
     bool ret = true;
+    if (!ReportPassMayStart()) return ret;
 
     uint8_t buf[GDL90Reporter::kGDL90MessageMaxLenBytes];
     uint16_t msg_len;
@@ -851,8 +884,10 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
         // Build the ownship report up front: its validity also drives the heartbeat's GPS Position Valid flag.
         // Selecting RX_POSITION=GNSS routes the latest fresh GNSS fix populated by ADSBee::UpdateRxPosition().
         GDL90Reporter::GDL90TargetReportData ownship_data;
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         bool have_position = GDL90Reporter::BuildOwnshipReportData(ownship_data, rx_position, rx_position_available,
                                                                    gnss_fix, aircraft_dictionary.baro_altitude);
+        lock.Unlock();
         gdl90_ownship_icao_ = AircraftDictionary::OwnshipICAOAddress(rx_position, rx_position_available);
 
         gdl90.gnss_position_valid = have_position;
@@ -897,17 +932,16 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
     }
 
     // Send a traffic report for each aircraft within the time budget.
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = gdl90_report_uid_index_;
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (gdl90_report_uid_index_ < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kGDL90ChunkBudgetMs) {
-            // Not an error: chunking is the normal pacing mechanism. A round that genuinely overruns
-            // the reporting interval is caught once per round by gdl90_overrun_reported_ in
-            // UpdateReporting.
-            return ret;  // Budget exhausted; resume on next UpdateReporting tick.
+        if (ReportPassIsOver(pass_start_us, gdl90_report_uid_index_ - first_uid_index)) {
+            return ret;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[gdl90_report_uid_index_++];
 
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -938,9 +972,11 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
             }
             msg_len = gdl90.WriteGDL90TargetReportMessage(buf, sizeof(buf), *adsl_aircraft, false);
         } else {
+            lock.Unlock();
             CONSOLE_WARNING("CommsManager::ReportGDL90", "Unknown aircraft type in dictionary for UID 0x%lx.", uid);
             continue;
         }
+        lock.Unlock();
         if (msg_len == 0) {
             gdl90_tally.num_build_failures++;
             ret = false;
@@ -957,18 +993,18 @@ bool CommsManager::ReportGDL90(ReportSink* sinks, uint16_t num_sinks) {
 
 bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
     bool ret = true;
+    if (!ReportPassMayStart()) return ret;
 
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = aircraftjson_report_uid_index_;
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (aircraftjson_report_uid_index_ < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kAircraftJSONChunkBudgetMs) {
-            // Not an error: chunking is the normal pacing mechanism. A round that genuinely overruns
-            // the reporting interval is caught once per round by aircraftjson_overrun_reported_ in
-            // UpdateReporting.
-            return ret;  // Budget exhausted; resume on next UpdateReporting tick.
+        if (ReportPassIsOver(pass_start_us, aircraftjson_report_uid_index_ - first_uid_index)) {
+            return ret;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[aircraftjson_report_uid_index_++];
 
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -989,10 +1025,13 @@ bool CommsManager::ReportAircraftJSON(ReportSink* sinks, uint16_t num_sinks) {
         } else if (ADSLAircraft* adsl_aircraft = get_if<ADSLAircraft>(&(itr->second)); adsl_aircraft) {
             message_len_bytes = WriteAircraftJSONADSLAircraftStr(message, *adsl_aircraft, get_time_since_boot_ms());
         } else {
+            lock.Unlock();
             CONSOLE_WARNING("CommsManager::ReportAircraftJSON", "Unknown aircraft type in dictionary for UID 0x%lx.",
                             uid);
             continue;
         }
+
+        lock.Unlock();
 
         if (message_len_bytes < 0) {
             // The AircraftJSON writers detect truncation themselves and return -1 for a buffer overrun.
@@ -1038,6 +1077,7 @@ static ASTERIXReporter::Clock GetASTERIXClock() {
 
 bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
     bool ret = true;
+    if (!ReportPassMayStart()) return ret;
     uint8_t (&block)[kASTERIXDataBlockMaxLenBytes] = ReportScratch<uint8_t, kASTERIXDataBlockMaxLenBytes>();
     static bool track_numbering_restarted = true;  // Only the first status report after boot says so.
 
@@ -1084,10 +1124,16 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
         track_numbering_restarted = false;
     }
 
-    // CAT021 records batched into blocks. A block goes out when full and before returning, so no record waits for
-    // the next tick.
+    // CAT021 records batched into blocks. A block goes out when full and at the end of the round. Where other sinks may
+    // use the scratch buffer before the next pass, it also goes out at the end of a pass.
+#ifdef ON_TI
+    static_assert(kReportsOnOneSink, "Other sinks would overwrite the block between passes.");
+    static uint16_t block_len, num_records;
+    if (asterix_report_uid_index_ == 0) block_len = num_records = 0;
+#else
     uint16_t block_len = 0;
     uint16_t num_records = 0;
+#endif
     auto flush = [&]() {
         if (num_records > 0) {
             ASTERIXReporter::FinishDataBlock(block, block_len);
@@ -1097,14 +1143,18 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
         num_records = 0;
     };
 
-    uint32_t chunk_start_ms = get_time_since_boot_ms();
+    const uint16_t first_uid_index = asterix_report_uid_index_;
+    const uint32_t pass_start_us = ReportPassClockUs();
     while (asterix_report_uid_index_ < report_uids_count_) {
-        if (get_time_since_boot_ms() - chunk_start_ms >= kASTERIXChunkBudgetMs) {
+        if (ReportPassIsOver(pass_start_us, asterix_report_uid_index_ - first_uid_index)) {
+#ifndef ON_TI
             flush();
-            return ret;  // Budget exhausted; resume on next UpdateReporting tick.
+#endif
+            return ret;  // The next call goes on from here.
         }
 
         uint32_t uid = report_uids_[asterix_report_uid_index_++];
+        AircraftDictionary::Lock lock(aircraft_dictionary);
         auto itr = aircraft_dictionary.dict.find(uid);
         if (itr == aircraft_dictionary.dict.end()) {
             continue;  // Aircraft pruned mid-round; skip without losing remaining entries.
@@ -1124,6 +1174,7 @@ bool CommsManager::ReportASTERIX(ReportSink* sinks, uint16_t num_sinks) {
         } else if (RemoteIDAircraft* remote_id_aircraft = get_if<RemoteIDAircraft>(&(itr->second)); remote_id_aircraft) {
             reportable = ASTERIXReporter::BuildCAT021Report(report, *remote_id_aircraft, ctx);
         }
+        lock.Unlock();
         if (!reportable) {
             continue;
         }

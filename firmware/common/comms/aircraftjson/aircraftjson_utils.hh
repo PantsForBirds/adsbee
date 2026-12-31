@@ -1,6 +1,6 @@
 #pragma once
 #include "aircraft_dictionary.hh"
-#include "stdio.h"
+#include "text_format.hh"
 
 const uint16_t kAircraftJSONMessageStrMaxLen = 512;
 
@@ -20,7 +20,7 @@ static const uint8_t kUATEmergencyStringsCount =
  */
 static inline bool EmitterCategoryToStr(char* buf, size_t buf_len, ADSBTypes::EmitterCategory category) {
     if (category < 0) return false;
-    snprintf(buf, buf_len, "%c%d", (char)('A' + (category / 8)), category % 8);
+    FormatText(buf, buf_len, "%c%d", (char)('A' + (category / 8)), category % 8);
     return true;
 }
 
@@ -61,7 +61,7 @@ inline int16_t AppendAircraftJSONDistanceAndBearing(char buf[], int16_t n, int16
     }
     uint32_t distance_milli_nm = static_cast<uint32_t>((static_cast<uint64_t>(aircraft.distance_m) * 1000 + 926) / 1852);
     uint32_t bearing_decideg = ((static_cast<uint32_t>(aircraft.bearing_bam16) * 3600 + 32768) >> 16) % 3600;
-    n += snprintf(buf + n, max - n, ",\"r_dst\":%lu.%03lu,\"r_dir\":%lu.%lu", (unsigned long)(distance_milli_nm / 1000),
+    n += FormatText(buf + n, max - n, ",\"r_dst\":%lu.%03lu,\"r_dir\":%lu.%lu", (unsigned long)(distance_milli_nm / 1000),
                   (unsigned long)(distance_milli_nm % 1000), (unsigned long)(bearing_decideg / 10),
                   (unsigned long)(bearing_decideg % 10));
     return n < max ? n : max;
@@ -76,7 +76,7 @@ inline int16_t AppendAircraftJSONLatLon(char buf[], int16_t n, int16_t max, cons
     char lat_str[kAWBDegStrMaxLen], lon_str[kAWBDegStrMaxLen];
     FormatAWBDeg(lat_str, sizeof(lat_str), lat_awb, 5);
     FormatAWBDeg(lon_str, sizeof(lon_str), lon_awb, 5);
-    n += snprintf(buf + n, max - n, ",\"%s\":%s,\"%s\":%s", lat_key, lat_str, lon_key, lon_str);
+    n += FormatText(buf + n, max - n, ",\"%s\":%s,\"%s\":%s", lat_key, lat_str, lon_key, lon_str);
     return n < max ? n : max;
 }
 
@@ -93,7 +93,7 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
 
     // hex (always). Non-ICAO addresses get a '~' prefix per readsb convention.
     ModeSAircraft::AddressType address_type = aircraft.GetAddressType();
-    n += snprintf(buf + n, max - n,
+    n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                   "{\"hex\":\"%s%06x\"",
 #else
@@ -104,18 +104,18 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
 
     // type (readsb address types)
     const char* type_str = ModeSAddressTypeToStr(address_type);
-    n += snprintf(buf + n, max - n, ",\"type\":\"%s\",\"link\":\"1090\"", type_str);
+    n += FormatText(buf + n, max - n, ",\"type\":\"%s\",\"link\":\"1090\"", type_str);
     n = n < max ? n : max;
 
     // flight (only if set — default is "?")
     if (aircraft.callsign[0] != '?' && aircraft.callsign[0] != '\0') {
-        n += snprintf(buf + n, max - n, ",\"flight\":\"%s\"", aircraft.callsign);
+        n += FormatText(buf + n, max - n, ",\"flight\":\"%s\"", aircraft.callsign);
         n = n < max ? n : max;
     }
 
     // squawk
     if (aircraft.squawk != ADSBTypes::kSquawkCodeNotYetReceived) {
-        n += snprintf(buf + n, max - n, ",\"squawk\":\"%04u\"", static_cast<unsigned>(aircraft.squawk % 10000));
+        n += FormatText(buf + n, max - n, ",\"squawk\":\"%04u\"", static_cast<unsigned>(aircraft.squawk % 10000));
         n = n < max ? n : max;
     }
 
@@ -123,7 +123,7 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
     if (aircraft.emitter_category != ADSBTypes::kEmitterCategoryInvalid) {
         char cat_str[4];
         if (EmitterCategoryToStr(cat_str, sizeof(cat_str), aircraft.emitter_category)) {
-            n += snprintf(buf + n, max - n, ",\"category\":\"%s\"", cat_str);
+            n += FormatText(buf + n, max - n, ",\"category\":\"%s\"", cat_str);
             n = n < max ? n : max;
         }
     }
@@ -136,7 +136,7 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
 
     // alt_baro
     if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagBaroAltitudeValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"alt_baro\":%d",
 #else
@@ -148,7 +148,7 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
 
     // alt_geom
     if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagGNSSAltitudeValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"alt_geom\":%d",
 #else
@@ -160,7 +160,7 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
 
     // gs (ground speed)
     if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagHorizontalSpeedValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"gs\":%d",
 #else
@@ -180,13 +180,13 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
         } else {
             dir_key = "true_heading";
         }
-        n += snprintf(buf + n, max - n, ",\"%s\":%.1f", dir_key, aircraft.direction_deg);
+        n += FormatText(buf + n, max - n, ",\"%s\":%.1f", dir_key, aircraft.direction_deg);
         n = n < max ? n : max;
     }
 
     // baro_rate
     if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagBaroVerticalRateValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"baro_rate\":%d",
 #else
@@ -198,7 +198,7 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
 
     // geom_rate
     if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagGNSSVerticalRateValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"geom_rate\":%d",
 #else
@@ -209,7 +209,7 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
     }
 
     // Integrity / accuracy fields (always present)
-    n += snprintf(buf + n, max - n,
+    n += FormatText(buf + n, max - n,
                   ",\"nic\":%d,\"nic_baro\":%d,\"nac_p\":%d,\"nac_v\":%d"
                   ",\"sil\":%d,\"gva\":%d,\"sda\":%d,\"version\":%d",
                   aircraft.navigation_integrity_category, aircraft.navigation_integrity_category_baro,
@@ -221,40 +221,40 @@ inline int16_t WriteAircraftJSONModeSAircraftStr(char buf[], const ModeSAircraft
     // rssi only once a message had a reading; rssi_sat: the reading was the receiver's saturation level, the signal
     // was at least that strong. "messages" is the total since the aircraft was first seen (readsb semantics).
     if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagSignalStrengthValid)) {
-        n += snprintf(buf + n, max - n, ",\"rssi\":%d", aircraft.last_message_signal_strength_dbm);
+        n += FormatText(buf + n, max - n, ",\"rssi\":%d", aircraft.last_message_signal_strength_dbm);
         n = n < max ? n : max;
         if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagSignalStrengthSaturated)) {
-            n += snprintf(buf + n, max - n, ",\"rssi_sat\":true");
+            n += FormatText(buf + n, max - n, ",\"rssi_sat\":true");
             n = n < max ? n : max;
         }
     }
-    n += snprintf(buf + n, max - n, ",\"messages\":%lu", (unsigned long)aircraft.num_frames_received);
+    n += FormatText(buf + n, max - n, ",\"messages\":%lu", (unsigned long)aircraft.num_frames_received);
     n = n < max ? n : max;
 
     // alert / spi (only when set)
     if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagAlert)) {
-        n += snprintf(buf + n, max - n, ",\"alert\":1");
+        n += FormatText(buf + n, max - n, ",\"alert\":1");
         n = n < max ? n : max;
     }
     if (aircraft.HasBitFlag(ModeSAircraft::kBitFlagIdent)) {
-        n += snprintf(buf + n, max - n, ",\"spi\":1");
+        n += FormatText(buf + n, max - n, ",\"spi\":1");
         n = n < max ? n : max;
     }
 
     if (aircraft.IsOnGround()) {
-        n += snprintf(buf + n, max - n, ",\"on_ground\":1");
+        n += FormatText(buf + n, max - n, ",\"on_ground\":1");
         n = n < max ? n : max;
     }
 
     // seen_pos: seconds since the last position update (readsb semantics).
     if (timestamp_ms != 0 && aircraft.HasBitFlag(ModeSAircraft::kBitFlagPositionValid)) {
         uint32_t seen_pos_ds = (timestamp_ms - aircraft.last_position_update_ms) / 100;
-        n += snprintf(buf + n, max - n, ",\"seen_pos\":%lu.%lu", (unsigned long)(seen_pos_ds / 10),
+        n += FormatText(buf + n, max - n, ",\"seen_pos\":%lu.%lu", (unsigned long)(seen_pos_ds / 10),
                       (unsigned long)(seen_pos_ds % 10));
         n = n < max ? n : max;
     }
 
-    n += snprintf(buf + n, max - n, "}\n");
+    n += FormatText(buf + n, max - n, "}\n");
 
     if (n >= max) return -1;  // Buffer overrun.
     return n;
@@ -280,7 +280,7 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
                         aq == UATAircraft::kADSRTargetWithNonICAOAddress);
 
     // hex (always)
-    n += snprintf(buf + n, max - n,
+    n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                   "{\"hex\":\"%s%06x\"",
 #else
@@ -313,18 +313,18 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
             type_str = "adsb_icao";
             break;
     }
-    n += snprintf(buf + n, max - n, ",\"type\":\"%s\",\"link\":\"uat\"", type_str);
+    n += FormatText(buf + n, max - n, ",\"type\":\"%s\",\"link\":\"uat\"", type_str);
     n = n < max ? n : max;
 
     // flight
     if (aircraft.callsign[0] != '?' && aircraft.callsign[0] != '\0') {
-        n += snprintf(buf + n, max - n, ",\"flight\":\"%s\"", aircraft.callsign);
+        n += FormatText(buf + n, max - n, ",\"flight\":\"%s\"", aircraft.callsign);
         n = n < max ? n : max;
     }
 
     // squawk
     if (aircraft.squawk != ADSBTypes::kSquawkCodeNotYetReceived) {
-        n += snprintf(buf + n, max - n, ",\"squawk\":\"%04u\"", static_cast<unsigned>(aircraft.squawk % 10000));
+        n += FormatText(buf + n, max - n, ",\"squawk\":\"%04u\"", static_cast<unsigned>(aircraft.squawk % 10000));
         n = n < max ? n : max;
     }
 
@@ -332,7 +332,7 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
     if (aircraft.emitter_category != ADSBTypes::kEmitterCategoryInvalid) {
         char cat_str[4];
         if (EmitterCategoryToStr(cat_str, sizeof(cat_str), aircraft.emitter_category)) {
-            n += snprintf(buf + n, max - n, ",\"category\":\"%s\"", cat_str);
+            n += FormatText(buf + n, max - n, ",\"category\":\"%s\"", cat_str);
             n = n < max ? n : max;
         }
     }
@@ -345,7 +345,7 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
 
     // alt_baro
     if (aircraft.HasBitFlag(UATAircraft::kBitFlagBaroAltitudeValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"alt_baro\":%d",
 #else
@@ -357,7 +357,7 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
 
     // alt_geom
     if (aircraft.HasBitFlag(UATAircraft::kBitFlagGNSSAltitudeValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"alt_geom\":%d",
 #else
@@ -369,7 +369,7 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
 
     // gs
     if (aircraft.HasBitFlag(UATAircraft::kBitFlagHorizontalSpeedValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"gs\":%d",
 #else
@@ -389,13 +389,13 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
         } else {
             dir_key = "true_heading";
         }
-        n += snprintf(buf + n, max - n, ",\"%s\":%.1f", dir_key, aircraft.direction_deg);
+        n += FormatText(buf + n, max - n, ",\"%s\":%.1f", dir_key, aircraft.direction_deg);
         n = n < max ? n : max;
     }
 
     // baro_rate
     if (aircraft.HasBitFlag(UATAircraft::kBitFlagBaroVerticalRateValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"baro_rate\":%d",
 #else
@@ -407,7 +407,7 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
 
     // geom_rate
     if (aircraft.HasBitFlag(UATAircraft::kBitFlagGNSSVerticalRateValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"geom_rate\":%d",
 #else
@@ -418,7 +418,7 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
     }
 
     // Integrity / accuracy fields (always present)
-    n += snprintf(buf + n, max - n,
+    n += FormatText(buf + n, max - n,
                   ",\"nic\":%d,\"nic_baro\":%d,\"nac_p\":%d,\"nac_v\":%d"
                   ",\"sil\":%d,\"gva\":%d,\"sda\":%d",
                   aircraft.navigation_integrity_category, aircraft.navigation_integrity_category_baro,
@@ -429,12 +429,12 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
 
     // version (only if set)
     if (aircraft.uat_version >= 0) {
-        n += snprintf(buf + n, max - n, ",\"version\":%d", aircraft.uat_version);
+        n += FormatText(buf + n, max - n, ",\"version\":%d", aircraft.uat_version);
         n = n < max ? n : max;
     }
 
     // rssi and message count (always present)
-    n += snprintf(buf + n, max - n, ",\"rssi\":%d,\"messages\":%lu", aircraft.last_message_signal_strength_dbm,
+    n += FormatText(buf + n, max - n, ",\"rssi\":%d,\"messages\":%lu", aircraft.last_message_signal_strength_dbm,
                   (unsigned long)aircraft.num_frames_received);
     n = n < max ? n : max;
 
@@ -442,25 +442,25 @@ inline int16_t WriteAircraftJSONUATAircraftStr(char buf[], const UATAircraft& ai
     if (aircraft.emergency_priority_status != UATAircraft::kEmergencyPriorityStatusNone) {
         uint8_t idx = aircraft.emergency_priority_status;
         if (idx < kUATEmergencyStringsCount) {
-            n += snprintf(buf + n, max - n, ",\"emergency\":\"%s\"", kUATEmergencyStrings[idx]);
+            n += FormatText(buf + n, max - n, ",\"emergency\":\"%s\"", kUATEmergencyStrings[idx]);
             n = n < max ? n : max;
         }
     }
 
     if (!aircraft.HasBitFlag(UATAircraft::kBitFlagIsAirborne) || aq == UATAircraft::kSurfaceVehicle) {
-        n += snprintf(buf + n, max - n, ",\"on_ground\":1");
+        n += FormatText(buf + n, max - n, ",\"on_ground\":1");
         n = n < max ? n : max;
     }
 
     // seen_pos: seconds since the last position update (readsb semantics).
     if (timestamp_ms != 0 && aircraft.HasBitFlag(UATAircraft::kBitFlagPositionValid)) {
         uint32_t seen_pos_ds = (timestamp_ms - aircraft.last_position_update_ms) / 100;
-        n += snprintf(buf + n, max - n, ",\"seen_pos\":%lu.%lu", (unsigned long)(seen_pos_ds / 10),
+        n += FormatText(buf + n, max - n, ",\"seen_pos\":%lu.%lu", (unsigned long)(seen_pos_ds / 10),
                       (unsigned long)(seen_pos_ds % 10));
         n = n < max ? n : max;
     }
 
-    n += snprintf(buf + n, max - n, "}\n");
+    n += FormatText(buf + n, max - n, "}\n");
 
     if (n >= max) return -1;  // Buffer overrun.
     return n;
@@ -493,7 +493,7 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
     copy_id(operator_id, aircraft.operator_id);
 
     // hex: MAC-derived 24-bit address, '~' prefix marks it as non-ICAO / self-assigned.
-    n += snprintf(buf + n, max - n,
+    n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                   "{\"hex\":\"~%06x\"",
 #else
@@ -502,17 +502,17 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
                   aircraft.address & 0x00FFFFFF);
     n = n < max ? n : max;
 
-    n += snprintf(buf + n, max - n, ",\"type\":\"remote_id\"");
+    n += FormatText(buf + n, max - n, ",\"type\":\"remote_id\"");
     n = n < max ? n : max;
 
     // Use the UAS serial / registration as the "flight" label so it shows in generic aircraft lists.
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid) && uas_id[0] != '\0') {
-        n += snprintf(buf + n, max - n, ",\"flight\":\"%s\"", uas_id);
+        n += FormatText(buf + n, max - n, ",\"flight\":\"%s\"", uas_id);
         n = n < max ? n : max;
     }
 
     // category: readsb "B7" = "Unmanned Aerial Vehicle".
-    n += snprintf(buf + n, max - n, ",\"category\":\"B7\"");
+    n += FormatText(buf + n, max - n, ",\"category\":\"B7\"");
     n = n < max ? n : max;
 
     // lat / lon
@@ -523,7 +523,7 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
 
     // alt_geom (geometric / WGS84 altitude)
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagGNSSAltitudeValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"alt_geom\":%d",
 #else
@@ -535,7 +535,7 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
 
     // gs (ground speed, kts)
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagHorizontalSpeedValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"gs\":%d",
 #else
@@ -547,22 +547,22 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
 
     // track
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagDirectionValid)) {
-        n += snprintf(buf + n, max - n, ",\"track\":%.1f", aircraft.direction_deg);
+        n += FormatText(buf + n, max - n, ",\"track\":%.1f", aircraft.direction_deg);
         n = n < max ? n : max;
     }
 
     // RSSI (Remote ID advertisements always carry a signal strength).
-    n += snprintf(buf + n, max - n, ",\"rssi\":%d", aircraft.last_message_signal_strength_dbm);
+    n += FormatText(buf + n, max - n, ",\"rssi\":%d", aircraft.last_message_signal_strength_dbm);
     n = n < max ? n : max;
 
     // Remote-ID-specific fields for a richer UI.
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagBasicIDValid)) {
-        n += snprintf(buf + n, max - n, ",\"rid_uas_id\":\"%s\",\"rid_id_type\":%u,\"rid_ua_type\":%u", uas_id,
+        n += FormatText(buf + n, max - n, ",\"rid_uas_id\":\"%s\",\"rid_id_type\":%u,\"rid_ua_type\":%u", uas_id,
                       aircraft.uas_id_type, aircraft.ua_type);
         n = n < max ? n : max;
     }
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagOperatorIDValid)) {
-        n += snprintf(buf + n, max - n, ",\"rid_operator_id\":\"%s\"", operator_id);
+        n += FormatText(buf + n, max - n, ",\"rid_operator_id\":\"%s\"", operator_id);
         n = n < max ? n : max;
     }
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagOperatorPositionValid)) {
@@ -570,7 +570,7 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
                                      aircraft.operator_latitude_awb, aircraft.operator_longitude_awb);
     }
     if (aircraft.HasBitFlag(RemoteIDAircraft::kBitFlagHeightValid)) {
-        n += snprintf(buf + n, max - n,
+        n += FormatText(buf + n, max - n,
 #if defined(ON_PICO) || defined(ON_HOST)
                       ",\"rid_height\":%d",
 #else
@@ -580,7 +580,7 @@ inline int16_t WriteAircraftJSONRemoteIDAircraftStr(char buf[], const RemoteIDAi
         n = n < max ? n : max;
     }
 
-    n += snprintf(buf + n, max - n, "}\n");
+    n += FormatText(buf + n, max - n, "}\n");
 
     if (n >= max) return -1;  // Buffer overrun.
     return n;
@@ -616,20 +616,20 @@ inline int16_t WriteAircraftJSONADSLAircraftStr(char buf[], const ADSLAircraft& 
     const int16_t max = kAircraftJSONMessageStrMaxLen;
     bool is_icao = aircraft.address_mapping == DecodedADSLPacket::kAddressMappingICAO;
 
-    n += snprintf(buf + n, max - n, "{\"hex\":\"%s%06lx\",\"type\":\"adsl\",\"link\":\"adsl\"", is_icao ? "" : "~",
+    n += FormatText(buf + n, max - n, "{\"hex\":\"%s%06lx\",\"type\":\"adsl\",\"link\":\"adsl\"", is_icao ? "" : "~",
                   (unsigned long)(aircraft.address & 0xFFFFFF));
     n = n < max ? n : max;
 
     char category_str[4];
     if (EmitterCategoryToStr(category_str, sizeof(category_str), aircraft.GetEmitterCategory())) {
-        n += snprintf(buf + n, max - n, ",\"category\":\"%s\"", category_str);
+        n += FormatText(buf + n, max - n, ",\"category\":\"%s\"", category_str);
         n = n < max ? n : max;
     }
 
     if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagPositionValid)) {
         n = AppendAircraftJSONLatLon(buf, n, max, "lat", "lon", aircraft.latitude_awb, aircraft.longitude_awb);
         if (timestamp_ms != 0) {
-            n += snprintf(buf + n, max - n, ",\"seen_pos\":%.1f",
+            n += FormatText(buf + n, max - n, ",\"seen_pos\":%.1f",
                           (timestamp_ms - aircraft.last_position_update_ms) / 1000.0f);
             n = n < max ? n : max;
         }
@@ -637,47 +637,47 @@ inline int16_t WriteAircraftJSONADSLAircraftStr(char buf[], const ADSLAircraft& 
     n = AppendAircraftJSONDistanceAndBearing(buf, n, max, aircraft);
 
     if (aircraft.IsOnGround()) {
-        n += snprintf(buf + n, max - n, ",\"on_ground\":1");
+        n += FormatText(buf + n, max - n, ",\"on_ground\":1");
         n = n < max ? n : max;
     }
     if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSAltitudeValid)) {
-        n += snprintf(buf + n, max - n, ",\"alt_geom\":%ld", (long)aircraft.gnss_altitude_ft);
+        n += FormatText(buf + n, max - n, ",\"alt_geom\":%ld", (long)aircraft.gnss_altitude_ft);
         n = n < max ? n : max;
     }
     if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagHorizontalSpeedValid)) {
-        n += snprintf(buf + n, max - n, ",\"gs\":%ld", (long)aircraft.speed_kts);
+        n += FormatText(buf + n, max - n, ",\"gs\":%ld", (long)aircraft.speed_kts);
         n = n < max ? n : max;
     }
     if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagDirectionValid)) {
-        n += snprintf(buf + n, max - n, ",\"track\":%.1f", aircraft.direction_deg);
+        n += FormatText(buf + n, max - n, ",\"track\":%.1f", aircraft.direction_deg);
         n = n < max ? n : max;
     }
     if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagGNSSVerticalRateValid)) {
-        n += snprintf(buf + n, max - n, ",\"geom_rate\":%ld", (long)aircraft.gnss_vertical_rate_fpm);
+        n += FormatText(buf + n, max - n, ",\"geom_rate\":%ld", (long)aircraft.gnss_vertical_rate_fpm);
         n = n < max ? n : max;
     }
 
-    n += snprintf(buf + n, max - n, ",\"nic\":%u,\"nac_p\":%u,\"nac_v\":%u,\"sil\":%u,\"gva\":%u,\"sda\":%u",
+    n += FormatText(buf + n, max - n, ",\"nic\":%u,\"nac_p\":%u,\"nac_v\":%u,\"sil\":%u,\"gva\":%u,\"sda\":%u",
                   aircraft.GetNIC(), aircraft.GetNACp(), aircraft.velocity_accuracy, aircraft.source_integrity_level,
                   aircraft.vertical_accuracy, aircraft.design_assurance);
     n = n < max ? n : max;
 
     if (aircraft.emergency > DecodedADSLPacket::kEmergencyNone && aircraft.emergency < 8) {
-        n += snprintf(buf + n, max - n, ",\"emergency\":\"%s\"", kADSLEmergencyStrings[aircraft.emergency]);
+        n += FormatText(buf + n, max - n, ",\"emergency\":\"%s\"", kADSLEmergencyStrings[aircraft.emergency]);
         n = n < max ? n : max;
     }
 
-    n += snprintf(buf + n, max - n,
+    n += FormatText(buf + n, max - n,
                   ",\"rssi\":%d,\"messages\":%lu,\"adsl_amt\":\"%s\",\"adsl_category\":%u,\"adsl_version\":%u",
                   aircraft.last_message_signal_strength_dbm, (unsigned long)aircraft.num_frames_received,
                   ADSLAddressMappingToStr(aircraft.address_mapping), aircraft.category, aircraft.protocol_version);
     n = n < max ? n : max;
     if (aircraft.HasBitFlag(ADSLAircraft::kBitFlagRelayed)) {
-        n += snprintf(buf + n, max - n, ",\"adsl_relayed\":true");
+        n += FormatText(buf + n, max - n, ",\"adsl_relayed\":true");
         n = n < max ? n : max;
     }
 
-    n += snprintf(buf + n, max - n, "}\n");
+    n += FormatText(buf + n, max - n, "}\n");
     if (n >= max) return -1;  // Buffer overrun.
     return n;
 }

@@ -1075,6 +1075,10 @@ class ADSBeeAT {
         }
     }
 
+    isOpen() { return !!this.ws && this.ws.readyState === WebSocket.OPEN; }
+
+    get overNetwork() { return true; }  // Lost when the receiver's network restarts.
+
     getMsTimestamp() {
         return Math.floor((Date.now() - this.connectTimestamp));
     }
@@ -1349,6 +1353,12 @@ function restoredCommand(line) {
 }
 
 const SETTING_RE = /^AT\+\w+=/;
+// How the receiver is reached. These commands only store a value; the next one that passes the settings on to the
+// receiver's ESP32 restarts it with them, and a connection over the network is lost. AT+SETTINGS=SAVE has to be that one.
+const NETWORK_SETTING_RE = /^AT\+(ETHERNET|ETHERNET_IP|WIFI_\w+|HOSTNAME|IP_MODE)=/;
+const SAVE = 'AT+SETTINGS=SAVE';
+
+const pause = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
  * Splits what a command printed so far into lines. The pieces it comes in can end anywhere, also inside a line, so
@@ -1361,34 +1371,72 @@ function parseReply(text) {
         // "ERROR <reason>" ends a refused command; "ERROR: ..." is a log line.
         const refused = /^(?:ERROR(?!:)\b|CppAT::\w+:)\s*(.*)$/.exec(lines[i]);
         if (refused) return { lines: lines.slice(0, i), end: 'ERROR', error: refused[1].replace(/[.\s]+$/, '') };
+        const noNumber = /^Error converting argument (\d+)/.exec(lines[i]);  // Counted from 0.
+        if (noNumber) return { lines: lines.slice(0, i), end: 'ERROR', error: `value ${+noNumber[1] + 1} is not a valid number` };
     }
     return { lines, end: null, error: '' };
 }
 
-/** Sends one command and waits for its whole reply. A command without an answer is sent once more. */
-async function commandReply(adsbee, command, timeoutMs = 6000) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-        adsbee.messageQueue = [];
+/** Sends a command, then hands what came in so far to done() until that returns something. Throws without an answer. */
+async function exchange(adsbee, command, timeoutMs, done) {
+    adsbee.messageQueue = [];
+    if (adsbee.isOpen()) {
         await adsbee.sendCmd(command + '\r\n');
         const deadline = Date.now() + timeoutMs;
         let text = '';
         while (Date.now() < deadline) {
             const received = adsbee.messageQueue.splice(0).join('');
             if (received) {
-                text += received;
-                const reply = parseReply(text);
-                if (reply.end) return reply;
+                const result = done(text += received);
+                if (result != null) return result;
+            } else if (!adsbee.isOpen()) {
+                break;
             }
-            await new Promise(resolve => setTimeout(resolve, 5));
+            await pause(5);
         }
     }
     throw new Error('the receiver did not answer');
 }
 
+/** Sends one command and waits for its whole reply. */
+function commandReply(adsbee, command, timeoutMs = 6000) {
+    return exchange(adsbee, command, timeoutMs, (text) => {
+        const reply = parseReply(text);
+        return reply.end ? reply : null;
+    });
+}
+
+/** The value AT+<name>? prints. Skips what is left of answers to earlier commands. */
+function readValue(adsbee, name, timeoutMs = 3000) {
+    return exchange(adsbee, `AT+${name}?`, timeoutMs,
+        (text) => (new RegExp(`^${name}=(.*?)\\r*\\n`, 'm').exec(text) || [])[1]);
+}
+
+/**
+ * Connects again. The receiver's ESP32 may be restarting: that and joining a Wi-Fi network take up to 20 s.
+ * @return The receiver's uptime in seconds, null when it can't be reached.
+ */
+async function reconnect(adsbee) {
+    const deadline = Date.now() + 45000;
+    do {
+        await adsbee.disconnect();
+        try {
+            await Promise.race([adsbee.connect(), pause(5000).then(() => { throw new Error('no connection'); })]);
+            return Number(await readValue(adsbee, 'UPTIME'));
+        } catch {
+            await pause(1000);
+        }
+    } while (Date.now() < deadline);
+    return null;
+}
+
 /** The settings as AT commands, one per line. Throws rather than return part of them. */
 async function readSettings(adsbee) {
     for (let attempt = 0; attempt < 2; attempt++) {
-        const reply = await commandReply(adsbee, 'AT+SETTINGS?DUMP');
+        const reply = await commandReply(adsbee, 'AT+SETTINGS?DUMP').catch(async (error) => {
+            if (attempt > 0 || await reconnect(adsbee) === null) throw error;
+            return { lines: [], end: 'OK' };
+        });
         if (reply.end !== 'OK') throw new Error(`the receiver answered: ${reply.error || 'ERROR'}`);
         const commands = reply.lines.filter(line => SETTING_RE.test(line));
         // Two commands in one line: something in between got lost.
@@ -1419,53 +1467,171 @@ function settingName(command) {
     return m ? m[0] : 'a line that is not a setting';
 }
 
+/** Where a receiver with these settings is reached, one way per entry. hostname: if the settings have none. */
+function whereToFind(commands, hostname) {
+    const values = (start) => {
+        const last = commands.filter(command => command.startsWith(start)).pop();
+        return last ? last.slice(start.length).split(',') : [];
+    };
+    const urls = (name) => {
+        const [ip] = values(`AT+${name}_IP=IPV4,`), [host = hostname] = values('AT+HOSTNAME=');
+        return [host && `http://${host}.local/`, /^\d/.test(ip) && `http://${ip}/`].filter(Boolean).join(' or ');
+    };
+    const [sta, ap] = [values('AT+WIFI_STA='), values('AT+WIFI_AP=')];
+    const ways = [];
+    if (values('AT+ETHERNET=')[0] === '1') ways.push(`by Ethernet: ${urls('ETHERNET')}`);
+    if (sta[0] === '1') ways.push(`in the Wi-Fi network "${sta[1]}": ${urls('WIFI_STA')}`);
+    if (ap[0] === '1') ways.push(`in its own Wi-Fi network "${ap[1]}": http://192.168.4.1/`);
+    return ways.length ? ways : ['only by USB, its Wi-Fi and Ethernet are off'];
+}
+
+/** What a restore changes about how the receiver is reached: {names, where(commands in use)}, or null for nothing. */
+async function networkChange(adsbee, network) {
+    const current = (await readSettings(adsbee)).trim().split('\n');
+    const changed = network.filter(command => !current.includes(command));
+    if (!changed.length) return null;
+    const hostname = await readValue(adsbee, 'HOSTNAME');
+    return {
+        names: [...new Set(changed.map(settingName))],
+        where: (commands) => whereToFind([...current, ...commands], hostname),
+    };
+}
+
 /**
- * Sends every command of a settings file, then saves. A refused line doesn't stop the others; it gets a second try at
+ * Sends every command of a settings file and saves. A refused line doesn't stop the others; it gets a second try at
  * the end, when what it depends on is set. Saves also when lines were refused: the others are in use already, and
- * would be gone after the next restart. Throws, without saving, when the receiver stops answering.
- * @return {done, refused: ['AT+NAME: reason'], cut: ['AT+NAME']}
+ * would be gone after the next restart.
+ *
+ * The network settings go last. If they change something, the other settings are saved before them, and the last save
+ * restarts the receiver's network. A command whose answer is lost with the connection is sent again over a new one.
+ * Only an answered save counts as saved.
+ *
+ * @param onProgress(done, total, connecting)
+ * @param mayChangeNetwork({names, where}) Asked before anything is changed. False: change nothing.
+ * @return null if not allowed, or {done, refused: ['AT+NAME: reason'], cut: ['AT+NAME'], change, saved}. saved false:
+ * the last save was to change the receiver's network, and it can't be reached since.
  */
-async function restoreSettingsText(adsbee, text, onProgress = () => { }) {
+async function restoreSettingsText(adsbee, text, onProgress = () => { }, mayChangeNetwork = () => true) {
     const { commands, cut } = parseSettingsFile(text);
     if (!commands.length) throw new Error('there are no settings in this file');
-    let left = commands.filter(command => SETTING_RE.test(command)), done = 0;
-    const unknown = commands.filter(command => !SETTING_RE.test(command)).map(settingName);
-    let refused = [];
-    for (let pass = 0; pass < 2 && left.length; pass++) {
-        const again = [];
-        refused = [];
-        for (const command of left) {
-            const reply = await commandReply(adsbee, restoredCommand(command)).catch((error) => {
-                throw new Error(`${error.message} after ${done} of ${commands.length} settings. Nothing was saved: restart `
-                    + 'the receiver to go back to its saved settings');
-            });
-            if (reply.end === 'OK') {
-                onProgress(++done, commands.length);
-            } else {
-                again.push(command);
-                refused.push(`${settingName(command)}: ${reply.error || 'ERROR'}`);
-            }
+    const refused = new Map();  // Command: reason.
+    for (const command of commands) {
+        if (!SETTING_RE.test(command)) refused.set(command, '');
+        else if (adsbee.overNetwork && /^AT\+ESP32_ENABLE=0\s*$/.test(command)) {
+            refused.set(command, 'left out, it turns off the network this page uses');
         }
-        left = again;
     }
-    if (!done) throw new Error(`the receiver refused every line (${refused[0]})`);
-    const saved = await commandReply(adsbee, 'AT+SETTINGS=SAVE', 10000).catch(() => ({ end: null, error: 'no answer' }));
-    if (saved.end !== 'OK') {
-        throw new Error(`the settings are in use, but the receiver did not confirm saving them (${saved.error || 'ERROR'}). `
-            + 'Check them after its next restart');
+    const settings = commands.filter(command => !refused.has(command));
+    const network = settings.filter(command => NETWORK_SETTING_RE.test(command));
+
+    const bootTime = (uptimeSec) => Date.now() - uptimeSec * 1000;
+    const uptimeSec = await readValue(adsbee, 'UPTIME').catch(() => reconnect(adsbee));
+    if (uptimeSec === null) throw new Error('the receiver did not answer');
+    let booted = bootTime(uptimeSec);
+    const change = network.length && adsbee.overNetwork ? await networkChange(adsbee, network) : null;
+    if (change && !await mayChangeNetwork({ names: change.names, where: change.where(network) })) return null;
+
+    let steps = [...settings.filter(command => !NETWORK_SETTING_RE.test(command)), ...(change ? [SAVE] : []), ...network, SAVE];
+    let next = 0, firstUnsaved = 0, tries = 0, reboots = 0, secondTry = false;
+    const inUse = new Set(), unsaved = new Set();
+    const progress = (connecting) => onProgress(inUse.size, new Set(commands).size, connecting);
+    const result = (saved) => ({
+        done: inUse.size, cut, saved,
+        change: change && { names: change.names, where: change.where(network.filter(command => inUse.has(command))) },
+        refused: [...refused].map(([command, reason]) => settingName(command) + (reason && `: ${reason}`)),
+    });
+    const stopped = (reason) => new Error(`${reason} after ${inUse.size} of ${new Set(commands).size} settings. `
+        + (firstUnsaved ? `All but the network settings (${change.names.join(', ')}) are saved`
+            : 'Nothing was saved: restart the receiver to go back to its saved settings'));
+    const notSaved = (reason) => new Error('the settings are in use, but the receiver did not confirm saving them '
+        + `(${reason}). Check them after its next restart`);
+
+    while (true) {
+        if (next === steps.length) {
+            const again = steps.filter(command => refused.has(command));
+            if (secondTry || !again.length) break;
+            secondTry = true;
+            steps = [...again, SAVE];
+            next = firstUnsaved = 0;
+        }
+        const command = steps[next];
+        if (command === SAVE && !unsaved.size) {
+            firstUnsaved = ++next;
+            continue;
+        }
+
+        let reply;
+        try {
+            reply = await commandReply(adsbee, restoredCommand(command));
+        } catch {
+            let uptime = null;
+            if (++tries < 3) {
+                progress(true);
+                uptime = await reconnect(adsbee);
+            }
+            if (uptime === null) {
+                if (secondTry) {
+                    for (const lost of unsaved) {
+                        inUse.delete(lost);
+                        refused.set(lost, 'not saved, the receiver did not answer');
+                    }
+                    break;
+                }
+                if (next < steps.length - 1) throw stopped('the receiver did not answer');
+                if (!change) throw notSaved('no answer');
+                return result(false);
+            }
+            if (bootTime(uptime) > booted + 5000) {
+                // Not only its ESP32 restarted, the whole receiver: what wasn't saved is gone.
+                if (++reboots > 2) throw stopped('the receiver keeps restarting');
+                booted = bootTime(uptime);
+                for (const lost of unsaved) inUse.delete(lost);
+                unsaved.clear();
+                next = firstUnsaved;
+                tries = 0;
+            }
+            continue;
+        }
+
+        tries = 0;
+        next++;
+        if (command === SAVE) {
+            if (reply.end !== 'OK') throw notSaved(reply.error || 'ERROR');
+            unsaved.clear();
+            firstUnsaved = next;
+        } else if (reply.end === 'OK') {
+            refused.delete(command);
+            inUse.add(command);
+            unsaved.add(command);
+            progress(false);
+        } else {
+            refused.set(command, reply.error || 'ERROR');
+        }
     }
-    return { done, refused: [...unknown, ...refused], cut };
+    if (!inUse.size) throw new Error(`the receiver refused every line (${result(false).refused[0]})`);
+    return result(true);
+}
+
+/** What to ask before a restore that changes how the receiver is reached. */
+function networkQuestion({ names, where }) {
+    return `This file changes how the receiver is reached: ${names.join(', ')}.\n\nIt restarts its network at the end, and this `
+        + `page may lose it. The receiver is then reached\n- ${where.join('\n- ')}\n\nRestore the settings?`;
 }
 
 /** {text, failed} to show after a restore. */
-function restoreSummary({ done, refused, cut }) {
-    const parts = [`${done} settings restored and saved.`];
+function restoreSummary(result) {
+    if (!result) return { text: 'Nothing was changed.', failed: false };
+    const { done, refused, cut, change, saved } = result;
+    const parts = [saved ? `${done} settings restored and saved.`
+        : `${done} settings sent. The receiver restarted its network and does not answer at this address any more. The `
+        + `network settings (${change.names.join(', ')}) could not be checked, the others are saved.`];
     if (refused.length) parts.push(`${refused.length} refused: ${refused.join('; ')}.`);
     if (cut.length) {
         parts.push(`This file is incomplete, an older version of this page saved it: ${cut.join(', ')} skipped, and more `
             + 'can be missing. What the file lacks was not changed. Check the settings, then download a new file.');
     }
-    return { text: parts.join(' '), failed: refused.length > 0 || cut.length > 0 };
+    if (change) parts.push(`${saved ? 'The receiver is now reached' : 'Look for the receiver'} ${change.where.join(', or ')}`);
+    return { text: parts.join(' '), failed: !saved || refused.length > 0 || cut.length > 0 };
 }
 // END SETTINGS_FILE
 
@@ -1539,7 +1705,9 @@ class SettingsManager {
         this.showStatus('Restoring the settings...');
         await this.run('Restore failed', async (adsbee) => {
             const result = await restoreSettingsText(adsbee, await file.text(),
-                (done, total) => this.showStatus(`Restoring the settings: ${done} of ${total}...`));
+                (done, total, connecting) => this.showStatus(`Restoring the settings: ${done} of ${total}...`
+                    + (connecting ? ' Connecting again, this can take a minute.' : '')),
+                (change) => confirm(networkQuestion(change)));
             const { text, failed } = restoreSummary(result);
             this.showStatus(text, failed);
         });

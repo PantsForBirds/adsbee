@@ -6,6 +6,7 @@
 #include "awb_utils.h"
 #include "fixedmath/fixed_math.hpp"
 #include "macros.hh"
+#include "text_format.hh"
 
 namespace {
 
@@ -361,10 +362,10 @@ int FormatAWBDeg(char* buf, size_t len, uint32_t awb, uint8_t decimals) {
     const uint32_t units = AWBMagnitudeToScaledDeg(negative ? 0u - awb : awb, decimals);
     const char* sign = negative && units != 0 ? "-" : "";
     if (decimals == 0) {
-        return snprintf(buf, len, "%s%lu", sign, static_cast<unsigned long>(units));
+        return FormatText(buf, len, "%s%lu", sign, static_cast<unsigned long>(units));
     }
-    return snprintf(buf, len, "%s%lu.%0*lu", sign, static_cast<unsigned long>(units / kPowersOf10[decimals]),
-                    static_cast<int>(decimals), static_cast<unsigned long>(units % kPowersOf10[decimals]));
+    return FormatText(buf, len, "%s%lu.%0*lu", sign, static_cast<unsigned long>(units / kPowersOf10[decimals]),
+                      static_cast<int>(decimals), static_cast<unsigned long>(units % kPowersOf10[decimals]));
 }
 
 bool ParseDegE7(std::string_view text, int32_t& deg_e7) {
