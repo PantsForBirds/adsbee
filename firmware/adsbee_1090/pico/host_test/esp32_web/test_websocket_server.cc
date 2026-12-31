@@ -23,6 +23,11 @@ void Wait(uint32_t ms) { model_time_us += ms * 1000ll; }
 struct Socket {
     bool writable = true;
     bool broken = false;  // Reset by the client or shut down here: every read fails at once.
+    bool stuck = false;   // Only the first byte of the next frame gets out.
+    uint32_t num_first_bytes = 0;
+    // Stuck, too. While the main task waits to send the rest, the client leaves (its page is reloaded) and the web
+    // server's task closes the session.
+    bool leaves_during_next_frame = false;
     uint32_t num_frames = 0;
 };
 
@@ -133,13 +138,13 @@ class LiveConnections : public ::testing::Test {
     }
 
     // The client takes no data for long enough to be dropped.
-    void StallUntilDropped() {
+    void StallUntilDropped(uint16_t num_others = 0) {
         web_server_.sockets[fd_].writable = false;
-        for (int i = 0; i < 12 && live_.GetNumClients() > 0; i++) {
+        for (int i = 0; i < 12 && live_.GetNumClients() > num_others; i++) {
             live_.BroadcastMessage("{}");
             Wait(1000);
         }
-        ASSERT_EQ(live_.GetNumClients(), 0);
+        ASSERT_EQ(live_.GetNumClients(), num_others);
     }
     // All other slots are taken, so the next visitor gets the one of the dropped client.
     void LetAVisitorWait() {
@@ -190,9 +195,9 @@ esp_err_t httpd_queue_work(httpd_handle_t, httpd_work_fn_t work, void* arg) {
 int httpd_req_to_sockfd(httpd_req_t* req) { return req->fd; }
 httpd_ws_client_info_t httpd_ws_get_fd_info(httpd_handle_t, int fd) {
     int slot = web_server->FindSlot(fd);
-    return slot >= 0 && web_server->sessions[slot].websocket && !web_server->sessions[slot].marked_to_close
-               ? HTTPD_WS_CLIENT_WEBSOCKET
-               : HTTPD_WS_CLIENT_INVALID;
+    if (slot < 0) return HTTPD_WS_CLIENT_INVALID;
+    const WebServerModel::Session& session = web_server->sessions[slot];
+    return session.websocket && !session.marked_to_close ? HTTPD_WS_CLIENT_WEBSOCKET : HTTPD_WS_CLIENT_HTTP;
 }
 esp_err_t httpd_ws_recv_frame(httpd_req_t* req, httpd_ws_frame_t* frame, size_t) {
     frame->type = web_server->frame_type;
@@ -203,8 +208,16 @@ esp_err_t httpd_ws_send_frame(httpd_req_t*, httpd_ws_frame_t*) { return ESP_OK; 
 int lwip_select(int max_fd_plus_1, fd_set*, fd_set*, fd_set*, struct timeval*) {
     return web_server->sockets[max_fd_plus_1 - 1].writable ? 1 : 0;
 }
-ssize_t lwip_send(int fd, const void*, size_t len, int) {
-    web_server->sockets[fd].num_frames++;
+ssize_t lwip_send(int fd, const void*, size_t len, int flags) {
+    Socket& socket = web_server->sockets[fd];
+    if (socket.stuck || socket.leaves_during_next_frame) {
+        if (socket.num_first_bytes++ == 0) return 1;
+        if ((flags & MSG_DONTWAIT) || socket.stuck) return -1;
+        socket.broken = true;
+        while (web_server->IsOpen(fd)) web_server->Pass();
+        return -1;
+    }
+    socket.num_frames++;
     return len;
 }
 int lwip_setsockopt(int, int, int, const void*, socklen_t) { return 0; }
@@ -232,6 +245,39 @@ TEST_F(LiveConnections, ASlowWebServerIsNotAskedTwice) {
     StallUntilDropped();
     Run(5000);
     EXPECT_FALSE(web_server_.IsOpen(fd_));
+    ExpectThatTheVisitorStays();
+}
+
+// The first request got lost. The second one waits behind five calls, which must not ask a third time.
+TEST_F(LiveConnections, ASlowWebServerIsNotAskedAgainTooEarly) {
+    LetAVisitorWait();
+    FillQueue();
+    StallUntilDropped();
+    Run(5000);
+    EXPECT_FALSE(web_server_.IsOpen(fd_));
+    ExpectThatTheVisitorStays();
+}
+
+// The same for the first request: the five calls ahead of it are left over from a client dropped before.
+TEST_F(LiveConnections, ARequestBehindAnotherClientsCallsIsNotRepeatedTooEarly) {
+    const int second_fd = web_server_.Accept(true);
+    LetAVisitorWait();
+    web_server_.num_visitors_waiting = 2;
+    StallUntilDropped(1);
+    for (int i = 0; i < 5; i++) {
+        live_.Update();
+        Wait(1000);
+    }
+    ASSERT_EQ(web_server_.queue.size(), WebServerModel::kQueueLen);
+    web_server_.Pass();
+    ASSERT_FALSE(web_server_.IsOpen(fd_));
+    // The second client's frame gets stuck half way: dropped now, its request takes the last place.
+    web_server_.sockets[second_fd].stuck = true;
+    live_.BroadcastMessage("{}");
+    ASSERT_EQ(live_.GetNumClients(), 0);
+    Run(5000);
+    EXPECT_FALSE(web_server_.IsOpen(second_fd));
+    ASSERT_EQ(web_server_.num_visitors_waiting, 0);
     ExpectThatTheVisitorStays();
 }
 
@@ -290,4 +336,64 @@ TEST_F(LiveConnections, AClientThatReadsAgainInTimeStays) {
     Run();
     EXPECT_TRUE(web_server_.IsOpen(fd_));
     EXPECT_GT(web_server_.sockets[fd_].num_frames, 0u);
+}
+
+// The client leaves by itself about when it is dropped. The closed session's slot goes to the next visitor at once, and
+// a request to close that is still in the queue would hit them.
+TEST_F(LiveConnections, AClientThatLeavesWhileItIsDroppedLeavesTheNextVisitorAlone) {
+    for (uint32_t ms_per_pass : {50, 500, 1000}) {
+        for (uint32_t leaves_at_ms = 9000; leaves_at_ms < 19000; leaves_at_ms += 50) {
+            SCOPED_TRACE(testing::Message() << "pass every " << ms_per_pass << " ms, leaves at " << leaves_at_ms);
+            web_server_ = WebServerModel();
+            SetUp();
+            LetAVisitorWait();
+            web_server_.sockets[fd_].writable = false;
+            for (uint32_t ms = 0; ms < 40000; ms += 50) {
+                if (ms % 1000 == 0) {
+                    live_.BroadcastMessage("{}");
+                    web_server_.Queue([]() {});  // The cleanup of idle page loads.
+                }
+                if (ms == leaves_at_ms && web_server_.IsOpen(fd_)) web_server_.sockets[fd_].broken = true;
+                live_.Update();
+                if (ms % ms_per_pass == 0) web_server_.Pass();
+                Wait(50);
+            }
+            ASSERT_FALSE(web_server_.IsOpen(fd_));
+            ASSERT_NO_FATAL_FAILURE(ExpectThatTheVisitorStays());
+        }
+    }
+}
+
+// The page is reloaded while a frame to it is half sent. httpd has closed the session by the time the main task drops
+// the client, and the reloaded page's connection gets the same file descriptor.
+TEST_F(LiveConnections, AReloadedPageWithTheSameFileDescriptorStays) {
+    for (bool after_another_drop : {false, true}) {
+        SCOPED_TRACE(after_another_drop);
+        web_server_ = WebServerModel();
+        SetUp();
+        if (after_another_drop) {  // The main task has asked for another client's close a moment ago.
+            int other_fd = web_server_.Accept(true);
+            web_server_.sockets[other_fd].writable = false;
+            while (live_.GetNumClients() > 1) {
+                live_.BroadcastMessage("{}");
+                Wait(1000);
+            }
+            for (int i = 0; i < 5 && web_server_.IsOpen(other_fd); i++) {
+                live_.Update();
+                web_server_.Pass();
+                Wait(50);
+            }
+            ASSERT_FALSE(web_server_.IsOpen(other_fd));
+        }
+        web_server_.sockets[fd_].leaves_during_next_frame = true;
+        live_.BroadcastMessage("{}");
+        ASSERT_FALSE(web_server_.IsOpen(fd_));
+        while (!web_server_.queue.empty()) web_server_.Pass();
+
+        web_server_.next_fd = fd_;
+        ASSERT_EQ(web_server_.Accept(true), fd_);
+        Run();
+        EXPECT_TRUE(web_server_.IsOpen(fd_));
+        EXPECT_EQ(live_.GetNumClients(), 1);
+    }
 }

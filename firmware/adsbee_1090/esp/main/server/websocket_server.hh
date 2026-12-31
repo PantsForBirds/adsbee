@@ -180,15 +180,17 @@ class WebSocketServer {
     WebSocketFrameWriter::Result SendMessageFrame(int client_fd, const char *message, int16_t len_bytes,
                                                   uint32_t writable_timeout_ms);
 
-    bool RemoveFromClients(int client_fd);
-    // Stops tracking the client and has httpd close its session (see CloseDroppedClients()).
+    // Frees the client's entry in clients_. Takes no lock: the caller holds clients_lock_.
+    // Returns the entry's index, -1 if the client isn't tracked.
+    int StopTracking(int client_fd);
+    // Stops tracking the client and asks httpd to close its session. CloseDroppedClients() asks again if that got lost.
     void DropClient(int client_fd);
     /**
-     * Runs on the web server's task, once a second while a dropped client's session is open. Asks httpd to close it,
-     * and asks again if that got lost: httpd's queue holds kWebServerQueueLen requests, and it is full when the task
-     * hung in sending a page. A request to close names the session's slot, not the client, so a second one must not be
-     * queued while the first can still be there: it would close the next visitor. After kWebServerQueueLen more calls,
-     * which came through the same queue, it can't be.
+     * Runs on the web server's task, once a second while a dropped client's session is open. Asks httpd again to close
+     * it if the request got lost: httpd's queue holds kWebServerQueueLen requests, and it is full when the task hung in
+     * sending a page. A request to close names the session's slot, not the client, so a second one must not be queued
+     * while the first can still be there: it would close the next visitor. After kWebServerQueueLen more calls, which
+     * came through the same queue, it can't be.
      */
     void CloseDroppedClients();
 
@@ -205,10 +207,13 @@ class WebSocketServer {
     WSClientInfo clients_[kMaxNumClients] = {0};
 
     struct DroppedClient {
-        volatile int fd = -1;           // Set by the main task, cleared by the web server's task.
+        int fd = -1;                    // -1: free entry.
         uint8_t num_calls_to_wait = 0;  // Calls of CloseDroppedClients() before it may ask again.
     };
     DroppedClient dropped_clients_[kMaxNumClients];
+    // Clients are dropped by the main task and by the web server's task, which also closes sessions: held to take a
+    // client out of clients_ and to change dropped_clients_.
+    portMUX_TYPE clients_lock_ = portMUX_INITIALIZER_UNLOCKED;
     uint32_t last_close_request_timestamp_ms_ = 0;
 };
 

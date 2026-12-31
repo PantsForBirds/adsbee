@@ -11,12 +11,17 @@
 typedef int BaseType_t;
 typedef uint32_t TickType_t;
 typedef void* SemaphoreHandle_t;
+typedef int portMUX_TYPE;
 
 #define pdTRUE               1
 #define portMAX_DELAY        0xFFFFFFFFu
 #define portTICK_PERIOD_MS   1
 #define pdMS_TO_TICKS(ms)    (ms)
 #define IRAM_ATTR
+
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(mux)      ((void)(mux))
+#define portEXIT_CRITICAL(mux)       ((void)(mux))
 
 inline SemaphoreHandle_t xSemaphoreCreateMutex() {
     static int mutex;
