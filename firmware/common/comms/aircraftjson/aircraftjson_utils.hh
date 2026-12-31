@@ -682,6 +682,85 @@ inline int16_t WriteAircraftJSONADSLAircraftStr(char buf[], const ADSLAircraft& 
     return n;
 }
 
+static const char* const kContactAddressTypeStrings[] = {"icao", "device", "random", "test"};
+
+/**
+ * Writes a contact as a readsb-style JSON object. "type" names its source and "link" the receiver that decoded it.
+ * Non-ICAO addresses get the '~' prefix. Fields of contacts: "addr_type"; "hacc" (95 % horizontal accuracy, m);
+ * "test", true for a simulated aircraft; "local_only", true if it may not go to network feeds.
+ */
+inline int16_t WriteAircraftJSONContactAircraftStr(char buf[], const ContactAircraft& aircraft,
+                                                   uint32_t timestamp_ms = 0) {
+    int16_t n = 0;
+    const int16_t max = kAircraftJSONMessageStrMaxLen;
+
+    n += snprintf(buf + n, max - n, "{\"hex\":\"%s%06lx\",\"type\":\"%s\",\"link\":\"" SUB_GHZ_RECEIVER_NAME
+                  "\",\"addr_type\":\"%s\"", aircraft.HasICAOAddress() ? "" : "~",
+                  (unsigned long)(aircraft.address & 0xFFFFFF), aircraft.SourceInfo().json_type,
+                  kContactAddressTypeStrings[aircraft.address_type]);
+    n = n < max ? n : max;
+    if (aircraft.HasBitFlag(ContactAircraft::kBitFlagTest)) {
+        n += snprintf(buf + n, max - n, ",\"test\":true");
+        n = n < max ? n : max;
+    }
+    if (aircraft.HasBitFlag(ContactAircraft::kBitFlagLocalOnly)) {
+        n += snprintf(buf + n, max - n, ",\"local_only\":true");
+        n = n < max ? n : max;
+    }
+    char callsign[ContactAircraft::kCallsignBufLen];
+    if (aircraft.GetCallsign(callsign)) {
+        n += snprintf(buf + n, max - n, ",\"flight\":\"%s\"", callsign);
+        n = n < max ? n : max;
+    }
+
+    char category_str[4];
+    if (EmitterCategoryToStr(category_str, sizeof(category_str), aircraft.emitter_category)) {
+        n += snprintf(buf + n, max - n, ",\"category\":\"%s\"", category_str);
+        n = n < max ? n : max;
+    }
+
+    if (aircraft.HasBitFlag(ContactAircraft::kBitFlagPositionValid)) {
+        n = AppendAircraftJSONLatLon(buf, n, max, "lat", "lon", aircraft.latitude_awb, aircraft.longitude_awb);
+        if (timestamp_ms != 0) {
+            n += snprintf(buf + n, max - n, ",\"seen_pos\":%.1f",
+                          (timestamp_ms - aircraft.last_position_update_ms) / 1000.0f);
+            n = n < max ? n : max;
+        }
+    }
+    n = AppendAircraftJSONDistanceAndBearing(buf, n, max, aircraft);
+
+    if (aircraft.IsOnGround()) {
+        n += snprintf(buf + n, max - n, ",\"on_ground\":1");
+        n = n < max ? n : max;
+    }
+    if (aircraft.HasBitFlag(ContactAircraft::kBitFlagGNSSAltitudeValid)) {
+        n += snprintf(buf + n, max - n, ",\"alt_geom\":%ld", (long)aircraft.gnss_altitude_ft);
+        n = n < max ? n : max;
+    }
+    if (aircraft.HasBitFlag(ContactAircraft::kBitFlagHorizontalSpeedValid)) {
+        n += snprintf(buf + n, max - n, ",\"gs\":%ld", (long)aircraft.speed_kts);
+        n = n < max ? n : max;
+    }
+    if (aircraft.HasBitFlag(ContactAircraft::kBitFlagDirectionValid)) {
+        n += snprintf(buf + n, max - n, ",\"track\":%.1f", aircraft.direction_deg);
+        n = n < max ? n : max;
+    }
+    if (aircraft.HasBitFlag(ContactAircraft::kBitFlagGNSSVerticalRateValid)) {
+        n += snprintf(buf + n, max - n, ",\"geom_rate\":%ld", (long)aircraft.gnss_vertical_rate_fpm);
+        n = n < max ? n : max;
+    }
+    if (aircraft.horizontal_accuracy_m != 0) {
+        n += snprintf(buf + n, max - n, ",\"nac_p\":%u,\"hacc\":%u", aircraft.GetQuality().nac_p,
+                      aircraft.horizontal_accuracy_m);
+        n = n < max ? n : max;
+    }
+
+    n += snprintf(buf + n, max - n, ",\"rssi\":%d,\"messages\":%lu}\n", aircraft.last_message_signal_strength_dbm,
+                  (unsigned long)aircraft.num_frames_received);
+    if (n >= max) return -1;  // Buffer overrun.
+    return n;
+}
+
 /**
  * Lists the aircraft the Live Map websocket reports: the preferred entry per ICAO address (one target per aircraft),
  * minus those the report filter (AT+FILTER_DISTANCE_NM, AT+FILTER_ALTITUDE_FT) leaves out.
@@ -740,6 +819,8 @@ inline uint16_t WriteAircraftJSONLiveMapArray(const AircraftDictionary& dictiona
             len = WriteAircraftJSONRemoteIDAircraftStr(json_buf, *ac);
         } else if (const ADSLAircraft* ac = std::get_if<ADSLAircraft>(&itr->second); ac) {
             len = WriteAircraftJSONADSLAircraftStr(json_buf, *ac, timestamp_ms);
+        } else if (const ContactAircraft* ac = std::get_if<ContactAircraft>(&itr->second); ac) {
+            len = WriteAircraftJSONContactAircraftStr(json_buf, *ac, timestamp_ms);
         }
         if (len <= 0 || len + 2 > buf_len) {
             continue;

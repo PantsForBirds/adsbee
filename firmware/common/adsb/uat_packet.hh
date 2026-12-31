@@ -9,13 +9,13 @@ static constexpr uint16_t kUATSyncNumBits = 36;
 static constexpr uint16_t kUATSyncNumBytes = CeilBitsToBytes(kUATSyncNumBits);
 
 /**
- * A raw sub-GHz packet: a UAT ADS-B packet or an ADS-L packet (RawADSLPacket), tagged by protocol. The radio runs one
- * protocol at a time, and both share every queue and CompositeArray section. UAT ground uplinks have their own type
- * (RawUATUplinkPacket).
+ * A raw sub-GHz packet: a UAT ADS-B packet, an ADS-L packet (RawADSLPacket) or a decoded contact (SubGHzContact),
+ * tagged by protocol. The radio runs one protocol at a time, and all share every queue and CompositeArray section. UAT
+ * ground uplinks have their own type (RawUATUplinkPacket).
  */
 class RawSubGHzPacket {
    public:
-    enum Protocol : uint8_t { kProtocolUATADSB = 0, kProtocolADSL = 1 };
+    enum Protocol : uint8_t { kProtocolUATADSB = 0, kProtocolADSL = 1, kProtocolContact = 2 };
 
     static const uint64_t kUATSyncWord = 0b1110'10101100'11011101'10100100'11100010;  // 0xEACDDA4E2
 
@@ -80,7 +80,7 @@ class RawSubGHzPacket {
     int16_t sigs_dbm = INT16_MIN;         // Signal strength, in dBm.
     int16_t sigq_bits = INT16_MIN;        // Signal quality (num bits corrected by FEC, 0 = best).
     uint8_t protocol = kProtocolUATADSB;  // Protocol enum.
-    uint8_t channel = 0;                  // ADS-L channel (RawADSLPacket::Channel), 0 for UAT.
+    uint8_t channel = 0;                  // ADS-L channel (RawADSLPacket::Channel), else 0.
     // Receive time (sync word detection) in 48 MHz MLAT counts, on the Mode S time base, or 0 (none: the sub-GHz radio
     // isn't synced yet). The radio timer is converted with MLATTimeSync on the receiving chip (CC1312 at receive, m1421
     // at ingest).

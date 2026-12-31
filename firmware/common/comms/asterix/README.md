@@ -28,7 +28,8 @@ Once per second:
    - Service 3: 1090 MHz TIS-B and ADS-R rebroadcasts, DF18 CF=2, 5 and 6 (type 5, TIS-B 1090 ES).
    - Service 4: UAT TIS-B and ADS-R rebroadcasts, address qualifiers 2, 3 and 6 (type 6, TIS-B UAT).
 
-   ADS-L (service 5) and Remote ID (service 6) get no service status report: CAT023 has no service type for them.
+   ADS-L (service 5), Remote ID (service 6) and contacts (service 7) get no service status report: CAT023 has no
+   service type for them.
 2. CAT021 data blocks with one record per aircraft. Blocks are at most 1024 bytes, so each fits in one UDP
    datagram.
 
@@ -44,19 +45,20 @@ category, 008 TCAS RA and single antenna, 132 signal strength.
 How each target is heard:
 
 - I021/015 service identification is the service of the target's position: 1 or 2 for ADS-B, 3 or 4 for TIS-B and
-  ADS-R, 5 for ADS-L, 6 for Remote ID. CAT021 has no TIS-B, ADS-R, ADS-L or Remote ID flag, so use I021/015 to tell
-  them apart.
+  ADS-R, 5 for ADS-L, 6 for Remote ID, 7 for contacts (aircraft from a sub-GHz receiver that isn't built in). CAT021
+  has no flag for these, so use I021/015 to tell them apart.
 - I021/040 ATP (address type) is 0 (ICAO address) for DF17, DF18 CF=0 and ICAO-addressed TIS-B and ADS-R, and 3
   (anonymous) for DF18 CF=1, TIS-B track files and other non-ICAO addresses. UAT surface vehicles are 2, and fixed
   beacons set RAB (report from a field monitor). ADS-L senders are 0 with an ICAO address and 3 otherwise (random,
-  FLARM, OGN, FANET, manufacturer). Remote ID drones are 3; their I021/080 address is derived from the transmitter's
-  MAC address.
-- I021/210 (ADS-B version) is left out for 1090 MHz TIS-B targets, whose messages carry none, and for ADS-L and
-  Remote ID.
-- ADS-L and Remote ID report geometric height and vertical rate only (no flight level, Mode 3/A or airspeed). ADS-L
-  quality indicators come from its integrity and accuracy codes; Remote ID's are 0 (unknown). ADS-L emergencies and
-  Remote ID emergency status set I021/200. I021/170 holds the last 8 characters of a Remote ID UAS ID; ADS-L has no
-  callsign.
+  FLARM, OGN, FANET, manufacturer), and so are contacts. Remote ID drones are 3; their I021/080 address is derived from
+  the transmitter's MAC address.
+- I021/040 SIM is set for the simulated aircraft of `AT+CONTACT_TEST=<count>,,,ALL`, with I021/170 `TEST01` to `TEST16`.
+- I021/210 (ADS-B version) is left out for 1090 MHz TIS-B targets, whose messages carry none, and for ADS-L, Remote
+  ID and contacts.
+- ADS-L, Remote ID and contacts report geometric height and vertical rate only (no flight level, Mode 3/A or airspeed).
+  ADS-L quality indicators come from its integrity and accuracy codes, a contact's NACp from its accuracy; the others
+  are 0 (unknown). ADS-L emergencies and Remote ID emergency status set I021/200. I021/170 holds the last 8 characters
+  of a Remote ID UAS ID; ADS-L and contacts have no callsign.
 - An aircraft heard both directly and through a rebroadcast is reported once, from the direct source while its data
   is fresh.
 

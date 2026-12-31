@@ -228,7 +228,7 @@ void CommsManager::PublishMQTTMetrics() {
     int len = snprintf(payload, sizeof(payload),
                        "{\"hostname\":\"%s\",\"firmware\":\"%s\",\"uptime_s\":%lu,\"aircraft\":%u,\"msgs_per_s\":{",
                        hostname, version, (unsigned long)(timestamp_ms / 1000),
-                       adsbee_server.aircraft_dictionary.GetNumAircraft());
+                       adsbee_server.aircraft_dictionary.GetNumNetworkFeedAircraft());
     bool first = true;
     for (uint16_t i = 0; i < SettingsManager::Settings::kMaxNumFeeds && len < (int)sizeof(payload); i++) {
         if (feed_transports_in_use_[i] != SettingsManager::kFeedTransportMQTT || !feed_sock_is_connected_[i]) {

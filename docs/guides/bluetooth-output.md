@@ -44,7 +44,7 @@ SkyDemon, SeeYou Navigator and Enroute read Bluetooth traffic as FLARM NMEA: use
 | `GPRMC`, `GPGGA` | Ownship known and UTC time known (GNSS, or NTP) | Ownship position, speed, track; GNSS altitude (mean sea level) |
 | `PGRMZ` | Ownship from its own ADS-B, or GNSS ownship with 3+ ADS-B aircraft nearby (median GNSS minus baro difference) | Ownship pressure altitude |
 | `PFLAU` | Always | Heartbeat: number of aircraft received, GPS state. `TX` is 0 and there are no alarms |
-| `PFLAA` | Ownship known, aircraft altitude comparable (below) | One per aircraft, ADS-L sender or Remote ID drone, nearest first: position relative to ownship, track, speed, climb, aircraft type, source (ADS-B, ADS-R, TIS-B) and signal strength (both left out for ADS-L and Remote ID, which FTD-012 has no source code for) |
+| `PFLAA` | Ownship known, aircraft altitude comparable (below) | One per aircraft, ADS-L sender, Remote ID drone or [contact](../getting-started/quick-start.md#embedded-project), nearest first: position relative to ownship, track, speed, climb, aircraft type, source (ADS-B, ADS-R, TIS-B) and signal strength (both left out for ADS-L, Remote ID and contacts, which FTD-012 has no source code for) |
 
 FLARM positions are relative to ownship, so traffic needs ownship from `AT+RX_POSITION` source `GNSS` (a GNSS fix) or
 `ICAO` (the tracked aircraft with your own ICAO address). A fixed position or the lowest aircraft is not ownship.
@@ -64,6 +64,8 @@ ownship, within 1 m of the exact geodesic out to 20 km, and computed in integer 
 
 ADSBee receives only: it doesn't transmit FLARM and computes no collision alarms. Every alarm level is 0 and `PFLAU`
 reports `TX` 0, which some apps show as "No FLARM transmission".
+
+FLARM is a registered trademark of FLARM Technology AG. ADSBee is not made, approved or endorsed by FLARM Technology AG.
 
 The stream uses the same Bluetooth LE profile as FLARM's own devices (service `FFE0`, characteristic `FFE1`), so apps set
 up the way FLARM's [EFB guide (FTD-115)](https://www.flarm.com/wp-content/uploads/2026/03/FTD-115-FLARM-Hub-EFB-Guide-v1.02.pdf)

@@ -231,17 +231,43 @@ The ADSBee 1090 is intended to interface easily with external modules via UART! 
 
 What each output protocol carries (ADS-L needs `AT+SUBG_MODE=ADSL_RX_868_2` or `ADSL_RX_868_4`; Remote ID needs `AT+REMOTE_ID`):
 
-| Protocol | Mode S / ADS-B | UAT | ADS-L | Remote ID |
-|---|---|---|---|---|
-| CSBEE | `#A` | `#U` | `#L` | `#R` |
-| MAVLINK1, MAVLINK2 | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE`, emitter type UAV |
-| GDL90 | Traffic Report | Traffic Report | Traffic Report, with a position | Traffic Report, with a position |
-| AIRCRAFT_JSON | Yes | Yes | `type` `adsl` | `type` `remote_id` |
-| ASTERIX | CAT021, ADS-B with a position | CAT021, with a position | CAT021 service 5, with a position | CAT021 service 6, with a position |
-| RAW | `#MDS` | `#UAT` | `#ADL` | No |
-| BEAST | Yes | Yes, except `BEAST_NO_UAT` | No | Network feeds that accept Remote ID frames |
+| Protocol | Mode S / ADS-B | UAT | ADS-L | Remote ID | Contacts |
+|---|---|---|---|---|---|
+| CSBEE | `#A` | `#U` | `#L` | `#R` | `#X` |
+| MAVLINK1, MAVLINK2 | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE` | `ADSB_VEHICLE`, emitter type UAV | `ADSB_VEHICLE` |
+| GDL90 | Traffic Report | Traffic Report | Traffic Report, with a position | Traffic Report, with a position | Traffic Report, with a position |
+| AIRCRAFT_JSON | Yes | Yes | `type` `adsl` | `type` `remote_id` | `type` `custom` |
+| ASTERIX | CAT021, ADS-B with a position | CAT021, with a position | CAT021 service 5, with a position | CAT021 service 6, with a position | CAT021 service 7, with a position |
+| RAW | `#MDS` | `#UAT` | `#ADL` | No | No |
+| BEAST | Yes | Yes, except `BEAST_NO_UAT` | No | Network feeds that accept Remote ID frames | No |
+
+Contacts are aircraft from a sub-GHz receiver other than the built-in UAT and ADS-L ones. The released firmware contains no such receiver: its only contacts are the [simulated aircraft](#simulated-aircraft) of `AT+CONTACT_TEST`. A contact marked local only never goes to a network feed.
 
 The [datasheet](https://github.com/PantsForBirds/adsbee/blob/main/word/exports/datasheet_adsbee_1090.pdf) describes every field. Remote ID drones are heard by the ESP32, which passes their positions to the USB and UART outputs up to once per second and their IDs every 10 s.
+
+### Test Your Setup with Simulated Aircraft { #simulated-aircraft }
+
+`AT+CONTACT_TEST=4` shows 4 simulated aircraft that circle the receiver for 60 seconds, so you can try a display, a parser or your own server without real traffic. The receiver needs a position, e.g. `AT+RX_POSITION=FIXED,47.0,8.5`.
+
+`AT+CONTACT_TEST=<count>[,<source>[,<seconds>[,<outputs>]]]`
+
+- `count`: 1 to 16 aircraft; 0 stops the test and removes them.
+- `source`: `CUSTOM`.
+- `seconds`: 1 to 600, default 60. The test is never saved and doesn't survive a reboot.
+- `outputs`: where the aircraft go, default `LOCAL`.
+
+| Output | `LOCAL` | `FEEDS` | `ALL` | Marked as a test by |
+|---|---|---|---|---|
+| CSBEE, AIRCRAFT_JSON on USB and UART | Yes | Yes | Yes | `FLAGS` bit 10; `"test":true` |
+| Web map | Yes | Yes | Yes | Red TEST label and notice |
+| CSBEE, AIRCRAFT_JSON network feeds | No | Yes | Yes | `FLAGS` bit 10; `"test":true` |
+| MAVLINK1, MAVLINK2, ASTERIX | No | No | Yes | `ADSB_FLAGS_SIMULATED`; SIM bit of I021/040 |
+| GDL90 on USB, UART, WiFi and Bluetooth | No | No | Yes | Callsign only |
+| GDL90 network feeds, FLARM NMEA, RAW, BEAST | No | No | No | |
+
+`ALL` needs a fixed receiver position (`AT+RX_POSITION=FIXED,...`), so that no pilot or autopilot gets simulated traffic in flight. With any other position source the command returns an error, and if the source changes during a test, `ALL` works like `FEEDS`.
+
+The aircraft have the callsigns `TEST01` to `TEST16` and the non-ICAO addresses `FFFF00` to `FFFF0F`. When the aircraft list is full, they make room for real aircraft. `AT+CONTACT_TEST?` shows the test and its remaining seconds. Only send test aircraft to a server that you run or that expects them.
 
 ### Connect a Device via UART
 

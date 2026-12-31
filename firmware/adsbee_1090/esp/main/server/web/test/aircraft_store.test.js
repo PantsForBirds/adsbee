@@ -57,3 +57,33 @@ test('ADS-L targets get their own source and key', () => {
     assert.strictEqual(store.aircraft.get('adsl-6-~acbe3e').lat, 47.3);
     assert.strictEqual(store.aircraft.get('adsl-7-~acbe3e').lat, 47.4);
 });
+
+test('contacts get their own source and key, and test aircraft are labeled', () => {
+    const store = new AircraftStore();
+    store.ingest(report({ lat: 47.25, lon: 8.5 }));
+    const contact = { hex: '~acbe3e', type: 'custom', link: 'custom', addr_type: 'device', lat: 47.3, lon: 8.6 };
+    store.ingest(contact);
+    store.ingest({ ...contact, addr_type: 'random', link: 'my_receiver', lat: 47.4 });
+    assert.strictEqual(store.aircraft.get('acbe3e').src, 'adsb_1090');
+    const device = store.aircraft.get('contact-device-~acbe3e');
+    assert.strictEqual(device.src, 'contact');
+    assert.strictEqual(device.srcLabel, 'Custom receiver');
+    assert.strictEqual(store.aircraft.get('contact-random-~acbe3e').srcLabel, 'my_receiver');
+
+    const testAircraft = { hex: '~ffff00', type: 'custom', link: 'custom', addr_type: 'test', test: true, local_only: true };
+    store.ingest(testAircraft);
+    assert.strictEqual(store.aircraft.get('contact-test-~ffff00').srcLabel, 'Custom receiver (test)');
+    delete testAircraft.local_only;
+    store.ingest(testAircraft);
+    assert.ok(!('local_only' in store.aircraft.get('contact-test-~ffff00')));
+});
+
+test('adsbee_1090_console has the same traffic sources and map markers', () => {
+    const block = (src) => src.slice(src.indexOf('const TRAFFIC_SOURCES = {'), src.indexOf('// Positions older than'));
+    const label = (src) => src.slice(src.indexOf('function acSourceLabel('), src.indexOf('const kTrueOnlyFields'));
+    const notice = (src) => src.slice(src.indexOf('const kTestTagSVG'), src.indexOf('// ─── LiveMap'));
+    for (const part of [block, label, notice]) {
+        assert.ok(part(ADSBEE_SRC).length > 100);
+        assert.strictEqual(part(CONSOLE), part(ADSBEE_SRC), 'Re-copy from adsbee.js');
+    }
+});
